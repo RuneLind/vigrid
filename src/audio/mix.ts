@@ -70,7 +70,8 @@ export function listen(sim: Sim, viewer: number, ear: Ear, random: () => number)
   for (const f of sim.fx) {
     const v = voice(f);
     if (!v) continue;
-    const at = f.k === "beam" ? { x: f.x0, z: f.z0 } : { x: f.x, z: f.z };
+    // a beam is drawn if either end is in sight, and heard from the gun, or else from what it hits
+    const at = f.k !== "beam" ? f : inSight(sim, viewer, f.x0, f.z0, f.owner) ? { x: f.x0, z: f.z0 } : { x: f.x1, z: f.z1 };
     // only what your own side finishes concerns you, and the big ones come as an alert
     if (f.k === "done" && viewer >= 0 && (f.owner !== viewer || DEFS[f.def].size >= BIG)) continue;
     if (!inSight(sim, viewer, at.x, at.z, "owner" in f ? f.owner : -1)) continue;
@@ -142,7 +143,6 @@ export function workshop(sim: Sim, viewer: number, ear: Ear): { gain: number; pa
   let sum = 0, pan = 0, near = Infinity;
   for (const u of sim.units) {
     if (u.dead || (!u.job && !(u.making && u.def.cls === "building")) || !inSight(sim, viewer, u.x, u.z, u.owner)) continue;
-    if (sim.players[u.owner]!.eff < 0.02) continue; // nothing to build with
     const d = Math.hypot(u.x - ear.x, u.z - ear.z, ear.dist), g = falloff(d) ** 1.5;
     sum += g * g; pan += clamp((u.x - ear.x) / ear.wide, -1, 1) * g * g; near = Math.min(near, d);
   }

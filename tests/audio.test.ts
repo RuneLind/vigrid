@@ -33,6 +33,7 @@ describe("what is heard", () => {
     expect(id(done("solar"))).toEqual(["built"]);
     expect(id(done("land_factory"))).toEqual([]);
     expect(id(done("tank", 1))).toEqual([]);
+    expect(hear(s, here, [done("tank", 1)], -1).map((c) => c.id)).toEqual(["ready"]); // a spectator hears both sides
     expect(alertFor({ kind: "built", def: "land_factory" })).toBe("built");
     expect(alertFor({ kind: "built", def: "solar" })).toBeNull();
   });
@@ -73,6 +74,53 @@ describe("what is heard", () => {
     expect(workshop(s, 1, there).gain).toBe(0);
   });
 
+  test("an overcharge that crosses the edge of the fog is heard at the end one can see", () => {
+    const beam = (from: { x: number; z: number }, to: { x: number; z: number }): Fx => ({ k: "beam", owner: 1, x0: from.x, y0: 0, z0: from.z, x1: to.x, y1: 0, z1: to.z, big: 4 }), out = { x: b.x + 700, z: b.z }, left = { x: b.x - 90, z: b.z };
+    expect([out, left].map((p) => s.sees(0, { owner: -1, ...p }))).toEqual([false, true]);
+    const [there] = hear(s, here, [beam(left, left)]);
+    expect(there).toMatchObject({ id: "overcharge" });
+    for (const f of [beam(out, left), beam(left, out)]) expect(hear(s, here, [f])).toEqual([there!]); // the unseen end gives nothing away
+    expect(hear(s, here, [beam(out, out)])).toEqual([]);
+    // who sees all hears it where it is fired
+    expect(hear(s, here, [beam(left, b)], -1)[0]!.pan).toBeCloseTo(there!.pan);
+  });
+
+  test("work is heard for as long as it is drawn, whatever there is to pay with", () => {
+    const plant = s.spawn("land_factory", 0, b.x - 90, b.z, 1), at = (more: object = {}) => workshop(s, 0, { ...here, ...more });
+    for (const eff of [1, 0]) {
+      s.players[0]!.eff = s.players[1]!.eff = eff;
+      expect(at().gain).toBe(0);
+      b.job = { kind: "reclaim", id: 1 };
+      const one = at();
+      expect([eff, one.gain > 0.05, one.pan, one.far > 0 && one.far < 0.1]).toEqual([eff, true, 0, true]);
+      b.job = null;
+      plant.making = { def: "tank", progress: 0 };
+      expect([at().gain > 0.05, at().pan < -0.2, at({ dist: 700 }).far > at().far + 0.2]).toEqual([true, true, true]); // on the left, and duller from further up
+      b.job = { kind: "reclaim", id: 1 };
+      expect(at().gain).toBeGreaterThan(one.gain);
+      b.job = plant.making = null;
+    }
+    plant.dead = true;
+  });
+
+  test("further away is duller", () => {
+    const far = (dist: number) => hear(s, ear(b.x, b.z, dist), [boom(b.x, b.z, 7)])[0]!.far;
+    expect([far(150), far(2750)]).toEqual([0, 1]);
+    expect(far(700)).toBeCloseTo(500 / 1300);
+  });
+
+  test("a real shot sounds like the gun that fired it", () => {
+    for (const [def, sound] of [["tank", "cannon"], ["raider", "zap"], ["artillery", "howitzer"], ["flak", "rocket"]] as const) {
+      const m = duel(), a = m.commander(0)!, u = m.spawn(def, 0, a.x + 60, a.z, 1), v = m.spawn(def === "flak" ? "bomber" : "solar", 1, a.x + 130 + (def === "artillery" ? 40 : 0), a.z, 1), heard = new Set<string>();
+      a.x = a.z = 40; // out of the way
+      v.hp = v.reload = 1e6; // it takes it, and does not fire back
+      m.step();
+      m.issue(0, { c: "order", units: [u.id], order: { t: "attack", target: v.id } });
+      for (let i = 0; i < 80; i++) { m.fx.length = 0; m.step(); for (const c of listen(m, -1, ear(u.x, u.z), () => 0.5)) if (m.fx.some((f) => f.k === "muzzle")) heard.add(c.id); }
+      expect([def, heard.has(sound), [...heard].filter((id) => ["zap", "lance", "cannon", "howitzer", "rocket", "bombs"].includes(id))]).toEqual([def, true, [sound]]);
+    }
+  });
+
   test("a salvo becomes a few louder sounds, spread between two steps of the match", () => {
     const one = hear(s, here, [shot(b.x, b.z)])[0]!, many = hear(s, here, Array.from({ length: 40 }, () => shot(b.x, b.z)));
     expect(many.length).toBe(3);
@@ -101,6 +149,7 @@ test("shots an instant after the same shots are left out, other sounds are not",
 });
 
 test("the number of sounds is limited, and only a clearly louder one gets in", () => {
+  expect(new Voices().max).toBe(32);
   const v = new Voices(8);
   for (let i = 0; i < 6; i++) expect(v.take("zap", 0.2 + i / 100, 0, 1)!.drop).toBe(0);
   expect(v.take("zap", 0.22, 0, 1)).toBeNull(); // enough of these

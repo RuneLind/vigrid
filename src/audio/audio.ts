@@ -102,8 +102,17 @@ export class Sound {
     if (c.currentTime - this.humAt > 0.15 || !running) { this.humAt = c.currentTime; this.work(running ? workshop(sim, viewer, ear) : { gain: 0, pan: 0, far: 0 }); }
   }
 
-  /** A new match starts at tick 0, and an old one must not hum on in the menu. */
-  reset(): void { this.newsAt = 0; this.work({ gain: 0, pan: 0, far: 0 }); }
+  /** Between two matches: nothing goes on from the old one, and the new one starts at tick 0. */
+  reset(): void {
+    for (const v of this.playing.values()) this.fade(v);
+    this.playing.clear(); this.last.clear();
+    this.voices = new Voices();
+    this.newsAt = 0;
+    this.work({ gain: 0, pan: 0, far: 0 });
+  }
+
+  /** Stops a sound without a click in the ears. */
+  private fade(v: { src: AudioBufferSourceNode; gain: GainNode }): void { const t = this.ctx!.currentTime; v.gain.gain.setTargetAtTime(0, t, 0.012); v.src.stop(t + 0.08); }
 
   private work(w: { gain: number; pan: number; far: number }): void {
     const c = this.ctx, b = this.takes.get("work")?.[0];
@@ -129,7 +138,7 @@ export class Sound {
     const v = to === this.plain ? { key: -++this.told, drop: 0 } : this.voices.take(id, gain, c.currentTime, delay + b.duration / rate);
     if (!v) return;
     const old = this.playing.get(v.drop);
-    if (old) { old.gain.gain.setTargetAtTime(0, c.currentTime, 0.012); old.src.stop(c.currentTime + 0.08); }
+    if (old) this.fade(old);
     const src = new AudioBufferSourceNode(c, { buffer: b, playbackRate: rate }), g = new GainNode(c, { gain });
     let end: AudioNode = src;
     if (far > 0.04) end = end.connect(new BiquadFilterNode(c, { type: "lowpass", frequency: dull(far), Q: 0.4 }));

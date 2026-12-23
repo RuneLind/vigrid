@@ -86,6 +86,24 @@ describe("what the player is told", () => {
   });
 });
 
+describe("between two matches", () => {
+  test("nothing goes on from the old one, and its last alarm does not hold back the first of the new one", () => {
+    const s = duel(), b = s.commander(0)!, p = player();
+    p.play("won"); p.play("alarm");
+    s.fx = [{ k: "boom", x: b.x, y: 0, z: b.z, big: 7 }];
+    p.frame(s, 0, 0, above(s), true);
+    now.currentTime += 0.5;
+    const old = started.slice();
+    expect(heard()).toEqual(["won", "alarm", "doom"]);
+    p.reset();
+    expect(old.map((t) => t.stopped)).toEqual([true, true, true]);
+    expect(inside(p).voices.count).toBe(0);
+    p.play("alarm");
+    expect(heard()).toEqual(["alarm"]);
+    expect(started.length).toBe(0);
+  });
+});
+
 describe("a computer whose sound does not work", () => {
   test("can still start a match, and has sound from the click where it works again", async () => {
     broken = "device";
