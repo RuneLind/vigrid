@@ -6,12 +6,12 @@ import { StrategicCamera, FOV } from "./camera.ts";
 import { Cover } from "./cover.ts";
 import { Beams, Particles, Shade } from "./fx.ts";
 import { ICON_BLIP, ICON_SPOT, ICON_WRECK, Sprites, iconIndex, iconSize } from "./icons.ts";
-import { Marks } from "./marks.ts";
 import { unitMaterial } from "./material.ts";
 import { model } from "./models.ts";
 import { Routes, type Plan } from "./routes.ts";
 import { building, inSight } from "./sight.ts";
 import { Terrain, shared } from "./terrain.ts";
+import { Traces } from "./traces.ts";
 
 export const TEAM = ["#3fa9dc", "#ee6234"];
 const teamColor = TEAM.map((c) => new THREE.Color(c));
@@ -22,8 +22,6 @@ const HP = [new THREE.Color("#e2483a"), new THREE.Color("#e6b13c"), new THREE.Co
 
 /** Small parts are drawn when the camera is nearer than this. Icons begin to take over a little further out. */
 const FINE = 560;
-/** Seconds a wreck burns. */
-const BURN = 22;
 
 /** What the player interface wants drawn on top of the world this frame. */
 export interface Overlay {
@@ -107,13 +105,8 @@ export class Scene3D {
   private fx = new Particles();
   private beams = new Beams();
   private shade = new Shade();
-  private marks = new Marks();
+  private traces: Traces;
   private cover: Cover;
-  /** where each unit last left a mark on the ground, and which foot is next */
-  private prints = new Map<number, { x: number; z: number; left: boolean }>();
-  /** when each wreck was made: it burns for a while */
-  private burning = new Map<number, number>();
-  private lastTick = -1;
   private icons = new Sprites("icons", 2600);
   private bars = new Sprites("bars", 900);
   private rings: THREE.InstancedMesh;
@@ -132,8 +125,6 @@ export class Scene3D {
   private q = new THREE.Quaternion();
   private up = new THREE.Vector3();
   private c = new THREE.Color();
-  /** how far each unit's tracks have run, within one link */
-  private run = new WeakMap<Unit, number>();
 
   constructor(private canvas: HTMLCanvasElement, private sim: Sim) {
     this.cam = new StrategicCamera((x, z) => sim.height(x, z));
@@ -154,6 +145,7 @@ export class Scene3D {
     this.routes = new Routes(sim);
     this.bands = new Bands((x, z) => sim.height(x, z));
     this.cover = new Cover(sim.map.spots);
+    this.traces = new Traces(sim, this.fx);
     this.scene.add(this.terrain.group, this.cover.group, this.shade.mesh, this.bands.group, this.fx.mesh, this.beams.mesh, this.icons.mesh, this.bars.mesh);
     const ring = new THREE.RingGeometry(0.93, 1.06, 40).rotateX(-Math.PI / 2);
     this.rings = new THREE.InstancedMesh(ring, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false, depthTest: false }), 700);
@@ -182,7 +174,7 @@ export class Scene3D {
     this.bars.uView.value.set(w, h);
   }
 
-  dispose(): void { this.marks.dispose(); this.gl.dispose(); }
+  dispose(): void { this.traces.dispose(); this.gl.dispose(); }
 
   /** @param sketch a see-through model, which throws no shadow */
   private part(id: DefId, which: "body" | "turret", sketch = false): Batch | null {
@@ -211,7 +203,7 @@ export class Scene3D {
     for (let i = 1; i <= n; i++) { const q = h((i / n) * Math.PI * 2); this.seg(...p, ...q, color); p = q; }
   }
 
-  /** alpha: how far we are between the last two sim ticks. dt: real seconds, 0 while paused. */
+  /** alpha: how far we are between the last two sim ticks. dt: real seconds, which go on while the match is paused. */
   render(alpha: number, dt: number, ov: Overlay): void {
     const { sim, cam } = this, t0 = performance.now();
     this.time += dt;
@@ -226,8 +218,8 @@ export class Scene3D {
     }
     this.terrain.update(dt, sim.nav, cam.dist < 1500);
     this.cover.update(cam.x, cam.z, cam.dist);
+    this.traces.frame(alpha, dt, ov.viewer);
     this.consumeFx(ov.viewer);
-    this.leaveMarks(ov.viewer);
 
     this.beams.begin(); this.icons.begin(); this.bars.begin();
     this.nLine = 0;
@@ -251,7 +243,7 @@ export class Scene3D {
         this.o.position.set(w.x, y - (w.def.cls === "building" ? 0 : w.def.height * 0.18), w.z); const flat = w.def.cls === "building"; this.o.rotation.set(flat ? 0 : 0.12, w.heading, flat ? 0 : 0.16, "YXZ"); this.o.scale.set(1, flat ? 0.45 : 0.7, 1); this.o.updateMatrix();
         this.part(w.def.id, "body")!.put(this.o.matrix, GREY, 1, 0, w.def.height, 1);
         this.contact(w.def);
-        if (dt > 0 && cam.dist < 900 && (ov.viewer < 0 || sim.sees(ov.viewer, { owner: -1, x: w.x, z: w.z }))) this.burn(w, y, dt);
+        if (cam.dist < 900 && (ov.viewer < 0 || sim.sees(ov.viewer, { owner: -1, x: w.x, z: w.z }))) this.traces.fire(w, y);
       } else if (w.full > 80) this.icons.put(w.x, sim.height(w.x, w.z), w.z, WRECK, ICON_WRECK, 5, strat * 0.55);
     }
 
@@ -266,7 +258,7 @@ export class Scene3D {
         continue;
       }
       const sel = ov.selected.has(u.id);
-      if (near) this.drawUnit(u, x, y, z, alpha, dt, col);
+      if (near) this.drawUnit(u, x, y, z, alpha, col);
       if (strat > 0.02) this.icons.put(x, y + u.def.height * 0.5, z, col, iconIndex(u.def.id), iconSize(u.def.id), strat, sel ? 1 : 0);
       if (sel || ov.hover === u.id) {
         if (strat < 0.7) ring(x, y, z, u.def.radius * (u.def.cls === "building" ? 1.25 : 1.35) + 1, sel ? (u.owner === ov.viewer || ov.viewer < 0 ? HP[2]! : HP[0]!) : GREY);
@@ -310,12 +302,12 @@ export class Scene3D {
     for (const n of ["position", "color"]) { const a = this.lines.geometry.getAttribute(n) as THREE.BufferAttribute; a.clearUpdateRanges(); a.addUpdateRange(0, this.nLine * 3); a.needsUpdate = true; }
 
     this.placeCamera(dt);
-    this.marks.paint(this.gl, dt);
+    this.traces.paint(this.gl);
     this.gl.render(this.scene, this.camera);
     this.adapt(dt, performance.now() - t0);
   }
 
-  private drawUnit(u: Unit, x: number, y: number, z: number, alpha: number, dt: number, col: THREE.Color): void {
+  private drawUnit(u: Unit, x: number, y: number, z: number, alpha: number, col: THREE.Color): void {
     const h = lerpA(u.pheading, u.heading, alpha), o = this.o, sim = this.sim, d = u.def;
     o.scale.setScalar(1);
     if (d.cls === "ground" && this.cam.dist < 700) {
@@ -328,14 +320,9 @@ export class Scene3D {
     o.position.set(x, y + bob, z);
     o.updateMatrix();
     const flash = Math.max(0, 1 - (sim.tick + alpha - u.lastHit) / 1.6), p = u.progress >= 1 ? 1 : u.progress;
-    let run = 0;
-    if (d.cls === "ground") { run = ((this.run.get(u) ?? 0) + u.speed * dt) % 0.95; this.run.set(u, run); }
-    this.part(d.id, "body")!.put(o.matrix, col, p, flash, d.height, -run);
+    this.part(d.id, "body")!.put(o.matrix, col, p, flash, d.height, d.cls === "ground" ? -this.traces.roll(u, x, z, h) : 0);
     if (d.cls !== "air") this.contact(d);
-    if (d.cls === "ground" && dt > 0 && u.speed > 6 && this.cam.dist < 620 && Math.random() < dt * u.speed * 0.13) {
-      const a = Math.random() - 0.5, back = d.radius * 0.8, k = 0.8 + Math.random() * 0.4;
-      this.fx.add(x - Math.sin(h + a) * back, y + 1, z - Math.cos(h + a) * back, -Math.sin(h) * 3, 3 + Math.random() * 3, -Math.cos(h) * 3, 0.9 + Math.random() * 0.8, d.radius * 0.4, d.radius * (1.2 + Math.random() * 0.8), -0.4, 0.10 * k, 0.088 * k, 0.066 * k, 0, 3);
-    }
+    if (d.cls === "ground" && this.cam.dist < 620) this.traces.dust(u, x, y, z, h);
     const t = this.part(d.id, "turret");
     if (t) {
       const spin = d.id === "radar" ? this.time * 0.9 : lerpA(u.pturret, u.turret, alpha) - (d.cls === "building" ? 0 : h);
@@ -360,39 +347,6 @@ export class Scene3D {
   private contact(d: UnitDef): void {
     const s = d.cls === "building" ? d.size * CELL * 0.72 : d.radius * 1.25;
     this.shade.put(this.m2.makeScale(s, 1, s * (d.cls === "building" ? 1 : 1.2)).setPosition(0, 0.25, 0).premultiply(this.o.matrix));
-  }
-
-  /** Once per tick: tracks and footprints behind everything on the ground that the viewer sees. */
-  private leaveMarks(viewer: number): void {
-    const { sim } = this;
-    if (sim.tick === this.lastTick) return;
-    this.lastTick = sim.tick;
-    for (const u of sim.units) {
-      if (u.dead || u.def.cls !== "ground" || u.progress < 1) continue;
-      const seen = viewer < 0 || sim.sees(viewer, u), last = this.prints.get(u.id), d = last ? Math.hypot(u.x - last.x, u.z - last.z) : 0;
-      if (!seen) { if (last) this.prints.delete(u.id); continue; }
-      if (!last || d > 60) { this.prints.set(u.id, { x: u.x, z: u.z, left: false }); continue; }
-      const track = model(u.def.id).body.userData.track as [number, number] | null, r = u.def.radius;
-      if (d < (track ? 3 : r * 0.9)) continue;
-      if (track) this.marks.track(last, u, ...track);
-      else for (const s of u.def.id === "jotun" ? [-1, 1] : [last.left ? -1 : 1]) {
-        const side = s * r * (u.def.id === "jotun" ? 0.72 : 0.42), k = u.def.id === "jotun" ? r * 0.2 : r * 0.26;
-        this.marks.foot(u.x + Math.cos(u.heading) * side, u.z - Math.sin(u.heading) * side, u.heading, k, k * 1.5);
-      }
-      last.x = u.x; last.z = u.z; last.left = !last.left;
-    }
-    for (const id of this.prints.keys()) if (!sim.get(id)) this.prints.delete(id);
-    for (const w of sim.wrecks.values()) if (!this.burning.has(w.id)) this.burning.set(w.id, sim.tick);
-    for (const id of this.burning.keys()) if (!sim.wrecks.has(id)) this.burning.delete(id);
-  }
-
-  private burn(w: Wreck, y: number, dt: number): void {
-    const left = 1 - (this.sim.tick - (this.burning.get(w.id) ?? -1e9)) / (BURN * 10), r = w.def.radius, R = Math.random;
-    if (left <= 0) return;
-    const x = w.x + (R() - 0.5) * r, z = w.z + (R() - 0.5) * r, top = y + w.def.height * 0.4;
-    if (R() < dt * 16 * left) this.fx.add(x, top, z, 0, 7 + R() * 6, 0, 0.35 + R() * 0.3, r * 0.34, r * 0.1, -2, 1.2, 0.42 + R() * 0.2, 0.08, 1);
-    if (R() < dt * 5 * Math.sqrt(left)) { const g = 0.03 + R() * 0.03; this.fx.add(x, top + 2, z, 3, 11 + R() * 5, 1, 2.2 + R(), r * 0.3, r * 1.5, -0.6, g, g, g, 0); }
-    if (R() < dt * 3 * left) this.fx.add(w.x, y + 1.5, w.z, 0, 0, 0, 0.5, r * 2.6, r * 2.2, 0, 0.30, 0.13, 0.03, 1, 2);
   }
 
   private nano(u: Unit, x: number, y: number, z: number): void {
@@ -427,16 +381,10 @@ export class Scene3D {
         const [x, y, z] = u && tip ? [u.x + Math.sin(u.turret) * tip.z, u.y + (m!.ty ?? 0) + tip.y, u.z + Math.cos(u.turret) * tip.z] : [f.x, f.y, f.z];
         this.fx.muzzle(x, y, z, f.big, this.sim.height(x, z));
       }
-      else if (f.k === "boom") { if (vis(f.x, f.z)) { this.fx.boom(f.x, f.y, f.z, f.big); this.scorch(f.x, f.y, f.z, f.big); if (f.big > 1.8) this.shake = Math.min(9, this.shake + (f.big * 900) / (300 + this.cam.dist + Math.hypot(f.x - this.cam.x, f.z - this.cam.z) * 2)); } }
+      else if (f.k === "boom") { if (vis(f.x, f.z)) { this.fx.boom(f.x, f.y, f.z, f.big); this.traces.scorch(f.x, f.y, f.z, f.big); if (f.big > 1.8) this.shake = Math.min(9, this.shake + (f.big * 900) / (300 + this.cam.dist + Math.hypot(f.x - this.cam.x, f.z - this.cam.z) * 2)); } }
       else if (vis(f.x, f.z, f.owner)) this.fx.add(f.x, this.sim.height(f.x, f.z) + 2, f.z, 0, 0, 0, 0.7, 4, DEFS[f.def].radius * 2, 0, 0.35, 1, 0.65, 1, 1);
     }
     this.sim.fx.length = 0;
-  }
-
-  /** Burnt ground, when it went off near enough to it. */
-  private scorch(x: number, y: number, z: number, big: number): void {
-    const h = this.sim.height(x, z);
-    if (big > 0.45 && h > 0 && y - h < 6 + big * 5) this.marks.scorch(x, z, 3 + big * 8, Math.min(1, 0.45 + big * 0.2));
   }
 
   /** The way ahead of the selected units: all of it with Shift held, else a faint line to the current order. */

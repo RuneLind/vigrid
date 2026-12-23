@@ -14,14 +14,18 @@ const inst = (g: THREE.InstancedBufferGeometry, name: string, n: number, size: n
 };
 const PREMUL = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
 
-const MAXP = 7000;
+/** Room for what a fight throws up, and for dust and wreck fire. */
+const FIGHT = 12000, EXTRA = 10000, MAXP = FIGHT + EXTRA;
 
 /** Fire, sparks and smoke. Each particle is written once; the shader moves it. */
 export class Particles {
   readonly mesh: THREE.Mesh;
   private a: THREE.InstancedBufferAttribute; private b: THREE.InstancedBufferAttribute; private c: THREE.InstancedBufferAttribute; private d: THREE.InstancedBufferAttribute;
-  private i = 0;
-  private from = 0;
+  /** Two rings in one list. i: the next place. sent: up to where the graphics card has it. */
+  private fight = { at: 0, size: FIGHT, i: 0, sent: 0 };
+  private more = { at: FIGHT, size: EXTRA, i: 0, sent: 0 };
+  /** The oldest of the extra ones that may still be alive. */
+  private oldest = 0;
   private uTime = { value: 0 };
 
   constructor() {
@@ -65,10 +69,18 @@ export class Particles {
   }
 
   add(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape = 0): void {
-    const i = this.i;
+    this.put(this.fight, x, y, z, vx, vy, vz, life, s0, s1, grav, r, g, b, additive, shape);
+  }
+  /** For what is nice to have, such as dust. It has a part of its own, so it never takes the place of an explosion, and thins out evenly as that part fills up. */
+  extra(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape = 0): void {
+    const used = (this.more.i - this.oldest + EXTRA) % EXTRA;
+    if (used < EXTRA - 1 && Math.random() < 2 - (2 * used) / EXTRA) this.put(this.more, x, y, z, vx, vy, vz, life, s0, s1, grav, r, g, b, additive, shape);
+  }
+  private put(ring: { at: number; size: number; i: number }, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape: number): void {
+    const i = ring.at + ring.i;
     this.a.setXYZW(i, x, y, z, this.uTime.value); this.b.setXYZW(i, vx, vy, vz, life);
     this.c.setXYZW(i, r, g, b, additive); this.d.setXYZW(i, s0, s1, grav, shape);
-    this.i = (i + 1) % MAXP;
+    ring.i = (ring.i + 1) % ring.size;
   }
 
   /** `ground` is how high the land is there. */
@@ -100,14 +112,18 @@ export class Particles {
 
   update(time: number): void {
     this.uTime.value = time;
-    if (this.i === this.from) return;
-    for (const at of [this.a, this.b, this.c, this.d]) {
-      at.clearUpdateRanges();
-      if (this.i > this.from) at.addUpdateRange(this.from * 4, (this.i - this.from) * 4);
-      else { at.addUpdateRange(this.from * 4, (MAXP - this.from) * 4); at.addUpdateRange(0, this.i * 4); }
-      at.needsUpdate = true;
+    const { fight, more } = this;
+    while (this.oldest !== more.i && this.a.getW(FIGHT + this.oldest) + this.b.getW(FIGHT + this.oldest) <= time) this.oldest = (this.oldest + 1) % EXTRA;
+    if (fight.i === fight.sent && more.i === more.sent) return;
+    for (const list of [this.a, this.b, this.c, this.d]) {
+      list.clearUpdateRanges();
+      for (const { at, size, i, sent } of [fight, more]) {
+        if (i > sent) list.addUpdateRange((at + sent) * 4, (i - sent) * 4);
+        else if (i < sent) { list.addUpdateRange((at + sent) * 4, (size - sent) * 4); if (i) list.addUpdateRange(at * 4, i * 4); }
+      }
+      list.needsUpdate = true;
     }
-    this.from = this.i;
+    fight.sent = fight.i; more.sent = more.i;
   }
 }
 
