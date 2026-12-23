@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
+import type { InstancedBufferAttribute, Mesh } from "three";
 import { behind } from "../src/render/frame.ts";
 import { Scene3D } from "../src/render/scene.ts";
 import { shared } from "../src/render/terrain.ts";
@@ -12,57 +13,74 @@ const browser = { window: { devicePixelRatio: 2 }, document: { createElement: ()
 beforeAll(() => { Object.assign(globalThis, browser); });
 afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Record<string, unknown>)[k]; }); // other test files share this process
 
-/** Comes from the corners of a triangle, but is the same at all three: see also the tests of the models and the plants. */
+/** Comes from the corners of a triangle, but is the same at all three. `vInst`, `vShape` and the `vCol` of a particle come from the instance, see below. The tests of the models, the plants and the bands look at the rest. */
 const SAME = ["vInst", "vShape", "vCol.a", "vInfo.z", "vLeaf.z"];
-/** These have no smaller copies, so it does not matter how small a one is asked for. The shadow map has none either. */
+/** These have no smaller copies, so it does not matter how small a one is asked for. Nor has the shadow map. */
 const ONE_SIZE = { uFog: shared.uFog, uHeight: shared.uHeight, uWorld: behind.uWorld };
 
 test("the finished shaders ask how something changes from pixel to pixel only where the pixels beside one ask along", () => {
-  const { canvas, shaders } = card(), sim = new Sim(7, [{ name: "a" }, { name: "b" }]), scene = new Scene3D(canvas, sim), { gl } = scene, draw = gl.render.bind(gl), at = sim.commander(0)!;
-  gl.render = (s, cam) => { gl.compile(s, cam); draw(s, cam); }; // also what is there, but cannot be seen now
+  const { canvas, shaders } = card(), sim = new Sim(7, [{ name: "a" }, { name: "b" }]), scene = new Scene3D(canvas, sim), { gl } = scene, draw = gl.render.bind(gl), at = sim.commander(0)!, brings = new Set<string>();
+  gl.render = (s, cam) => {
+    gl.compile(s, cam); draw(s, cam); // also what is there, but cannot be seen now
+    s.traverse((o) => { const g = (o as Mesh).geometry; for (const n of g?.getAttribute("aSiz") ? ["aSiz", "aCol"] : g?.getAttribute("iInfo") ? ["iInfo"] : []) brings.add(`${n} ${(g.getAttribute(n) as InstancedBufferAttribute).isInstancedBufferAttribute}`); });
+  };
   for (const dist of [200, 1200]) { scene.cam.jump(at.x, at.z, dist); scene.render(1, 0.1, { viewer: -1, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, next: [] }); } // with shadows and without
-  const pixel = [...new Set(shaders)].filter((s) => !s.includes("gl_Position")), known = new RegExp(`\\((shadowMap|${Object.keys(ONE_SIZE).join("|")}),`);
+  const all = [...new Set(shaders)], pixel = all.filter((s) => !s.includes("gl_Position")), known = new RegExp(`^\\w+: texture\\w*\\((shadowMap|${Object.keys(ONE_SIZE).join("|")}),`);
   expect([pixel.length > 50, [...new Set(pixel.flatMap((s) => alone(s, SAME)))].filter((a) => !known.test(a))]).toEqual([true, []]);
-  expect(Object.values(ONE_SIZE).map((u) => u.value!.generateMipmaps)).toEqual([false, false, false]);
+  expect([...Object.values(ONE_SIZE).map((u) => u.value!), scene["sun"].shadow.map!.depthTexture!].map((t) => t.generateMipmaps)).toEqual([false, false, false, false]);
+  expect([[...new Set(all.flatMap((s) => s.match(/\bv(Inst|Shape|Col) = [^;]*/g) ?? []))].sort(), [...brings].sort()]).toEqual([["vCol = aCol", "vInst = iInfo", "vShape = aSiz.w"], ["aCol true", "aSiz true", "iInfo true"]]);
+  expect(pixel.some((s) => s.includes("if (holo && mod("))).toBe(true); // what is not built yet is drawn see-through
 }, 30000);
 
-test("the check of the shaders knows where four pixels go different ways, and where they stay together", () => {
+test("the check of the shaders lists what not all four pixels are certain to ask, and nothing that a shader of ours needs", () => {
   // vA differs from pixel to pixel, but for vA.z. vInst and uOn do not
-  const ask = ([body, more = ""]: string[]) => alone(`in vec4 vA, vInst; in vec2 vUv; uniform float uOn; uniform sampler2D uMap; ${more} void main(){ float w = 0.; ${body} }`, ["vInst", "vA.z"]).length, Q = "w = fwidth(vUv.x);", LOOP = "for (int i = 0; i < 9; i++)";
+  const ask = ([body, before = "", after = ""]: string[]) => alone(`in vec4 vA, vInst; in vec2 vUv; uniform float uOn; uniform sampler2D uMap; ${before} void main(){ float w = 0.; ${body} } ${after}`, ["vInst", "vA.z"]).length;
+  const Q = "w = fwidth(vUv.x);", LOOP = "for (int i = 0; i < 9; i++)";
   const apart = [
-    [`if (vA.x > .5) discard; ${Q}`], [`if (vA.x > .5) return; ${Q}`], [`if (vA.x > 0.) { if (uOn > 0.) discard; else return; } ${Q}`], [`if (vA.x > 0.) { w = 1.; if (uOn > 0.) return; } ${Q}`], [`if (uOn > 0.) { if (vA.x > 0.) discard; w = 1.; } ${Q}`],
-    ["if (vA.x > .5) w = texture(uMap, vUv).r;"], ["if (vA.x > 0.) w = textureOffset(uMap, vUv, ivec2(1)).r;"], [`if (vA.z > 0. && vA.x > 0.) ${Q}`], [`if (gl_FragCoord.x > 9.) ${Q}`], [`if (gl_FrontFacing) ${Q}`],
-    [`if (uOn > 0.) if (vA.x > .5) ${Q}`], [`if (vA.x > .5) ${LOOP} ${Q}`], [`if (vA.x > .5) { w = 1.; } else if (uOn > 0.) { ${Q} }`],
-    ["w = vA.x > .5 ? fwidth(vUv.x) : 0.;"], ["w = vA.x > .5 ? 0. : fwidth(vUv.x);"], ["w = uOn > 0. ? vA.x > 0. ? fwidth(vUv.x) : 1. : 2.;"], ["w = vA.x > 0. ? uOn > 0. ? 1. : 2. : fwidth(vUv.x);"], ["if (vA.x > .5 && fwidth(vUv.x) > 0.) w = 1.;"], ["if (vA.x > .5 || fwidth(vUv.x) > 0.) w = 1.;"],
+    // some have gone another way, or are gone
+    [`if (vA.x > .5) discard; ${Q}`], [`if (vA.x > .5) return; ${Q}`], [`if (vA.x > 0.) { w = 1.; if (uOn > 0.) return; } ${Q}`], [`if (uOn > 0.) { if (vA.x > 0.) discard; w = 1.; } ${Q}`], [`if (uOn > 0.) w = 1.; else if (vA.x > 0.) discard; ${Q}`], [`if (vA.x > 0.) w = 1.; else discard; ${Q}`], [`if (vA.x > 0.) { if (uOn > 0.) w = 1.; else discard; } ${Q}`], [`if (uOn > 0.) { if (vA.x > 0.) discard; else w = 1.; } ${Q}`], [`if (vA.x > 0.) { ${LOOP} { if (i > 3) discard; } } ${Q}`],
+    ["if (vA.x > .5) w = texture(uMap, vUv).r;"], ["if (vA.x > 0.) w = textureProjOffset(uMap, vA.xyz, ivec2(1)).r;"], ["if (vA.x > 0.) w = textureNew(uMap, vUv).r;"], [`if (vA.z > 0. && vA.x > 0.) ${Q}`], [`if (vA.zx.y > 0.) ${Q}`], [`if (gl_FragCoord.x > 9.) ${Q}`],
+    [`if (uOn > 0.) if (vA.x > .5) ${Q}`], [`if (vA.x > .5) ${LOOP} ${Q}`], [`if (vA.x > .5) { w = 1.; } else if (uOn > 0.) { ${Q} }`], [`if (textureLod(uMap, vUv, 0.).r > .5) ${Q}`],
+    ["w = vA.x > .5 ? fwidth(vUv.x) : 0.;"], ["w = vA.x > .5 ? 0. : fwidth(vUv.x);"], ["w = uOn > 0. ? vA.x > 0. ? fwidth(vUv.x) : 1. : 2.;"], ["w = vA.x > 0. ? uOn > 0. ? 1. : 2. : fwidth(vUv.x);"], ["if (vA.x > .5 && fwidth(vUv.x) > 0.) w = 1.;"], ["if (vA.x > .5 || fwidth(vUv.x) > 0.) w = 1.;"], ["float k[2]; k[vA.x > 0. ? int(fwidth(vUv.x)) : 0] = 1.;"],
+    ["vA.x > 0. ? w : w = fwidth(vUv.x);"], ["vA.x > 0. ? w = fwidth(vUv.x) : 1.;"], ["w = vA.x > 0. ? 1., fwidth(vUv.x) : 2.;"], ["if (vA.x > 0. ^^ vA.y > 0. && fwidth(vUv.x) > 0.) w = 1.;"],
     // through a variable
-    [`bool k = vA.y > .6; if (k) ${Q}`], [`float k = 0.; if (vA.x > 0.) k = 1.; if (k > .5) ${Q}`], [`float k = 0.; k += vA.x; if (k > .5) ${Q}`], [`int k = 0; if (vA.x > 0.) k++; if (k > 0) ${Q}`], [`vec2 k = vec2(0.); k.y = vA.x; if (k.y > .5) ${Q}`], [`float k[2]; k[0] = vA.x; if (k[0] > .5) ${Q}`], [`float k; w = modf(vA.x, k); if (k > 0.) ${Q}`],
-    [`if ((w = vA.x) > uOn) w = 1.; if (w > 0.) ${Q}`], [`{ float vA = 0.; w = vA; } if (vA.x > 0.) ${Q}`], [`S s; s.a = vA.x; if (s.a > 0.) ${Q}`, "struct S { float a; vec2 b; };"],
+    [`bool k = vA.y > .6; if (k) ${Q}`], [`float k = 0.; if (vA.x > 0.) k = 1.; if (k > .5) ${Q}`], [`float k = 0.; k += vA.x; if (k > .5) ${Q}`], [`int k = 0; if (vA.x > 0.) k++; if (k > 0) ${Q}`], [`int k = 0, m = 0; if (vA.x > 0.) w = float(--k + ++(m)); if (k > 0) ${Q}`], [`int k = 0, m = 0; if (vA.x > 0.) w = float(--k + ++(m)); if (m > 0) ${Q}`], [`int k = 0; if (vA.x > 0.) w = float((k)++); if (k > 0) ${Q}`],
+    [`vec2 k = vec2(0.); k.y = vA.x; if (k.y > .5) ${Q}`], [`vec2 k = vec2(0.); k[0] = vA.x; if (k.x > .5) ${Q}`], [`mat2 k = mat2(0.); k[0].y = vA.x; if (k[0].y > .5) ${Q}`], [`float k = 0.; w = modf(vA.x, k); if (k > 0.) ${Q}`], [`float k; if (k > 0.) ${Q}`], [`S s; s.a = vA.x; if (s.a > 0.) ${Q}`, "struct S { float a; vec2 b; };"],
+    // called like something else
+    [`float uOn = vA.x; if (uOn > 0.) ${Q}`], [`float[2] uOn = float[2](vA.x, 0.); if (uOn[0] > 0.) ${Q}`], [`{ float vA = 0.; w = vA; } if (vA.x > 0.) ${Q}`], [`float k = 0.; { float k; if (k > .5) ${Q} }`], [`${LOOP} w += 1.; { float i = vA.x; if (i > .5) ${Q} }`], ["w = f(vA.x);", "float f(float uOn){ return uOn > 0. ? fwidth(1.) : 0.; }"], [`if (saturate(1.) > .5) ${Q}`, "float saturate(float a){ return vA.x; }"],
     // through a function
-    ["if (vA.x > .5) w = f(vUv.x);", "float f(float a){ return fwidth(a); }"], ["w = f(vA.x);", "float f(float a){ if (a > 0.) return 1.; return fwidth(a); }"], ["w = f(vA.x, 1.);", "float f(float a){ return a; } float f(float b, float c){ return b > c ? fwidth(b) : 0.; }"],
-    [`if (g()) ${Q}`, "bool f(){ return vA.x > .5; } bool g(){ return !f(); }"], [`float k; f(vA.x, k); if (k > .5) ${Q}`, "void f(float a, out float b){ b = a*2.; }"], [`float k = 0.; f(k); if (k > .5) ${Q}`, "void f(inout float b){ b += vA.x; }"],
-    ["k = vA.x; f();", "float k = 0.; void f(){ float u; if (k > 0.) u = fwidth(1.); }"], ["k = vA.x; { float k = 1.; w = k; } f();", "float k = 0.; void f(){ float u; if (k > 0.) u = fwidth(1.); }"], [`if (vA.x > 0.) f(); if (k > 0.) ${Q}`, "float k = 0.; void f(){ k = 1.; }"],
+    ["if (vA.x > .5) w = f(vUv.x);", "float f(float a){ return fwidth(a); }"], ["if (vA.x > .5) w = f(vUv.x);", "float g(float a){ return fwidth(a); } float f(float a){ return g(a); }"], ["if (vA.x > .5) w = f(vUv.x);", "float f(float a);", "float f(float a){ return fwidth(a); }"],
+    ["w = f(vA.x);", "float f(float a){ if (a > 0.) return 1.; return fwidth(a); }"], ["w = f(vA.x, 1.);", "float f(float a){ return a; } float f(float b, float c){ return b > c ? fwidth(b) : 0.; }"], [`if (f() > .5) ${Q}`, "float f(){ return vA.x; }"],
+    [`float k = 0.; f(vA.x, k); if (k > .5) ${Q}`, "void f(float a, out float b){ b = a*2.; }"], [`float k = 0.; f(k); if (k > .5) ${Q}`, "void f(inout float b){ b += vA.x; }"], [`k = vA.x; if (vA.y > 0.) w = f(); if (f() > 0.) ${Q}`, "float k = 0.; float f(){ return k; }"], [`if (vA.x > 0.) f(); if (k > 0.) ${Q}`, "float k = 0.; void f(){ k = 1.; }"],
     // through a loop
-    [`${LOOP} { if (float(i) > vA.x) break; ${Q} }`], [`${LOOP} { ${Q} if (float(i) > vA.x) break; }`], [`${LOOP} { if (float(i) > vA.x) continue; ${Q} }`], [`${LOOP} { if (float(i) > vA.x) discard; w += 1.; } ${Q}`], [`for (int i = 0; i < int(vA.x*9.); i++) ${Q}`], ["while (w < vA.x) { w += fwidth(vUv.x) + .1; }"], ["for (float x = 0.; x < fwidth(vUv.x); x += .1) w += x;"], [`int n = 0; ${LOOP} { if (vA.x > float(i)) n = i; } if (n > 3) ${Q}`], [`${LOOP} { ${LOOP} { if (vA.x > float(i)) return; w += 1.; } ${Q} }`],
+    [`${LOOP} { if (float(i) > vA.x) break; ${Q} }`], [`${LOOP} { ${Q} if (float(i) > vA.x) break; }`], [`${LOOP} { if (float(i) > vA.x) continue; ${Q} }`], [`${LOOP} { if (float(i) > vA.x) discard; w += 1.; } ${Q}`], [`${LOOP} { ${LOOP} { if (vA.x > float(i)) return; w += 1.; } ${Q} }`],
+    [`${LOOP} { ${Q} if (uOn > 0.) { if (vA.x > 0.) break; w = 1.; continue; } }`], [`${LOOP} { if (uOn > 0.) { if (vA.x > 0.) discard; continue; } w += 1.; } ${Q}`], [`${LOOP} { if (uOn > 0.) { if (vA.x > 0.) return; break; } w += 1.; } ${Q}`],
+    [`for (int i = 0; i < int(vA.x*9.); i++) ${Q}`], [`for (int i = int(vA.x*9.); i < 9; i++) ${Q}`], [`for (int i = 0; i < 9; i += int(vA.x*9.)) ${Q}`], [`${LOOP} { if (vA.x > 0.) i++; ${Q} }`], [`for (int i = 0; i < 9; ) { if (vA.x > 0.) i++; ${Q} }`], [`${LOOP} { { int i = int(vA.x*9.); if (i > 0) ${Q} } }`], ["while (w < vA.x) { w += fwidth(vUv.x) + .1; }"], ["for (float x = 0.; x < fwidth(vUv.x); x += .1) w += x;"], ["for (float x = 0.; x < 1.; x += fwidth(vUv.x) + .1) w += x;"], ["if (vA.x > 0.) for (float x = fwidth(vUv.x); x < 1.; x += .1) w += x;"],
+    // harmless, but not certain
+    ["w = f(uOn);", "float f(float a){ return a > 0. ? fwidth(vUv.x) : 0.; }"], [`${LOOP} { if (i > int(uOn)) break; ${Q} }`], [`if (gl_FrontFacing) ${Q}`],
   ], together = [
-    [Q], [`if (vA.x > .5) w = 1.; ${Q}`], [`${Q} if (vA.x > .5) discard;`], [`if (uOn > 0.) { w = 1.; } else { ${Q} }`], ["w = uOn > 0. ? fwidth(vUv.x) : 0.;"], [`bool k = uOn > .6; if (k) ${Q}`], ["if (fwidth(vUv.x) > 0. && vA.x > .5) w = 1.;"],
-    [`if (vInst.x < 1.) ${Q}`], [`if (vA.z > 0.) ${Q}`], [`if (vInst.x < 1.) discard; ${Q}`], [`if (uOn > 0.) discard; ${Q}`], [`if (uOn > 0.) { if (vA.x > 0.) discard; w = 1.; return; } ${Q}`], [`const float K = 3.; if (K > uOn) ${Q}`],
-    ["if (vA.x > .5) w = textureLod(uMap, vUv, 0.).r + textureGrad(uMap, vUv, vec2(0.), vec2(0.)).r + texelFetch(uMap, ivec2(0), 0).r;"],
-    [`w = f(vA.x); ${Q}`, "float f(float a){ if (a > 0.) return 1.; return 0.; }"], ["w = f(vA.x);", "float f(float a){ float r = 0.; if (a > 0.) r = 1.; return r + fwidth(a); }"], ["w = f(uOn); if (vA.x > 0.) w = g(vUv.x);", "float f(float a){ return a > 0. ? fwidth(vUv.x) : 0.; } float g(float a){ return a*2.; }"],
-    [`${LOOP} { if (i > int(uOn)) break; ${Q} }`], [`${LOOP} { if (float(i) > vA.x) break; w += 1.; } ${Q}`], [`${LOOP} { for (int j = 0; j < 9; j++) { if (vA.x > float(j)) break; w += 1.; } ${Q} }`],
+    [Q], [`if (vA.x > .5) w = 1.; ${Q}`], [`${Q} if (vA.x > .5) discard;`], [`if (uOn > 0.) { w = 1.; } else { ${Q} }`], ["w = uOn > 0. ? fwidth(vUv.x) : 0.;"], [`bool k = uOn > .6; if (k) ${Q}`], ["if (fwidth(vUv.x) > 0. && vA.x > .5) w = 1.;"], ["float k = vA.x > 0. ? 1. : 2., m = fwidth(vUv.x);"],
+    [`if (vInst.x < 1.) ${Q}`], [`if (vA.z > 0.) ${Q}`], [`if (vInst.x < 1.) discard; ${Q}`], [`const float K = 3.; if (min(K, 2.) > uOn) ${Q}`], [`if (K[1] > uOn) ${Q}`, "const float K[2] = float[2](1., 2.);"],
+    [`if (uOn > 0.) { if (vA.x > 0.) discard; w = 1.; return; } ${Q}`], [`if (uOn > 0.) { if (vA.x > 0.) discard; else return; } ${Q}`], [`if (vA.x > 0.) { ${LOOP} { if (i > 3) break; w += 1.; } } ${Q}`],
+    ["if (vA.x > .5) w = textureLod(uMap, vUv, 0.).r + textureProjGradOffset(uMap, vA.xyz, vec2(0.), vec2(0.), ivec2(1)).r + texelFetch(uMap, ivec2(0), 0).r + float(textureSize(uMap, 0).x);"],
+    [`w = f(vA.x); ${Q}`, "float f(float a){ if (a > 0.) return 1.; return 0.; }"], ["w = f(vA.x);", "float f(float a){ float r = 0.; if (a > 0.) r = 1.; return r + fwidth(a); }"], ["w = f(uOn); if (vA.x > 0.) w = g(vUv.x);", "float f(float a){ return a + fwidth(vUv.x); } float g(float a){ return a*2.; }"],
+    [`${LOOP} ${Q}`], [`${LOOP} w += 1.; ${LOOP} { float k = float(i)*2.; if (k > 3.) ${Q} }`], [`${LOOP} { if (float(i) > vA.x) break; w += 1.; } ${Q}`], [`${LOOP} { for (int j = 0; j < 9; j++) { if (vA.x > float(j)) break; w += 1.; } ${Q} }`],
   ];
   expect([apart.filter((c) => ask(c) !== 1), together.filter((c) => ask(c) !== 0)]).toEqual([[], []]);
+  expect(alone("in vec2 vUv; float vInst; void main(){ vInst = vUv.x; if (vInst > 0.) dFdx(vUv); }", ["vInst"]).length).toBe(1);
   // what `#if` leaves out does not count, and what this cannot follow it does not pass over
   const lines = (...l: string[]) => alone(l.join("\n")).length, NOT = "void main(){ this is not read";
   expect([
     lines("#define varying in", "#define FAR 3", "varying vec2 vUv;", "#ifndef FAR", NOT, "#endif", "#if FAR > 2 && !defined(NEAR)", "void main(){ if (vUv.x > 0.) dFdx(vUv.x); }", "#elif 1", NOT, "#else", NOT, "#endif"),
     lines("in vec2 vUv;", "#ifdef NEAR", NOT, "#elif defined( FAR ) || 0", "#if 1", NOT, "#else", NOT, "#endif", "#else", "void main(){ /* if (vUv.x > 0.) */ dFdx(vUv.x); }", "#endif"),
     lines("in vec2 vUv;", "#if 0", NOT, "#elif 1", "void main(){ if (vUv.x > 0.) dFdy(vUv.x); }", "#else", NOT, "#endif"),
-  ]).toEqual([1, 0, 1]);
-  const M = "void main(){}\n", odd = [
-    "#define ask(a) dFdx(a)\n", "#define far(a) (a > vUv.x)\n", "#define FAR \\\nuniform float uOn;\n", "#define FAR 1\n#undef FAR\n", "varying vec2 vUv;", "vec4 f(sampler2D a){ return texture2D(a, vec2(0.)); }", "vec4 f(samplerCube a){ return textureCube(a, vec3(0.)); }",
-    "void f(){ switch (1) { case 1: break; }; }", "void f(){ do { } while (false); }", "void f(){ discard; }",
-  ];
-  expect([alone("#version 300 es\n#define near(a) clamp(a, 0., 1.)\n#define far(a) (1. - near(a))\n" + M), odd.filter((o) => { try { alone(o + M); return true; } catch { return false; } })]).toEqual([[], []]);
+    lines("in vec2 vUv;", "#if !defined GL_ES || __VERSION__ < 300", NOT, "#else", "void main(){ if (vUv.x > 0.) dFdy(vUv.x); }", "#endif"),
+    lines("in vec2 vUv; // here\r#if 1\rvoid main(){ if (vUv.x > 0.) dFdy(vUv.x); }\r#else", NOT, "#endif"),
+  ]).toEqual([1, 0, 1, 1, 1]);
+  const says = (code: string) => { try { return alone(`${code}\nvoid main(){}`); } catch (x) { return (x as Error).message; } };
+  expect(["#version 300 es\n#define saturate( a ) clamp( a, 0.0, 1.0 )\n#define whiteComplement( a ) ( 1.0 - saturate( a ) )", "#define put(a, b) a = b", "#define saturate( a ) dFdx( a )", "#undef FAR", "#ifdef GL_EXT_a", "#if defined(GL_EXT_a) || __LINE__ > 3", "#if __LINE__ > 3", "#if 3 / 2 == 1", "#define FAR \\\nuniform float uOn;", "void f(){ switch (1) { case 1: break; } }", "void f(){ do { } while (false); }", "void f(){ discard; }"].map(says)).toEqual([
+    [], "not understood: #define put(a, b) a = b", "not understood: #define saturate( a ) dFdx( a )", "not understood: #undef FAR", "only the graphics card knows GL_EXT_a", "only the graphics card knows GL_EXT_a", "only the graphics card knows __LINE__", "a division is not understood", "a line that goes on in the next is not understood", "switch is not understood", "do is not understood", "discard in f is not understood",
+  ]);
 });
 
 /** What is raised to a power without `max(0., …)` around it, and why it is never below zero. */
