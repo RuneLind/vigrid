@@ -249,7 +249,8 @@ export class Sim {
 
   /** The only way anyone (human, script, LLM) changes the game. Returns an error text or null. */
   issue(player: number, cmd: Command): string | null {
-    if (this.over || !this.players[player]?.alive) return "the match is over for you";
+    const over = this.overFor(player);
+    if (over) return over;
     if (cmd.c === "produce" || cmd.c === "repeat" || cmd.c === "rally") {
       const f = this.get(cmd.factory);
       if (!f || f.owner !== player || !f.def.build || f.def.cls !== "building") return "not your factory";
@@ -297,6 +298,8 @@ export class Sim {
     return null;
   }
 
+  private overFor(player: number): string { return this.over || !this.players[player]?.alive ? "the match is over for you" : ""; }
+
   /**
    * What an order comes down to for each unit that takes it. A text says why nobody does.
    * It changes nothing, so the route preview asks here too. It does not say if a building
@@ -304,6 +307,8 @@ export class Sim {
    * everyone goes to the same place.
    */
   share(player: number, us: Unit[], o: Order, queue = false, slots?: { x: number; z: number }[]): string | { u: Unit; orders: Order[]; /** adds a point to a patrol that goes on */ more: boolean }[] {
+    const over = this.overFor(player);
+    if (over) return over;
     const give = (u: Unit, ...orders: Order[]) => ({ u, orders: queue && u.orders.length >= MAX_ORDERS ? orders.slice(1) : orders, more: false });
     switch (o.t) {
       case "build": {

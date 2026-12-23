@@ -22,6 +22,8 @@ export interface Plan { legs: Leg[]; stops: Stop[] }
 const STEP = 8;
 /** Units closer together than this set off as one group. */
 const CLUMP = 72;
+/** A new patrol starts where the unit is at the click. The preview moves that place only when the unit has come this far, or every step would need new ways. */
+const DRIFT = 24;
 /** A unit rolls on a little after it has come within reach. */
 const BRAKE = 3;
 /** No more than this many legs at once. `Bands` has room for them all. */
@@ -29,6 +31,7 @@ export const MAX_LEGS = 160;
 /** Radius of something that is only a dot on the radar: that of a tank, whatever it is. */
 const DOT = DEFS.tank.radius;
 const NONE: Plan = { legs: [], stops: [] };
+const goal = (q: Walk): Spot => ({ x: q.fx ?? q.x, z: q.fz ?? q.z });
 const d2 = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 
 /** Split into clumps. Two of them within `gap` of each other always share one. */
@@ -75,6 +78,8 @@ export class Routes {
   private ways = new Map<string, { pts: number[]; ok: boolean; version: number; used: number }>();
   /** the last way drawn in each place, shown until its replacement is ready */
   private shown = new Map<string, { pts: number[]; ok: boolean }>();
+  /** where a first patrol would start, per unit */
+  private starts = new Map<number, Spot>();
   private calls = 0;
 
   constructor(private sim: Sim) { this.nav = new Nav(sim.map.blocked); }
@@ -97,7 +102,7 @@ export class Routes {
       const share = sim.share(viewer, mobile, o, true, []); // no slots: the band leads to the middle of the group
       if (typeof share === "string") continue;
       const dot = "target" in o && this.dot(viewer, o.target); // what it is decides if they can hit it, and the player does not know that
-      for (const { u, orders, more } of share) { const c = chains.get(u)!; if (more || c.length < MAX_ORDERS || o.t === "patrol") c.push(...(dot ? orders.map((q) => (q.t === "attackMove" ? o : q)) : orders)); }
+      for (const { u, orders, more } of share) { const c = chains.get(u)!; if (more || c.length < MAX_ORDERS || o.t === "patrol") c.push(...(dot ? orders.map((q) => (q.t === "attackMove" ? o : q)) : o.t === "patrol" && !more && orders.length > 1 ? [this.start(u), ...orders.slice(1)] : orders)); }
     }
 
     /** One leg from a place to a stop, unless another group already drew the same. Returns where it ends. */
@@ -121,8 +126,9 @@ export class Routes {
     const todo: { us: Unit[]; from: Spot; k: number; air: boolean }[] = [], follow = (us: Unit[], from: Spot, k: number, air: boolean) => { todo.push({ us, from, k, air }); };
     const visit = ({ us, from, k, air }: (typeof todo)[number]): void => {
       const parts = new Map<string, Unit[]>();
-      const first = us[0]!, loop = k > 1 && k === first.orders.length ? first.orders.find((q): q is Walk => q.t === "patrol") : undefined;
-      if (loop && all) go(us, from, k, { x: loop.fx ?? loop.x, z: loop.fz ?? loop.z }, 0, "patrol", false, air); // a patrol starts over after its last stop
+      // a patrol starts over after its last stop
+      const ends = k > 1 ? us.filter((u) => chains.get(u)!.length === k && chains.get(u)!.some((q) => q.t === "patrol")) : [], back = (u: Unit) => goal(chains.get(u)!.find((q): q is Walk => q.t === "patrol")!);
+      if (ends.length) for (const c of clumps(ends, back, 48)) go(c, from, k, middle(c, back), 0, "patrol", k > c[0]!.orders.length, air);
       for (const u of us) {
         const o = chains.get(u)![k];
         if (!o) continue;
@@ -148,9 +154,9 @@ export class Routes {
           }
           mark({ ...s, x: at.x, z: at.z, ok, stand, def: o.t === "build" ? o.def : undefined, begun: o.t === "build" && sim.units.some((v) => !v.dead && v.owner === viewer && v.def.id === o.def && d2(v, o) < 2) });
         } else {
-          const goal = (u: Unit) => { const q = chains.get(u)![k] as Walk; return { x: q.fx ?? q.x, z: q.fz ?? q.z }; };
-          for (const c of clumps(part, goal, 48)) {
-            const leg = go(c, from, k, middle(c, goal), 0, o.t, isNext, air);
+          const to = (u: Unit) => goal(chains.get(u)![k] as Walk);
+          for (const c of clumps(part, to, 48)) {
+            const leg = go(c, from, k, middle(c, to), 0, o.t, isNext, air);
             mark({ ...s, ...leg.end, ok: leg.ok });
             follow(c, leg.ok ? leg.end : from, k + 1, air);
           }
@@ -165,6 +171,12 @@ export class Routes {
     if (this.ways.size > 500) for (const [k, w] of this.ways) if (w.used < this.calls - 60) this.ways.delete(k);
     if (this.shown.size > 500) this.shown.clear();
     return { legs, stops };
+  }
+
+  private start(u: Unit): Walk {
+    let p = this.starts.get(u.id);
+    if (!p || !u.orders.length || d2(p, u) > DRIFT) this.starts.set(u.id, (p = { x: u.x, z: u.z }));
+    return { t: "patrol", ...p };
   }
 
   /** Bring the buildings up to date with what this player knows. */

@@ -153,10 +153,12 @@ describe("route preview", () => {
     order(s, [t], { t: "patrol", x: p.x, z: p.z }, true);
     const loop = r.plan(0, [t], [], true).legs;
     expect(spots(loop.at(-1)!).at(-1)!).toEqual(spots(loop[1]!)[0]!);
+    t.orders.push(t.orders.shift()!); // on its way to the second stop: without Shift only that is shown
+    expect(r.plan(0, [t], [], false).legs.length).toBe(1);
     // an island: open ground that no way leads to
     const isle = s.map.blocked.findIndex((v, i) => !v && !s.nav.reachable(s.nav.field(Nav.cell(a.x, a.z)), Nav.center(i).x, Nav.center(i).z));
     if (isle < 0) throw new Error("map 7 has no island");
-    expect(r.plan(0, [t], [{ t: "move", ...Nav.center(isle) }], true).legs.at(-1)).toMatchObject({ ok: false, next: true });
+    expect(r.plan(0, [t], [{ t: "move", ...Nav.center(isle) }], true).legs.filter((l) => l.t === "move")).toMatchObject([{ ok: false, next: true }]);
   });
 
   test("a building on the last of many stops bends that leg too", () => {
@@ -368,5 +370,57 @@ describe("route preview", () => {
     }
     expect(seen.size).toBe(1);
     expect(JSON.parse([...seen][0]!).stops).toMatchObject([{ t: "attack", next: true, ok: true }]);
+  });
+
+  test("the start of a first patrol does not move with every step of a unit on its way", () => {
+    const s = duel(), r = routes(s), spot = s.map.spots.slice(0, 16), us = spot.map((p) => { const q = free(s, p.x + 30, p.z + 30); return s.spawn("tank", 0, q.x, q.z, 1); }), mid = free(s, 1024, 1024), next: Order[] = [{ t: "patrol", ...mid }];
+    us.forEach((u, i) => order(s, [u], { t: "move", x: spot[(i + 5) % 16]!.x, z: spot[(i + 5) % 16]!.z }));
+    s.step();
+    r.plan(0, us, next, true);
+    let ways = 0;
+    const field = r.nav.field.bind(r.nav);
+    r.nav.field = (goal) => { ways++; return field(goal); };
+    const ticks = 30;
+    for (let i = 0; i < ticks; i++) {
+      s.step();
+      for (const { t, x, z } of r.plan(0, us, next, true).stops) if (t === "patrol" && Math.hypot(x - mid.x, z - mid.z) > 1) expect(Math.min(...us.map((u) => Math.hypot(u.x - x, u.z - z)))).toBeLessThan(25);
+    }
+    expect(us.filter((u) => u.orders.length).length).toBe(16);
+    // one without orders can be pushed aside, and starts exactly where it is
+    const idle = s.commander(0)!, start = () => { const q = r.plan(0, [idle], next, true).stops[0]!; return [q.x, q.z]; };
+    expect(start()).toEqual([idle.x, idle.z]);
+    idle.x += 5;
+    expect(start()).toEqual([idle.x, idle.z]);
+    // the way to the first stop is new each time; the rest is only drawn again when the unit has come some distance
+    expect(ways).toBeLessThan(us.length * ticks * 1.5);
+  });
+
+  test("the way that closes a patrol is the one the click gives", () => {
+    const s = duel(), r = routes(s), spot = s.map.spots.slice(6, 12), a = free(s, 1024, 1024), us = [0, 1, 2].map((i) => { const q = free(s, a.x + i * 24, a.z); return s.spawn("tank", 0, q.x, q.z, 1); }), wrong: string[] = [];
+    const legs = (all: Leg[]) => all.map((l) => { const p = spots(l), q = p.at(-1)!; return `${l.t} ${p[0]!.x.toFixed(0)},${p[0]!.z.toFixed(0)} > ${q.x.toFixed(0)},${q.z.toFixed(0)}`; }).sort();
+    const walk = (t: "move" | "patrol", i: number): Order => ({ t, x: spot[i]!.x, z: spot[i]!.z });
+    let loops = 0;
+    for (const before of [[], [walk("move", 0)], [walk("patrol", 0)], [walk("patrol", 0), walk("patrol", 1)], [walk("move", 0), walk("patrol", 1)], [walk("patrol", 0), walk("move", 1)]]) for (const o of [walk("patrol", 3), walk("move", 3)]) for (const n of [1, 3]) {
+      for (const u of us) u.orders = [];
+      const g = us.slice(0, n);
+      before.forEach((q, k) => order(s, g, q, k > 0));
+      const seen = r.plan(0, g, [o], true), old = r.plan(0, g, [], true);
+      order(s, g, o, true);
+      const then = r.plan(0, g, [], true), last = then.legs.at(-1)!;
+      if (legs(seen.legs).join() !== legs(then.legs).join()) wrong.push(`${n} with ${before.map((q) => q.t)} then ${o.t}\n  shown ${legs(seen.legs).join(" | ")}\n  given ${legs(then.legs).join(" | ")}`);
+      if (g[0]!.orders.some((q) => q.t === "patrol")) { loops++; expect(last.t).toBe("patrol"); expect(seen.legs.at(-1)!.next).toBe(true); expect(old.legs.every((l) => !l.next)).toBe(true); expect(then.stops).toContainEqual(expect.objectContaining({ t: "patrol", ...spots(last).at(-1)! })); expect(r.plan(0, g, [], false).legs.length).toBe(1); }
+    }
+    expect(wrong.slice(0, 4).join("\n")).toBe("");
+    expect(loops).toBe(20);
+  });
+
+  test("nothing is shown to somebody who can no longer give orders", () => {
+    const s = duel(), r = routes(s), b = s.commander(0)!, o: Order = { t: "move", x: b.x + 200, z: b.z + 100 }, next = () => r.plan(0, [b], [o], true).stops.length, give = () => s.issue(0, { c: "order", units: [b.id], order: o, queue: true });
+    expect(next()).toBe(1);
+    s.players[0]!.alive = false;
+    expect([next(), give()]).toEqual([0, "the match is over for you"]);
+    s.players[0]!.alive = true;
+    s.over = { winner: 1, reason: "" } as unknown as typeof s.over;
+    expect([next(), give()]).toEqual([0, "the match is over for you"]);
   });
 });
