@@ -21,21 +21,22 @@ test("rings and lines show what was put this frame, no more than there is room f
   expect([[a.getX(1), a.getY(1), a.getZ(1)], [b.getX(1), b.getY(1), b.getZ(1)], [col.getX(1), col.getY(1), col.getZ(1)]]).toEqual([[1, 1, 2], [2, 3, 4], [1, 0, 0]]);
 });
 
-test("a ring is not cut off by the square it is drawn on, however small it is on the screen", () => {
-  const cam = new StrategicCamera(() => 0), rings = new Rings(1, cam), c = new THREE.Color(), m = new THREE.Matrix4(), size = new THREE.Vector3(), radii = [...new Set(Object.values(DEFS).map((d) => d.radius * 1.35 + 1))];
+test("the square that a ring is drawn on has room for its line and dark rim, and is no larger than that", () => {
+  const land = 60, cam = new StrategicCamera(() => land), rings = new Rings(1, cam), c = new THREE.Color(), m = new THREE.Matrix4(), radii = [...new Set(Object.values(DEFS).map((d) => d.radius * 1.35 + 1))];
   rings.mesh.geometry.computeBoundingBox();
-  let least = Infinity, where = "";
+  const edge = rings.mesh.geometry.boundingBox!.max.x, wrong: string[] = [];
+  // how many radii of the ring the shader takes it to be from the middle of the square to its edge
+  const out = new Function("instanceMatrix", `return ${edge}${/vP = position\.xz([^;]*);/.exec((rings.mesh.material as THREE.ShaderMaterial).vertexShader)![1]}`) as (m: { x: number; y: number }[]) => number;
   for (const [w, h] of [[1440, 860], [900, 420], [390, 300]] as const) for (const dist of [75, 160, 330, 620, 860]) {
     cam.w = w; cam.h = h; cam.jump(1024, 1024, dist);
     for (const [sx, sy] of [[0.5, 0.5], [0.5, 0.02], [0.03, 0.05], [0.97, 0.95]] as const) for (const r of radii) {
-      const { x, z } = cam.pick(sx * w, sy * h), at = (dx: number, dz: number) => cam.project(x + dx, 1, z + dz);
-      rings.begin(); rings.put(x, 0, z, r, c); rings.end();
-      rings.mesh.getMatrixAt(0, m); m.decompose(new THREE.Vector3(), new THREE.Quaternion(), size);
-      const half = size.x * rings.mesh.geometry.boundingBox!.max.x; // of the square, on the ground
-      // from the ring to the edge of the square in CSS pixels: up, down, left and right. The dark rim goes 4 out
+      const { x, z } = cam.pick(sx * w, sy * h), at = (dx: number, dz: number) => cam.project(x + dx, land + 1, z + dz);
+      rings.begin(); rings.put(x, land, z, r, c); rings.end(); rings.mesh.getMatrixAt(0, m);
+      const half = m.elements[0]! * edge, ring = half / out([{ x: m.elements[0]!, y: 0 }, { x: 0, y: m.elements[5]! }]); // on the ground
+      // from the ring to the edge of the square in CSS pixels: up, down, left and right. The rim goes 4 out
       const room = Math.min(at(0, -r).y - at(0, -half).y, at(0, half).y - at(0, r).y, at(-r, 0).x - at(-half, 0).x, at(half, 0).x - at(r, 0).x);
-      if (room < least) { least = room; where = `${room.toFixed(1)} pixels round radius ${r}, distance ${dist}, window ${w}x${h}, at ${sx},${sy}`; }
+      if (Math.abs(ring - r) > 1e-3 || room < 3.9 || room > 4.5) wrong.push(`radius ${r} drawn as ${ring.toFixed(2)} with ${room.toFixed(2)} pixels, distance ${dist}, window ${w}x${h}, at ${sx},${sy}`);
     }
   }
-  expect([where, least > 3.9]).toEqual([where, true]);
+  expect(wrong.slice(0, 5)).toEqual([]);
 });
