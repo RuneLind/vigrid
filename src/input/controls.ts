@@ -140,7 +140,7 @@ export class Controls {
       return this.context(e.clientX, e.clientY, e.shiftKey);
     }
     if (d.b !== 0) return;
-    if (this.overlay.place) return this.placeNow(e.shiftKey);
+    if (this.overlay.place) return this.placeNow(e.shiftKey, d);
     if (this.mode) return this.modeClick(e);
     if (box) return this.selectBox(box, e.shiftKey);
     const u = this.unitAt(e.clientX, e.clientY);
@@ -270,8 +270,8 @@ export class Controls {
 
   startPlace(def: DefId): void { this.cancel(); this.overlay.place = { def, at: [], ok: [] }; this.hooks.changed(); }
 
-  private preview(): void {
-    const p = this.overlay.place!, w = this.scene.cam.pick(this.mx, this.my), d = this.down;
+  private preview(d = this.down): void {
+    const p = this.overlay.place!, w = this.scene.cam.pick(this.mx, this.my);
     const one = (x: number, z: number) => {
       if (p.def === "mex") { const s = this.sim.spotAt(x, z, Math.max(40, 26 * this.scene.cam.unitsPerPixel)); if (s) return { x: s.x, z: s.z }; }
       return this.sim.snap(p.def, x, z);
@@ -286,9 +286,10 @@ export class Controls {
     p.ok = p.at.map((q) => this.sim.canPlace(p.def, q.x, q.z));
   }
 
-  private placeNow(keep: boolean): void {
+  /** @param d where the button went down: a row starts there */
+  private placeNow(keep: boolean, d: Controls["down"]): void {
     const p = this.overlay.place!;
-    this.preview();
+    this.preview(d);
     let queued = keep, any = false, taken = 0;
     p.at.forEach((q, i) => { if (p.ok[i]) { taken += this.issue({ t: "build", def: p.def, ...q }, queued).takers; queued = any = true; } });
     this.answer(taken, "place");

@@ -1,0 +1,106 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import type { Controls } from "../src/input/controls.ts";
+import type { Scene3D } from "../src/render/scene.ts";
+import { DEFS, type DefId } from "../src/sim/defs.ts";
+import { Sim, type Unit } from "../src/sim/sim.ts";
+
+/** A canvas nobody looks at. */
+const ink: object = new Proxy(() => {}, { get: (_, k) => (k === "createImageData" || k === "getImageData" ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }) : ink), apply: () => ink, set: () => true });
+/** As much of a page element as the panel uses. */
+class El {
+  kids: (El | string)[] = []; up: El | null = null;
+  hidden = false; className = ""; title = ""; src = ""; alt = ""; width = 0; height = 0;
+  onclick: ((e: object) => void) | null = null; oncontextmenu: ((e: object) => void) | null = null;
+  style = { setProperty() {} };
+  constructor(readonly tag: string) {}
+  classList = { toggle: (c: string, on: boolean) => { const has = new Set(this.className.split(/\s+/).filter(Boolean)); if (on) has.add(c); else has.delete(c); this.className = [...has].join(" "); } };
+  append(...k: (El | string)[]) { for (const e of k) if (e instanceof El) e.up = this; this.kids.push(...k); }
+  replaceChildren(...k: (El | string)[]) { for (const e of this.children) e.up = null; this.kids = []; this.append(...k); }
+  get children(): El[] { return this.kids.filter((e): e is El => e instanceof El); }
+  get lastElementChild(): El | null { return this.children.at(-1) ?? null; }
+  get textContent(): string { return this.kids.map((e) => (e instanceof El ? e.textContent : e)).join(""); }
+  set textContent(t: string) { this.replaceChildren(t); }
+  setAttribute() {}
+  getContext() { return ink; }
+  toDataURL() { return ""; }
+}
+const page = new Map<string, El>(), $ = (id: string) => { if (!page.has(id)) page.set(id, new El(id)); return page.get(id)!; };
+const browser = { innerWidth: 800, innerHeight: 600, devicePixelRatio: 1, document: { getElementById: $, createElement: (t: string) => new El(t) } };
+beforeAll(() => { Object.assign(globalThis, browser); });
+afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Record<string, unknown>)[k]; }); // other test files share this process
+
+/** The panel of a match, and what its buttons ask for. */
+async function panel(s: Sim, sel: Unit[]) {
+  const { Hud } = await import("../src/ui/hud.ts"), asked: string[] = [];
+  const ctl = {
+    me: 0, overlay: { viewer: 0, place: null as object | null, showOrders: false }, mode: null as string | null, buildKeys: false, box: null, selection: sel,
+    queueUnit: (d: DefId, n: number) => asked.push(`queue ${d} ${n}`), startPlace: (d: DefId) => asked.push(`place ${d}`), setMode: (m: string) => asked.push(`mode ${m}`), stop: () => asked.push("stop"), select: (ids: number[]) => asked.push(`select ${ids.join()}`),
+  };
+  const hud = new Hud(s, { cam: { strategic: 0, bounds: () => ({ x0: 0, z0: 0, x1: 100, z1: 100 }) } } as unknown as Scene3D, ctl as unknown as Controls, [], []);
+  const draw = () => hud.update(1, { paused: false, speed: 1, waiting: false });
+  draw();
+  const all = () => ["info", "cmds", "build"].flatMap((id) => { const out: El[] = [], dig = (e: El) => { for (const k of e.children) { if (k.tag === "button") out.push(k); dig(k); } }; dig($(id)); return out; });
+  const button = (text: string) => all().find((b) => b.textContent.includes(text))!;
+  /** A slow click: the finger goes down, the match goes on, the finger lifts. A button that is gone by then hears nothing. */
+  const click = (text: string, meanwhile: () => void) => { const b = button(text); meanwhile(); draw(); if (b.up) b.onclick!({ shiftKey: false }); return asked.splice(0); };
+  return { ctl, draw, all, button, click };
+}
+const setup = () => { const s = new Sim(7, [{ name: "A" }, { name: "B" }]), b = s.commander(0)!, at = s.findPlacement("land_factory", b.x + 90, b.z)!; return { s, b, f: s.spawn("land_factory", 0, at.x, at.z, 1) }; };
+
+test("a slow click on a factory at work is heard", async () => {
+  const { s, f } = setup(), h = await panel(s, [f]), tank = DEFS.tank.name;
+  f.making = { def: "tank", progress: 0.1 };
+  h.draw();
+  expect($("info").textContent).toContain(`Building ${tank}, 10%`);
+  // the percentage goes up, a unit leaves the queue, the metal runs low, the factory is hit
+  expect(h.click(tank, () => { f.making!.progress = 0.11; })).toEqual(["queue tank 1"]);
+  expect($("info").textContent).toContain(`Building ${tank}, 11%`);
+  f.queue = [{ def: "tank", n: 3 }];
+  expect(h.click(tank, () => { f.queue = [{ def: "tank", n: 1 }]; })).toEqual(["queue tank 1"]);
+  expect(h.click(tank, () => { s.players[0]!.metal = 0; })).toEqual(["queue tank 1"]);
+  expect(h.click(tank, () => { f.hp -= 100; })).toEqual(["queue tank 1"]);
+  h.click("Repeat", () => { f.making!.progress = 0.3; });
+  expect(f.repeat).toBe(true);
+  h.draw();
+  h.click("Repeat", () => { f.making!.progress = 0.4; });
+  expect(f.repeat).toBe(false);
+});
+
+test("a slow click on a command, a building or a kind of unit is heard", async () => {
+  const { s, b } = setup(), t = s.spawn("tank", 0, b.x + 60, b.z + 60, 1), u = s.spawn("tank", 0, b.x + 60, b.z + 90, 1), h = await panel(s, [b]);
+  expect(h.click("Patrol", () => { b.hp -= 50; })).toEqual(["mode patrol"]);
+  expect(h.click(DEFS.solar.name, () => { b.hp -= 50; })).toEqual(["place solar"]);
+  expect(h.click(DEFS.solar.name, () => { s.players[0]!.metal = 0; })).toEqual(["place solar"]);
+  h.ctl.selection = [b, t, u];
+  h.draw();
+  expect(h.click("2", () => { h.ctl.selection = [b, u]; })).toEqual([`select ${u.id}`]); // one tank died meanwhile
+});
+
+test("the panel follows the match and the selection", async () => {
+  const { s, b, f } = setup(), h = await panel(s, [f]), tank = DEFS.tank.name;
+  const badge = () => h.button(tank).textContent.split("220 · 1900")[1]; // what comes after the price
+  f.queue = [{ def: "tank", n: 3 }]; s.players[0]!.metal = 0; h.draw();
+  expect([badge(), h.button(tank).className, h.button("Repeat").className]).toEqual(["3", "poor", "rep"]);
+  f.making = { def: "tank", progress: 0.5 }; f.repeat = true; s.players[0]!.metal = 900; h.draw();
+  expect([badge(), h.button(tank).className.trim(), h.button("Repeating").className]).toEqual(["4", "", "rep on"]);
+  f.queue = []; f.making = null; h.draw();
+  expect(badge()).toBe("");
+  // to the commander: other buttons, and the mode and the building that are on show
+  h.ctl.selection = [b]; h.ctl.mode = "patrol"; h.ctl.overlay.place = { def: "solar" }; h.draw();
+  expect(h.all().filter((e) => /\bon\b/.test(e.className)).map((e) => e.textContent.replace(/\d.*$/, ""))).toEqual(["PPatrol", `W${DEFS.solar.name}`]);
+  expect(h.button("Repeat")).toBeUndefined();
+  h.ctl.mode = null; h.ctl.overlay.place = null; h.draw();
+  expect(h.all().filter((e) => /\bon\b/.test(e.className)).length).toBe(0);
+  // a tank takes no orders to build, an enemy none at all
+  const t = s.spawn("tank", 0, b.x + 60, b.z + 60, 1), foe = s.spawn("tank", 1, b.x + 90, b.z + 60, 1);
+  foe.hp -= 100;
+  h.ctl.selection = [t]; h.draw();
+  expect(h.all().map((e) => e.textContent)).toEqual(["AAttack", "PPatrol", "GGuard", "SStop"]);
+  expect($("info").textContent).toBe(`${tank}${DEFS.tank.role}1550 of 1550 hit points`);
+  h.ctl.selection = [foe]; h.draw();
+  expect(h.all().map((e) => e.textContent)).toEqual([]);
+  h.ctl.selection = [t, b, f]; h.draw();
+  expect([$("info").textContent, h.button(DEFS.solar.name) !== undefined]).toEqual(["3 selected111", true]);
+  h.ctl.selection = []; h.draw();
+  expect($("panel").hidden).toBe(true);
+});
