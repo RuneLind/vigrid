@@ -214,8 +214,8 @@ export class Controls {
 
   private wreckAt(x: number, z: number): number {
     let best = 0, bd = Math.max(16, 12 * this.scene.cam.unitsPerPixel);
-    const { explored } = this.sim.players[this.me]!;
-    for (const w of this.sim.wrecks.values()) { if (!explored[Nav.cell(w.x, w.z)]) continue; const d = Math.hypot(w.x - x, w.z - z) - w.def.radius * 0.5; if (d < bd) { bd = d; best = w.id; } }
+    const { explored, ghosts } = this.sim.players[this.me]!, stands = (w: { x: number; z: number }) => { for (const g of ghosts.values()) if (g.x === w.x && g.z === w.z) return true; return false; }; // as far as the player knows
+    for (const w of this.sim.wrecks.values()) { if (!explored[Nav.cell(w.x, w.z)] || stands(w)) continue; const d = Math.hypot(w.x - x, w.z - z) - w.def.radius * 0.5; if (d < bd) { bd = d; best = w.id; } }
     return best;
   }
 

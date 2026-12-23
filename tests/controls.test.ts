@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Scene3D } from "../src/render/scene.ts";
 import { DEFS } from "../src/sim/defs.ts";
 import { Nav } from "../src/sim/nav.ts";
@@ -7,7 +7,9 @@ import { Sim, type Unit } from "../src/sim/sim.ts";
 /** Something to listen to and shout at, instead of a browser. */
 const target = () => { const on: Record<string, ((e: unknown) => void)[]> = {}; return { addEventListener: (t: string, f: (e: unknown) => void) => { (on[t] ??= []).push(f); }, emit: (t: string, e: object = {}) => on[t]?.forEach((f) => f(e)), focus() {}, setPointerCapture() {} }; };
 const win = target(), page = target();
-beforeAll(() => { Object.assign(globalThis, { innerWidth: 800, innerHeight: 600, window: win, document: page }); });
+const browser = { innerWidth: 800, innerHeight: 600, window: win, document: page };
+beforeAll(() => { Object.assign(globalThis, browser); });
+afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Record<string, unknown>)[k]; }); // other test files share this process
 
 /** The player's hands on a map seen from straight above, where one pixel is one unit of ground. */
 async function hands(s: Sim, sel: Unit[]) {
@@ -20,9 +22,10 @@ async function hands(s: Sim, sel: Unit[]) {
     c,
     /** what the preview shows with Shift held and the cursor there */
     over(p: { x: number; z: number }) { win.emit("pointermove", at(p)); c.update(0); return c.overlay.next; },
-    /** a click with two fingers */
+    /** a line drawn with two fingers, not let go of yet */
     draw(path: { x: number; z: number }[], more: object) { canvas.emit("pointerdown", at(path[0]!, { button: 2, ...more })); for (const p of path.slice(1)) win.emit("pointermove", at(p, more)); c.update(0); return c.overlay.next; },
     drop(p: { x: number; z: number }, more = {}) { win.emit("pointerup", at(p, { button: 2, ...more })); },
+    /** a click with two fingers */
     click(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 2, ...more })); win.emit("pointerup", at(p, { button: 2, ...more })); },
   };
 }
@@ -89,10 +92,49 @@ describe("what the cursor gives away", () => {
     expect(h.over(spot)).toEqual([{ t: "move", ...spot }]);
   });
 
+  test("a remembered extractor that has been destroyed out of sight", async () => {
+    const { s, e } = setup(), h = await hands(s, [e]), p = s.map.spots.filter((q) => !s.players[0]!.explored[Nav.cell(q.x, q.z)]).at(-1)!, spot = { x: p.x, z: p.z }, me = s.players[0]!;
+    const m = mex(s, 1, p);
+    me.explored.fill(1);
+    me.ghosts.set(m.id, { id: m.id, def: m.def, owner: 1, x: m.x, z: m.z });
+    const alive = h.over(spot);
+    s["kill"](m, 0);
+    expect([...s.wrecks.values()].some((w) => w.x === m.x && w.z === m.z)).toBe(true);
+    expect(h.over(spot)).toEqual(alive);
+    h.c.setMode("reclaim");
+    expect(h.over(spot)).toEqual([]);
+    h.c.setMode(null);
+    // once somebody has been there, the wreck is there to take, whatever else one remembers
+    me.ghosts.delete(m.id);
+    for (const [id, x, z] of [[1, m.x + 200, m.z], [2, m.x, m.z + 200]] as const) me.ghosts.set(id, { id, def: m.def, owner: 1, x, z });
+    expect(h.over(spot)).toMatchObject([{ t: "reclaim" }]);
+  });
+
   test("your own extractor is no place for another", async () => {
     const { s, e } = setup(), h = await hands(s, [e]), p = s.map.spots.filter((q) => s.spotOwner(q.id) === undefined).at(-1)!, m = mex(s, 0, p);
     expect(h.over({ x: p.x + 1, z: p.z })).toEqual([{ t: "repair", target: m.id }]);
     h.c.select([e.id, m.id]);
     expect(h.over(p)).toEqual([{ t: "move", x: p.x, z: p.z }]);
+  });
+});
+
+describe("an order the match refuses", () => {
+  test("becomes a move only when it was to build something", async () => {
+    const { s, e } = setup(), h = await hands(s, [e]), [p, q] = s.map.spots.filter((v) => !s.players[0]!.explored[Nav.cell(v.x, v.z)] && s.spotOwner(v.id) === undefined).slice(-2) as [{ id: string; x: number; z: number }, { id: string; x: number; z: number }];
+    // taken as it is
+    h.click(p, { shiftKey: false });
+    expect(e.orders).toMatchObject([{ t: "build", def: "mex", x: p.x, z: p.z }]);
+    // refused, and put after what is already queued
+    mex(s, 1, q);
+    h.click(q);
+    expect(e.orders).toMatchObject([{ t: "build" }, { t: "move", fx: q.x, fz: q.z }]);
+    h.click(q, { shiftKey: false });
+    expect(e.orders).toMatchObject([{ t: "move", fx: q.x, fz: q.z }]);
+    // somebody without a gun does not walk up to the enemy
+    const at = Nav.center(s.nav.nearestFree(e.x + 60, e.z)), foe = s.spawn("tank", 1, at.x, at.z, 1), before = [...e.orders];
+    s["updateFog"]();
+    expect(h.over(foe)).toEqual([{ t: "attack", target: foe.id }]);
+    h.click(foe, { shiftKey: false });
+    expect(e.orders).toEqual(before);
   });
 });
