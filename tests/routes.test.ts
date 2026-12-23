@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { SkirmishAI } from "../src/ai/skirmish.ts";
-import { Routes, type Leg } from "../src/render/routes.ts";
-import { DEFS, WORLD } from "../src/sim/defs.ts";
+import { Routes, type Leg, type Stop } from "../src/render/routes.ts";
+import { DEFS, WORLD, type DefId } from "../src/sim/defs.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { Sim, type Order, type Unit } from "../src/sim/sim.ts";
 
@@ -191,5 +191,46 @@ describe("route preview", () => {
       expect(length(legs[0]!)).toBeCloseTo(Math.hypot(a.x - to.x, a.z - to.z), 3);
       expect(legs[0]!.lift).toBe(0);
     }
+  });
+
+  test("shows exactly what the click would order, for every order, unit and target", () => {
+    const s = duel(), r = routes(s), b = s.commander(0)!, put = (id: DefId, o: number, dx: number, dz: number) => { const p = free(s, b.x + dx, b.z + dz); return s.spawn(id, o, p.x, p.z, 1); };
+    const mine = (["tank", "artillery", "scout", "engineer", "fighter"] as const).map((id, i) => put(id, 0, -60 + i * 30, 60)), hurt = put("tank", 0, 30, 110), foe = put("tank", 1, 90, 60), jet = put("fighter", 1, 90, 90);
+    const site = s.findPlacement("solar", b.x - 80, b.z)!, far = put("tank", 1, 0, 0);
+    s.wrecks.set(9999, { id: 9999, def: DEFS.tank, x: b.x - 60, z: b.z + 90, heading: 0, metal: 50, full: 50 });
+    for (let i = 0; i < 4; i++) s.step();
+    Object.assign(far, { x: s.commander(1)!.x, z: s.commander(1)!.z - 60 });
+    hurt.hp = 100;
+    const spot = s.map.spots.find((p) => s.spotOwner(p.id) === undefined)!, ground = free(s, b.x + 40, b.z + 160);
+    const targets = [hurt, mine[0]!, b, foe, jet, far].map((u) => u.id), orders: Order[] = [
+      ...(["move", "attackMove", "patrol"] as const).flatMap((t) => [{ t, ...ground }, { t, x: -400, z: 300 }, { t, x: 5000, z: 9000 }]),
+      ...(["attack", "overcharge", "guard", "repair"] as const).flatMap((t) => targets.map((target) => ({ t, target }))),
+      { t: "reclaim", target: 9999 }, { t: "reclaim", target: 12345 }, { t: "build", def: "solar", ...site }, { t: "build", def: "mex", x: spot.x + 8, z: spot.z }, { t: "build", def: "mex", ...ground },
+    ];
+    const show = (stops: Stop[]) => stops.map((q) => `${q.n} ${q.t} ${q.def ?? ""} ${q.x.toFixed(0)},${q.z.toFixed(0)} ${q.ok}`).sort();
+    const groups = [...mine.map((u) => [u]), [b], [mine[0]!, mine[3]!], [...mine, b]], wrong: string[] = [];
+    let taken = 0, refused = 0;
+    for (const us of groups) for (const before of ["nothing", "a move", "a patrol", "a full queue"]) for (const o of orders) {
+      for (const u of us) u.orders = before === "nothing" ? [] : before === "a full queue" ? Array.from({ length: 40 }, () => ({ t: "move", ...ground })) : [{ t: before === "a move" ? "move" : "patrol", x: ground.x - 60, z: ground.z }];
+      const seen = r.plan(0, us, [o], true).stops, err = s.issue(0, { c: "order", units: us.map((u) => u.id), order: o, queue: true }), then = r.plan(0, us, [], true).stops;
+      if (err) refused++; else taken++;
+      const a = show(seen), c = show(then);
+      if (a.join() !== c.join() || (err && seen.some((q) => q.next))) wrong.push(`${us.map((u) => u.def.id)} with ${before}, ${JSON.stringify(o)}${err ? ` (refused: ${err})` : ""}\n  shown ${a.join(" | ")}\n  given ${c.join(" | ")}`);
+    }
+    expect(wrong.slice(0, 5).join("\n")).toBe("");
+    // and what that is, for the orders the match turns into something else
+    const tank = mine[0]!, next = (o: Order) => { tank.orders = []; return show(r.plan(0, [tank], [o], true).stops); }, at = (u: Unit) => `${u.x.toFixed(0)},${u.z.toFixed(0)} true`;
+    expect(next({ t: "move", x: -400, z: 300 })).toEqual(["1 move  18,300 true"]); // the edge of the map
+    expect(next({ t: "patrol", ...ground })).toEqual([`1 patrol  ${at(tank)}`, `2 patrol  ${ground.x},${ground.z} true`]);
+    expect(next({ t: "attack", target: jet.id })).toEqual([`1 attackMove  ${at(jet)}`]);
+    expect(next({ t: "attack", target: foe.id })).toEqual([`1 attack  ${at(foe)}`]);
+    expect(next({ t: "repair", target: hurt.id })).toEqual([`1 guard  ${at(hurt)}`]);
+    expect(next({ t: "repair", target: foe.id })).toEqual([]);
+    // a dragged row of buildings gives several orders at once, and only what there is room for is shown
+    const row: Order[] = [0, 80, 160].map((d) => ({ t: "build", def: "solar", x: site.x + d, z: site.z }));
+    b.orders = Array.from({ length: 38 }, () => ({ t: "move", ...ground }));
+    expect(r.plan(0, [b], row, true).stops.filter((q) => q.next).length).toBe(2);
+    expect(taken).toBeGreaterThan(400);
+    expect(refused).toBeGreaterThan(200);
   });
 });

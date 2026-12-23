@@ -1,6 +1,6 @@
 import { CELL, COLS, DEFS, OVERCHARGE, type DefId } from "../sim/defs.ts";
 import { Nav } from "../sim/nav.ts";
-import type { Order, Sim, Unit } from "../sim/sim.ts";
+import { MAX_ORDERS, type Order, type Sim, type Unit } from "../sim/sim.ts";
 
 type Spot = { x: number; z: number };
 type Walk = Extract<Order, { t: "move" | "attackMove" | "patrol" }>;
@@ -82,10 +82,12 @@ export class Routes {
     this.learn(viewer);
     this.nav.beginTick(Infinity); // an outdated field would be drawn as if it were right; `budget` keeps the time down
     const until = performance.now() + this.budget, legs: Leg[] = [], stops: Stop[] = [], drawn = new Set<string>(), marked = new Set<string>();
-    const chains = new Map<Unit, Order[]>();
-    for (const u of units) {
-      if (u.def.cls === "building") { if (u.rally) chains.set(u, [{ t: "move", ...u.rally }]); }
-      else chains.set(u, all ? [...u.orders, ...next.filter((o) => takes(u, o))] : u.orders.slice(0, 1));
+    const chains = new Map<Unit, Order[]>(), mobile = units.filter((u) => u.def.cls !== "building");
+    for (const u of units) if (u.rally) chains.set(u, [{ t: "move", ...u.rally }]);
+    for (const u of mobile) chains.set(u, all ? [...u.orders] : u.orders.slice(0, 1));
+    if (all && mobile.length) for (const o of next) {
+      const share = sim.share(viewer, mobile, o, true, []); // no slots: the band leads to the middle of the group
+      if (typeof share !== "string") for (const { u, orders, more } of share) { const c = chains.get(u)!; if (more || c.length < MAX_ORDERS || o.t === "patrol") c.push(...orders); }
     }
 
     /** One leg from a place to a stop, unless another group already drew the same. Returns where it ends. */
@@ -218,15 +220,6 @@ function straight(a: Spot, b: Spot, stop: number): { pts: number[]; ok: boolean 
   const d = d2(a, b), end = Math.max(0, d - stop), n = Math.max(1, Math.ceil(end / (STEP * 2))), pts: number[] = [];
   for (let i = 0; i <= n; i++) { const k = d ? ((i / n) * end) / d : 0; pts.push(a.x + (b.x - a.x) * k, a.z + (b.z - a.z) * k); }
   return { pts, ok: true };
-}
-
-/** Would `Sim.issue` give this order to this unit? */
-function takes(u: Unit, o: Order): boolean {
-  if (o.t === "build") return !!u.def.build?.options.includes(o.def);
-  if (o.t === "reclaim") return !!u.def.build;
-  if (o.t === "overcharge") return u.def.id === "commander";
-  if (o.t === "attack") return !!u.def.weapon;
-  return !("target" in o) || o.target !== u.id;
 }
 
 /** An aircraft, or a factory that makes them. */

@@ -71,6 +71,8 @@ const turnTo = (a: number, b: number, max: number) => a + Math.max(-max, Math.mi
 /** Distance to a unit counts from its body, not its centre. */
 const gap = (u: { x: number; z: number }, v: Unit) => dist(u.x - v.x, u.z - v.z) - v.def.radius * 0.7;
 
+/** Orders a unit can hold. */
+export const MAX_ORDERS = 40;
 const GRID = 64, GW = WORLD / GRID;
 
 export class Sim {
@@ -259,23 +261,37 @@ export class Sim {
       for (const u of us) { u.orders = []; u.target = 0; u.job = null; this.rest(u); }
       return null;
     }
-    const o = cmd.order;
-    const give = (u: Unit, ord: Order) => {
-      if (!cmd.queue) { u.orders = []; u.target = 0; u.job = null; }
-      if (u.orders.length < 40) u.orders.push(ord);
-      u.arrived = false; u.stuck = 0; u.lastD = 1e9; u.hasWay = false;
-    };
+    const o = cmd.order, share = this.share(player, us, o, cmd.queue, cmd.slots);
+    if (typeof share === "string") return share;
+    if (o.t === "build") {
+      const p = this.siteOf(o)!, same = this.units.find((v) => !v.dead && v.owner === player && v.def.id === o.def && dist(v.x - p.x, v.z - p.z) < 2);
+      if (!same && !this.canPlace(o.def, p.x, p.z)) return `${o.def} does not fit there`;
+    }
+    for (const { u, orders, more } of share) {
+      if (!more) {
+        if (!cmd.queue) { u.orders = []; u.target = 0; u.job = null; }
+        u.arrived = false; u.stuck = 0; u.lastD = 1e9; u.hasWay = false;
+      }
+      u.orders.push(...orders);
+    }
+    return null;
+  }
+
+  /**
+   * What an order comes down to for each unit that takes it. A text says why nobody does.
+   * It changes nothing, so the route preview asks here too. It does not say if a building
+   * fits: that can depend on something the player has not seen. With an empty list of slots
+   * everyone goes to the same place.
+   */
+  share(player: number, us: Unit[], o: Order, queue = false, slots?: { x: number; z: number }[]): string | { u: Unit; orders: Order[]; /** adds a point to a patrol that goes on */ more: boolean }[] {
+    const give = (u: Unit, ...orders: Order[]) => ({ u, orders: queue && u.orders.length >= MAX_ORDERS ? orders.slice(1) : orders, more: false });
     switch (o.t) {
       case "build": {
-        const p = this.snap(o.def, o.x, o.z);
-        const spot = o.def === "mex" ? this.spotAt(o.x, o.z, 40) : undefined;
-        if (o.def === "mex") { if (!spot) return "an extractor needs a metal spot"; p.x = spot.x; p.z = spot.z; }
+        const p = this.siteOf(o);
+        if (!p) return "an extractor needs a metal spot";
         const bs = us.filter((u) => u.def.build?.options.includes(o.def));
         if (!bs.length) return `those units cannot build ${o.def}`;
-        const same = this.units.find((v) => !v.dead && v.owner === player && v.def.id === o.def && dist(v.x - p.x, v.z - p.z) < 2);
-        if (!same && !this.canPlace(o.def, p.x, p.z)) return `${o.def} does not fit there`;
-        for (const u of bs) give(u, { t: "build", def: o.def, x: p.x, z: p.z });
-        return null;
+        return bs.map((u) => give(u, { t: "build", def: o.def, x: p.x, z: p.z }));
       }
       case "attack": case "overcharge": {
         const v = this.get(o.target);
@@ -283,36 +299,35 @@ export class Sim {
         if (!v || !known || v.owner === player) return "no such enemy in sight";
         const able = us.filter((u) => u.def.weapon && (o.t === "attack" || u.def.id === "commander"));
         if (!able.length) return "those units cannot attack";
-        for (const u of able) give(u, canHit(u, v) ? { ...o } : { t: "attackMove", x: v.x, z: v.z });
-        return null;
+        return able.map((u) => give(u, canHit(u, v) ? { ...o } : { t: "attackMove", x: v.x, z: v.z }));
       }
       case "guard": case "repair": {
         const v = this.get(o.target);
         if (!v || v.owner !== player) return "no such unit of yours";
-        for (const u of us) if (u !== v) give(u, { t: u.def.build ? o.t : "guard", target: v.id });
-        return null;
+        return us.filter((u) => u !== v).map((u) => give(u, { t: u.def.build ? o.t : "guard", target: v.id }));
       }
       case "reclaim": {
         if (!this.wrecks.has(o.target)) return "no such wreck";
         const bs = us.filter((u) => u.def.build);
         if (!bs.length) return "only builders reclaim";
-        for (const u of bs) give(u, { ...o });
-        return null;
+        return bs.map((u) => give(u, { ...o }));
       }
       default: {
-        const x = clampW(o.x), z = clampW(o.z);
-        const slots = cmd.slots ?? this.formation(us, x, z);
-        us.forEach((u, i) => {
-          const s = slots[i] ?? { x, z };
-          if (o.t === "patrol" && !u.orders.some((q) => q.t === "patrol")) {
-            give(u, { t: "patrol", x: u.x, z: u.z });
-            u.orders.push({ t: "patrol", x: s.x, z: s.z, fx: x, fz: z });
-          } else if (o.t === "patrol") u.orders.push({ t: "patrol", x: s.x, z: s.z, fx: x, fz: z });
-          else give(u, { t: o.t, x: s.x, z: s.z, fx: cmd.slots ? s.x : x, fz: cmd.slots ? s.z : z });
+        const x = clampW(o.x), z = clampW(o.z), at = slots ?? this.formation(us, x, z);
+        return us.map((u, i) => {
+          const s = at[i] ?? { x, z };
+          if (o.t !== "patrol") return give(u, { t: o.t, x: s.x, z: s.z, fx: slots ? s.x : x, fz: slots ? s.z : z });
+          const to: Order = { t: "patrol", x: s.x, z: s.z, fx: x, fz: z };
+          return u.orders.some((q) => q.t === "patrol") ? { u, orders: [to], more: true } : give(u, { t: "patrol", x: u.x, z: u.z }, to);
         });
-        return null;
       }
     }
+  }
+
+  /** Where the building of an order goes: on the grid, and an extractor on the metal spot nearby. */
+  private siteOf(o: Extract<Order, { t: "build" }>): { x: number; z: number } | undefined {
+    const s = o.def === "mex" ? this.spotAt(o.x, o.z, 40) : this.snap(o.def, o.x, o.z);
+    return s && { x: s.x, z: s.z };
   }
 
   /** One slot per unit in a block around the goal, matched so paths do not cross. */
