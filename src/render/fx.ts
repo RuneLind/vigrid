@@ -30,7 +30,7 @@ export class Particles {
     this.a = inst(g, "aPos", MAXP, 4); // xyz, born
     this.b = inst(g, "aVel", MAXP, 4); // xyz, life
     this.c = inst(g, "aCol", MAXP, 4); // rgb, additive share
-    this.d = inst(g, "aSiz", MAXP, 4); // start, end, gravity, shape (0 soft, 1 ring)
+    this.d = inst(g, "aSiz", MAXP, 4); // start, end, gravity, shape (0 soft, 1 ring on the ground, 2 glow on the ground, 3 thin dust)
     (this.a.array as Float32Array).fill(-1e6);
     const m = new THREE.ShaderMaterial({
       ...PREMUL, uniforms: { uTime: this.uTime },
@@ -42,7 +42,7 @@ export class Particles {
           float drag = (1. - exp(-2.2*t)) / 2.2;
           vec3 p = aPos.xyz + aVel.xyz*drag; p.y -= aSiz.z*t*t;
           float s = mix(aSiz.x, aSiz.y, sqrt(k));
-          if (vShape > .5) { gl_Position = projectionMatrix*viewMatrix*vec4(p + vec3(position.x, 0., position.y)*s, 1.); return; }
+          if (vShape > .5 && vShape < 2.5) { vec4 v = viewMatrix*vec4(p + vec3(position.x, 0., position.y)*s, 1.); gl_Position = projectionMatrix*v; vec4 q = projectionMatrix*vec4(v.xy, v.z + 3. + s*.12, 1.); gl_Position.z = q.z/q.w*gl_Position.w; return; }
           vec4 v = viewMatrix*vec4(p,1.); v.xy += position.xy*s; gl_Position = projectionMatrix*v;
           // depth as if nearer by its own size, so the flat quad is not cut off where it dips into the ground
           vec4 q = projectionMatrix*vec4(v.xy, v.z + s, 1.); gl_Position.z = q.z/q.w*gl_Position.w;
@@ -51,8 +51,9 @@ export class Particles {
         varying vec2 vUv; varying vec4 vCol; varying float vK, vShape;
         void main(){
           float r = length(vUv); if (r > 1.) discard;
-          float a = vShape > .5 ? smoothstep(.68,.9,r)*(1.-smoothstep(.9,1.,r)) : pow(1.-r, vCol.a > .5 ? 2.7 : 1.4);
-          a *= (1.-vK)*(vCol.a > .5 ? 1. : .62);
+          float a = vShape > .5 && vShape < 1.5 ? smoothstep(.68,.9,r)*(1.-smoothstep(.9,1.,r)) : pow(1.-r, vCol.a > .5 ? 2.7 : 1.4);
+          if (vShape > 2.5) a *= .24;
+          a *= (1.-vK)*(vCol.a > .5 ? 1. : .62*smoothstep(0., .3, vK)); // smoke comes after the fire
           vec3 c = vCol.rgb*a;
           gl_FragColor = vec4(c, a*(1.-vCol.a));
           #include <colorspace_fragment>
@@ -70,9 +71,18 @@ export class Particles {
     this.i = (i + 1) % MAXP;
   }
 
+  /** `ground` is how high the land is there. */
+  muzzle(x: number, y: number, z: number, big: number, ground: number): void {
+    const s = 2 + big * 2.6;
+    this.add(x, y, z, 0, 0, 0, 0.09, s, s * 0.4, 0, 1.6, 1.1, 0.5, 1);
+    if (y - ground < 30) this.add(x, ground + 1, z, 0, 0, 0, 0.14, s * 3.6, s * 3.6, 0, 0.40, 0.24, 0.09, 1, 2);
+    if (big > 0.7) for (let i = 0; i < 2; i++) this.add(x, y, z, (Math.random() - 0.5) * 9, 3 + i * 2, (Math.random() - 0.5) * 9, 0.7 + Math.random() * 0.5, s * 0.3, s * 1.1, -0.8, 0.17, 0.165, 0.16, 0, 3);
+  }
+
   boom(x: number, y: number, z: number, big: number): void {
     const R = Math.random, s = big * 9;
-    this.add(x, y + s * 0.3, z, 0, 0, 0, 0.16 + big * 0.05, s * 0.8, s * 2.2, 0, 1.15, 0.72, 0.32, 1);
+    this.add(x, y + s * 0.3, z, 0, 0, 0, 0.16 + big * 0.05, s * 0.8, s * 1.9, 0, 1.15, 0.62, 0.24, 1);
+    this.add(x, y + 1, z, 0, 0, 0, 0.3 + big * 0.08, s * 3, s * 4, 0, 0.42, 0.21, 0.07, 1, 2); // lights up the ground
     if (big > 1) this.add(x, y + 1.5, z, 0, 0, 0, 0.35 + big * 0.1, s * 0.4, s * 4.2, 0, 0.45, 0.26, 0.12, 1, 1);
     for (let i = 0, n = 3 + big * 5; i < n; i++) {
       const a = R() * 6.28, v = (0.4 + R()) * s * 2;
@@ -101,6 +111,26 @@ export class Particles {
   }
 }
 
+const MAXS = 1600;
+/** Soft shade where units and buildings meet the ground. */
+export class Shade {
+  readonly mesh: THREE.InstancedMesh;
+  private n = 0;
+  constructor() {
+    const g = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+    this.mesh = new THREE.InstancedMesh(g, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -40,
+      vertexShader: "varying vec2 vP; void main(){ vP = position.xz; gl_Position = projectionMatrix*viewMatrix*instanceMatrix*vec4(position, 1.); }",
+      fragmentShader: "varying vec2 vP; void main(){ float d = length(max(abs(vP) - .45, 0.))/.55; gl_FragColor = vec4(0., 0., 0., .62*pow(max(0., 1. - d), 1.6)); }",
+    }), MAXS);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 2;
+  }
+  put(m: THREE.Matrix4): void { if (this.n < MAXS) this.mesh.setMatrixAt(this.n++, m); }
+  end(): void { this.mesh.count = this.n; this.mesh.visible = this.n > 0; this.mesh.instanceMatrix.needsUpdate = this.n > 0; this.n = 0; }
+}
+
 const MAXB = 1400;
 /** Lasers, tracers and build beams: camera-facing glowing strips, rebuilt every frame. */
 export class Beams {
@@ -118,10 +148,10 @@ export class Beams {
         void main(){ vUv = position.xy; vC = vec4(aC, aB.w);
           vec4 a = viewMatrix*vec4(aA.xyz,1.), b = viewMatrix*vec4(aB.xyz,1.);
           vec2 d = b.xy/-b.z - a.xy/-a.z; d = length(d) > 1e-6 ? normalize(d) : vec2(1.,0.);
-          vec4 p = position.y < 0. ? a : b; float w = max(aA.w, -p.z*.0011);
+          vec4 p = position.y < 0. ? a : b; float w = max(aA.w, -p.z*.0011)*2.6;
           p.xy += vec2(-d.y, d.x)*position.x*w + d*position.y*w; gl_Position = projectionMatrix*p; }`,
       fragmentShader: /* glsl */ `varying vec2 vUv; varying vec4 vC;
-        void main(){ float r = abs(vUv.x), g = pow(1.-r, 2.2), core = smoothstep(.42,.1,r);
+        void main(){ float r = abs(vUv.x), g = pow(1.-r, 2.)*.34 + pow(max(0., 1.-r*2.6), 2.)*1.1, core = smoothstep(.17,.04,r);
           gl_FragColor = vec4((vC.rgb*g*1.3 + vec3(1.)*core*.8)*vC.a, 0.);
           #include <colorspace_fragment>
         }`,

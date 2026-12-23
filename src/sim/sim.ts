@@ -44,7 +44,7 @@ export interface Projectile {
 /** Things the renderer and the sound react to. Drained every frame. */
 export type Fx =
   | { k: "beam"; owner: number; x0: number; y0: number; z0: number; x1: number; y1: number; z1: number; big: number }
-  | { k: "muzzle"; kind: WeaponKind; x: number; y: number; z: number; big: number }
+  | { k: "muzzle"; by: number; kind: WeaponKind; x: number; y: number; z: number; big: number }
   | { k: "boom"; x: number; y: number; z: number; big: number }
   | { k: "done"; owner: number; x: number; z: number; def: DefId };
 
@@ -766,7 +766,7 @@ export class Sim {
     const x = u.x + sin * r * 1.2, z = u.z + cos * r * 1.2;
     const y = u.y + (u.def.cls === "air" ? 0 : u.def.height * 0.8), ty = v.y + v.def.height * 0.45;
     const big = Math.min(2.2, 0.35 + w.damage / 260);
-    this.fx.push({ k: "muzzle", kind: w.kind, x, y, z, big });
+    this.fx.push({ k: "muzzle", by: u.id, kind: w.kind, x, y, z, big });
     if (w.kind === "laser") {
       this.fx.push({ k: "beam", owner: u.owner, x0: x, y0: y, z0: z, x1: v.x, y1: ty, z1: v.z, big });
       if (w.splash) this.splash(u.owner, v.x, v.z, w.splash, w.damage, w.hits, v);

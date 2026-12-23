@@ -7,7 +7,7 @@ import { Sim, type Fx } from "../src/sim/sim.ts";
 const duel = () => { const s = new Sim(7, [{ name: "a" }, { name: "b" }]); s.step(); s.fx.length = 0; return s; };
 const ear = (x: number, z: number, dist = 260): Ear => ({ x, z, dist, wide: dist * 0.7 });
 const hear = (s: Sim, e: Ear, fx: Fx[], viewer = 0): Cue[] => { s.fx = fx; return listen(s, viewer, e, new Rng(1).next.bind(new Rng(1))); };
-const shot = (x: number, z: number, kind: "laser" | "shell" | "arty" | "missile" | "bomb" = "shell", big = 0.72): Fx => ({ k: "muzzle", kind, x, y: 0, z, big });
+const shot = (x: number, z: number, kind: "laser" | "shell" | "arty" | "missile" | "bomb" = "shell", big = 0.72): Fx => ({ k: "muzzle", by: 0, kind, x, y: 0, z, big });
 const boom = (x: number, z: number, big: number): Fx => ({ k: "boom", x, y: 0, z, big });
 
 describe("what is heard", () => {
