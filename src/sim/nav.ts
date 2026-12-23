@@ -160,25 +160,31 @@ export class Nav {
     return f.dist[Nav.cell(x, z)]! < INF;
   }
 
+  /** Next cell on the way down the field, or the same cell at its bottom and on the rim. */
+  down(f: FlowField, i: number): number {
+    const c = i % COLS;
+    let next = i, nd = f.dist[i]!;
+    if (c === 0 || c === COLS - 1 || i < COLS || i >= N - COLS) return i;
+    for (let k = 0; k < 8; k++) {
+      const dir = DIRS[k]!, n = i + dir;
+      if (f.dist[n]! >= nd) continue;
+      if (k >= 4) {
+        const dc = dir === COLS + 1 || dir === -COLS + 1 ? 1 : -1;
+        if (this.blocked(i + dc) || this.blocked(n - dc)) continue;
+      }
+      nd = f.dist[n]!;
+      next = n;
+    }
+    return next;
+  }
+
   /** Point to steer at: the farthest cell down the field that is in plain sight. */
   waypoint(f: FlowField, x: number, z: number): { x: number; z: number } | null {
     let i = Nav.cell(x, z);
     if (f.dist[i]! >= INF) return null;
     let best = i;
     for (let step = 0; step < 9; step++) {
-      let next = i, nd = f.dist[i]!;
-      const c = i % COLS;
-      if (c === 0 || c === COLS - 1 || i < COLS || i >= N - COLS) break;
-      for (let k = 0; k < 8; k++) {
-        const dir = DIRS[k]!, n = i + dir;
-        if (f.dist[n]! >= nd) continue;
-        if (k >= 4) {
-          const dc = dir === COLS + 1 || dir === -COLS + 1 ? 1 : -1;
-          if (this.blocked(i + dc) || this.blocked(n - dc)) continue;
-        }
-        nd = f.dist[n]!;
-        next = n;
-      }
+      const next = this.down(f, i);
       if (next === i) break;
       i = next;
       const p = Nav.center(i);

@@ -22,10 +22,11 @@ export class Controls {
   private lastClick = { t: 0, id: 0 };
   private idleAt = 0;
   private gesture = 1;
+  private onMap = false;
   private off = new AbortController();
 
   constructor(private sim: Sim, private scene: Scene3D, private canvas: HTMLCanvasElement, readonly me: number, private prefs: WheelPrefs, private hooks: Hooks) {
-    this.overlay = { viewer: me, selected: new Set(), hover: 0, place: null, line: null, showOrders: false };
+    this.overlay = { viewer: me, selected: new Set(), hover: 0, place: null, line: null, showOrders: false, next: [] };
     const o = { signal: this.off.signal }, np = { signal: this.off.signal, passive: false };
     canvas.addEventListener("wheel", (e) => this.wheel(e), np);
     // the page itself must never zoom or swipe back, wherever the cursor is
@@ -37,7 +38,7 @@ export class Controls {
     canvas.addEventListener("contextmenu", (e) => e.preventDefault(), o);
     window.addEventListener("keydown", (e) => this.key(e), o);
     window.addEventListener("keyup", (e) => { this.keys.delete(e.key); this.overlay.showOrders = e.shiftKey; }, o);
-    window.addEventListener("blur", () => { this.keys.clear(); this.down = this.box = this.overlay.line = null; }, o);
+    window.addEventListener("blur", () => { this.keys.clear(); this.down = this.box = this.overlay.line = null; this.overlay.showOrders = false; }, o);
   }
   dispose(): void { this.off.abort(); }
 
@@ -62,6 +63,17 @@ export class Controls {
     const over = this.down ? null : this.unitAt(this.mx, this.my);
     this.overlay.hover = over?.id ?? 0;
     if (this.overlay.place) this.preview();
+    this.overlay.next = this.overlay.showOrders ? this.upcoming() : [];
+  }
+
+  /** The orders a click here and now would queue, to preview the way there. */
+  private upcoming(): Order[] {
+    const { place: p, line } = this.overlay;
+    if (this.me < 0 || !this.onMap || this.box) return [];
+    if (p) return p.at.filter((_, i) => p.ok[i]).map((q) => ({ t: "build", def: p.def, ...q }));
+    if (line && line.length > 1) return [{ t: "move", ...line[line.length >> 1]! }];
+    const o = this.mode ? this.modeOrder(this.mx, this.my) : this.orderAt(this.mx, this.my);
+    return o ? [o] : [];
   }
 
   // -------------------------------------------------------------- wheel, pinch
@@ -95,6 +107,8 @@ export class Controls {
   private move(e: PointerEvent): void {
     const px = this.mx, py = this.my;
     this.mx = e.clientX; this.my = e.clientY;
+    this.onMap = e.target === this.canvas;
+    this.overlay.showOrders = e.shiftKey; // the key may have changed while another window had the keyboard
     const d = this.down;
     if (!d) return;
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > DRAG) d.moved = true;
@@ -171,20 +185,26 @@ export class Controls {
   }
 
   private context(px: number, py: number, queue: boolean): void {
+    const o = this.orderAt(px, py), w = this.scene.cam.pick(px, py);
     if (this.me < 0) return;
+    for (const f of this.selection) if (f.owner === this.me && f.def.cls === "building" && f.def.build) this.sim.issue(this.me, { c: "rally", factory: f.id, x: w.x, z: w.z });
+    if (o) this.issue(o, queue);
+  }
+
+  /** What a two-finger click on this spot tells the selected units to do. */
+  private orderAt(px: number, py: number): Order | null {
     const sel = this.selection.filter((u) => u.owner === this.me);
-    if (!sel.length) return;
+    if (this.me < 0 || !sel.length) return null;
     const w = this.scene.cam.pick(px, py), t = this.unitAt(px, py), builders = sel.some((u) => u.def.build && u.def.cls !== "building");
-    for (const f of sel) if (f.def.cls === "building" && f.def.build) this.sim.issue(this.me, { c: "rally", factory: f.id, x: w.x, z: w.z });
-    if (t && t.owner !== this.me) return this.issue({ t: "attack", target: t.id }, queue);
-    if (t && !sel.includes(t)) return this.issue({ t: builders ? "repair" : "guard", target: t.id }, queue);
+    if (t && t.owner !== this.me) return { t: "attack", target: t.id };
+    if (t && !sel.includes(t)) return { t: builders ? "repair" : "guard", target: t.id };
     if (builders) {
       const wreck = this.wreckAt(w.x, w.z);
-      if (wreck) return this.issue({ t: "reclaim", target: wreck }, queue);
+      if (wreck) return { t: "reclaim", target: wreck };
       const spot = this.sim.spotAt(w.x, w.z, Math.max(18, 12 * this.scene.cam.unitsPerPixel));
-      if (spot && this.sim.spotOwner(spot.id) === undefined) return this.issue({ t: "build", def: "mex", x: spot.x, z: spot.z }, queue);
+      if (spot && this.sim.spotOwner(spot.id) === undefined) return { t: "build", def: "mex", x: spot.x, z: spot.z };
     }
-    this.issue({ t: "move", x: w.x, z: w.z }, queue);
+    return { t: "move", x: w.x, z: w.z };
   }
 
   private wreckAt(x: number, z: number): number {
@@ -194,12 +214,17 @@ export class Controls {
   }
 
   private modeClick(e: PointerEvent): void {
-    const m = this.mode!, w = this.scene.cam.pick(e.clientX, e.clientY), t = this.unitAt(e.clientX, e.clientY);
-    if (m === "attackMove" && t && t.owner !== this.me) this.issue({ t: "attack", target: t.id }, e.shiftKey);
-    else if (m === "attackMove" || m === "patrol" || m === "move") this.issue({ t: m, x: w.x, z: w.z }, e.shiftKey);
-    else if (m === "reclaim") { const id = this.wreckAt(w.x, w.z); if (id) this.issue({ t: "reclaim", target: id }, e.shiftKey); }
-    else if (t) this.issue({ t: m, target: t.id }, e.shiftKey);
+    const o = this.modeOrder(e.clientX, e.clientY);
+    if (o) this.issue(o, e.shiftKey);
     if (!e.shiftKey) this.setMode(null);
+  }
+
+  private modeOrder(px: number, py: number): Order | null {
+    const m = this.mode!, w = this.scene.cam.pick(px, py), t = this.unitAt(px, py);
+    if (m === "attackMove" && t && t.owner !== this.me) return { t: "attack", target: t.id };
+    if (m === "attackMove" || m === "patrol" || m === "move") return { t: m, x: w.x, z: w.z };
+    if (m === "reclaim") { const id = this.wreckAt(w.x, w.z); return id ? { t: "reclaim", target: id } : null; }
+    return t ? { t: m, target: t.id } : null;
   }
 
   /** Spread the group along a drawn line. */

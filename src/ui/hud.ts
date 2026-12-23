@@ -5,7 +5,8 @@ import { GRID_KEYS, type Controls, type Mode } from "../input/controls.ts";
 import type { LlmDriver } from "../llm/driver.ts";
 import { LETTERS, SECTOR } from "../llm/places.ts";
 import { iconUrl } from "../render/icons.ts";
-import { TEAM, type Scene3D } from "../render/scene.ts";
+import { ORDER_COLOR, TEAM, type Scene3D } from "../render/scene.ts";
+import type { Stop } from "../render/routes.ts";
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 export const el = (tag: string, props: Record<string, unknown> = {}, ...kids: (Node | string)[]) => {
@@ -41,6 +42,31 @@ const HINTS: Record<Mode, string> = {
   attackMove: "Click where to attack", patrol: "Click patrol points, Shift for several", guard: "Click a friendly unit to guard", repair: "Click a friendly unit, site or factory",
   reclaim: "Click a wreck to turn it into metal", overcharge: "Click an enemy near the commander (500 energy)", move: "Click where to go",
 };
+
+const ORDER_NAME: Record<Stop["t"], string> = { move: "Move", attackMove: "Attack towards", patrol: "Patrol", attack: "Attack", overcharge: "Overcharge", guard: "Guard", repair: "Repair", reclaim: "Reclaim", build: "Build" };
+
+const orderIcons = new Map<string, HTMLCanvasElement | HTMLImageElement>();
+/** Small picture of an order: the building's own symbol, or a sign for the rest. */
+function orderIcon(s: Stop, color: string): CanvasImageSource {
+  const key = (s.def ?? s.t) + color;
+  let i = orderIcons.get(key);
+  if (i) return i;
+  if (s.def) { const img = new Image(); img.src = iconUrl(s.def, color); i = img; }
+  else {
+    const cv = (i = document.createElement("canvas")), c = cv.getContext("2d")!;
+    cv.width = cv.height = 36;
+    c.strokeStyle = c.fillStyle = color; c.lineWidth = 4; c.lineCap = c.lineJoin = "round";
+    const path = (...p: number[]) => { c.beginPath(); c.moveTo(p[0]!, p[1]!); for (let k = 2; k < p.length; k += 2) c.lineTo(p[k]!, p[k + 1]!); c.stroke(); };
+    if (s.t === "move") { path(7, 18, 28, 18); path(20, 9, 29, 18, 20, 27); }
+    else if (s.t === "patrol") { c.beginPath(); c.arc(18, 18, 10, 0.5, 5.4); c.stroke(); path(18, 9, 25, 11, 27, 4); }
+    else if (s.t === "guard") { path(18, 6, 28, 10, 27, 21, 18, 30, 9, 21, 8, 10, 18, 6); }
+    else if (s.t === "repair") { path(18, 8, 18, 28); path(8, 18, 28, 18); }
+    else if (s.t === "reclaim") { path(18, 6, 18, 21); path(10, 14, 18, 22, 26, 14); path(8, 29, 28, 29); }
+    else { c.beginPath(); c.arc(18, 18, 9, 0, 7); c.stroke(); for (const [a, b, d, e] of [[18, 3, 18, 12], [18, 24, 18, 33], [3, 18, 12, 18], [24, 18, 33, 18]] as const) path(a, b, d, e); }
+  }
+  orderIcons.set(key, i);
+  return i;
+}
 
 export class Hud {
   private mini = $<HTMLCanvasElement>("mini").getContext("2d")!;
@@ -141,6 +167,7 @@ export class Hud {
     const c = this.o2, b = this.ctl.box, k = this.scene.cam.strategic;
     c.clearRect(0, 0, innerWidth, innerHeight);
     if (b) { c.fillStyle = "rgba(125,255,176,.08)"; c.strokeStyle = "rgba(160,255,200,.9)"; c.lineWidth = 1; c.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); c.strokeRect(b.x0 + 0.5, b.y0 + 0.5, b.x1 - b.x0, b.y1 - b.y0); }
+    if (this.ctl.overlay.showOrders) this.stops();
     if (k < 0.3) return;
     c.font = '600 15px "Barlow Condensed", sans-serif'; c.textAlign = "center"; c.textBaseline = "middle";
     c.fillStyle = `rgba(200,214,221,${(k - 0.3) * 1.1})`; c.strokeStyle = `rgba(10,15,18,${(k - 0.3) * 1.2})`; c.lineWidth = 3;
@@ -152,6 +179,36 @@ export class Hud {
       const y = cam.project(cam.x, 0, w).y;
       if (w > v.z0 && w < v.z1 && y > top + 12) text(String(i + 1), left, y);
     }
+  }
+
+  /** Numbered badges on the queued orders. Badges that would cover each other become one, such as 2–4. */
+  private stops(): void {
+    const c = this.o2, cam = this.scene.cam, near = cam.dist < 900, out: { x: number; y: number; from: Stop; to: Stop; same: boolean }[] = [];
+    for (const s of this.scene.plan.stops) {
+      const p = cam.project(s.x, this.sim.height(s.x, s.z), s.z);
+      if (p.behind || p.x < -40 || p.y < -40 || p.x > innerWidth + 40 || p.y > innerHeight + 40) continue;
+      if (s.next) { if (!s.ok) this.badge(p.x, p.y - 26, "No way there", null, "#ff6a5e"); continue; }
+      const on = out.find((b) => Math.hypot(b.x - p.x, b.y - p.y) < 25);
+      if (!on) out.push({ ...p, from: s, to: s, same: true });
+      else { if (s.n > on.to.n) on.to = s; if (s.n < on.from.n) on.from = s; on.same &&= s.t === on.from.t && s.def === on.from.def; }
+    }
+    for (const b of out.reverse()) {
+      const { from: s, to } = b, n = !to.n ? "" : s.n === to.n ? String(s.n) : `${s.n}–${to.n}`;
+      const what = s.ok ? (s.def ? DEFS[s.def].name : s.n ? ORDER_NAME[s.t] : "Rally point") : "No way there", color = s.ok ? `#${ORDER_COLOR[s.t].toString(16).padStart(6, "0")}` : "#ff6a5e";
+      this.badge(b.x, b.y, near && b.same ? `${n}  ${what}`.trim() : n, b.same ? s : null, color);
+    }
+  }
+
+  private badge(x: number, y: number, text: string, s: Stop | null, color: string): void {
+    const c = this.o2, h = 22, icon = s ? 20 : 0;
+    c.font = '600 15px "Barlow Condensed", sans-serif'; c.textAlign = "left"; c.textBaseline = "middle";
+    const w = c.measureText(text).width + (text ? 16 : 8) + icon;
+    x = Math.round(x - w / 2); y = Math.round(y - h / 2);
+    c.beginPath(); c.roundRect(x, y, w, h, h / 2);
+    c.fillStyle = "rgba(9,14,17,.88)"; c.fill();
+    c.strokeStyle = color; c.lineWidth = 2; c.stroke();
+    if (s) c.drawImage(orderIcon(s, color), x + 5, y + 2, 18, 18);
+    c.fillStyle = "#eef4f6"; c.fillText(text, x + 8 + icon, y + h / 2 + 1);
   }
 
   private panel(): void {
