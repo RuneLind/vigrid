@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
 import { behind } from "../src/render/frame.ts";
 import { Scene3D } from "../src/render/scene.ts";
 import { shared } from "../src/render/terrain.ts";
@@ -62,4 +63,25 @@ test("the check of the shaders knows where four pixels go different ways, and wh
     "void f(){ switch (1) { case 1: break; }; }", "void f(){ do { } while (false); }", "void f(){ discard; }",
   ];
   expect([alone("#version 300 es\n#define near(a) clamp(a, 0., 1.)\n#define far(a) (1. - near(a))\n" + M), odd.filter((o) => { try { alone(o + M); return true; } catch { return false; } })]).toEqual([[], []]);
+});
+
+/** What is raised to a power without `max(0., …)` around it, and why it is never below zero. */
+const ABOVE = {
+  "fx.ts: 1.-r": "a pixel with r above 1 is dropped, or it counts as 1", "fx.ts: y": "goes from 0 to 1, because r does",
+  "leaves.ts: t": "the line before it leaves only 0 to 1", "leaves.ts: sin(3.1416*(v*.76 + .24))": "v ends at .85", "leaves.ts: 1. - v": "v ends at .97",
+  "signs.ts: r": "a length",
+};
+
+test("what our shaders raise to a power is kept from going below zero, or it says here why it cannot", () => { // a graphics card could answer anything
+  const dir = `${import.meta.dir}/../src/render/`, found = new Set<string>();
+  const upTo = (s: string, mark: RegExp) => { let deep = 0; return s.slice(0, [...s].findIndex((c) => (!deep && mark.test(c)) || ((deep += +(c === "(") - +(c === ")")), false))); };
+  const safe = (s: string) => s.startsWith("max(0.,") && s === `max(${upTo(s.slice(4), /\)/)})`;
+  for (const file of readdirSync(dir)) {
+    const code = readFileSync(dir + file, "utf8");
+    for (const { index, 0: { length } } of code.matchAll(/(?<!Math\.)\bpow\(/g)) {
+      const base = upTo(code.slice(index + length), /,/), set = upTo(code.slice(0, index).split(` ${base} = `).at(-1)!, /[,;]/);
+      if (!safe(base) && !safe(set)) found.add(`${file}: ${base}`);
+    }
+  }
+  expect([...found].sort()).toEqual(Object.keys(ABOVE).sort());
 });

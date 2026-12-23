@@ -46,6 +46,14 @@ describe("what grows and lies on the land", () => {
     expect([look(ALL, 1499).length, look(ALL, 1501).length, look().length]).toEqual([all.length, 0, all.length]);
   });
 
+  test("goes to the graphics card again only when something has changed", () => {
+    const { s, t, look } = land(), sent = () => (t.woods.group.children as THREE.InstancedMesh[]).reduce((n, m) => n + m.instanceMatrix.version, 0), tree = look().find((o) => TREES.includes(o.kind))!;
+    const after = (f: () => void) => { const n = sent(); f(); return sent() > n; }, still = () => { for (let i = 0; i < 5; i++) look(ALL, 300, 0.1); };
+    expect([after(still), after(() => look({ ...ALL, x0: 500 }))]).toEqual([false, true]);
+    look(); expect([after(still), after(() => { s.nav.setOccupied([Nav.cell(tree.x, tree.z)], 99); look(); }), after(still)]).toEqual([false, true, false]);
+    const other = look().find((o) => TREES.includes(o.kind))!; expect([after(() => { t.woods.fell(other.x, other.z, 1, 1, 0); look(ALL, 300, 0.1); }), after(() => look(ALL, 300, 5)), after(still)]).toEqual([true, true, false]);
+  });
+
   test("is simpler the farther away the camera is", () => {
     const { t, look } = land(), cost = (dist: number) => { look(ALL, dist); return t.woods.group.children.reduce((n, m) => n + (m as THREE.InstancedMesh).count * (m as THREE.InstancedMesh).geometry.drawRange.count, 0); }, [near, mid, far] = [150, 400, 900].map(cost) as [number, number, number];
     expect([mid < near * 0.7, far < mid * 0.7]).toEqual([true, true]);
