@@ -20,7 +20,7 @@ export interface Leg {
   /** height of the aircraft this leg starts at, 0 for a leg on the ground */
   lift: number;
 }
-export interface Stop extends Spot { /** place in the queue from 1, or 0 for a factory's rally point */ n: number; t: Order["t"]; def?: DefId; /** the building is already standing or going up */ begun: boolean; next: boolean; ok: boolean; /** where the units stand while they work on it or shoot at it */ stand?: Spot }
+export interface Stop extends Spot { /** place in the queue from 1, or 0 for a factory's rally point */ n: number; t: Order["t"]; def?: DefId; /** the building is already standing or going up */ begun: boolean; next: boolean; ok: boolean; /** every place where some of them stand while they work on it or shoot at it */ stands: Spot[] }
 export interface Plan { legs: Leg[]; stops: Stop[] }
 
 const STEP = 8;
@@ -121,10 +121,11 @@ export class Routes {
       const n = show.pts.length;
       return { end: { x: show.pts[n - 2]!, z: show.pts[n - 1]! }, ok: show.ok };
     };
-    /** Units that share a stop share its badge, with the lowest number. If one of them cannot get there, it says so. */
+    /** Units that share a stop share its badge, with the lowest number, which is the one that comes first here. If one of them cannot get there, it says so. */
     const mark = (s: Stop): void => {
-      const key = `${s.next}${s.t}${Math.round(s.x)},${Math.round(s.z)}`, same = marked.get(key);
-      if (same) same.ok &&= s.ok; else { marked.set(key, s); stops.push(s); }
+      const key = `${s.next}${s.n ? s.t : "rally"}${s.def}${Math.round(s.x)},${Math.round(s.z)}`, same = marked.get(key);
+      if (!same) { marked.set(key, s); stops.push(s); return; }
+      same.ok &&= s.ok; same.stands.push(...s.stands);
     };
 
     /** the first stop of a patrol, as drawn */
@@ -139,7 +140,7 @@ export class Routes {
       for (const u of us) {
         const o = chains.get(u)![k];
         if (!o) continue;
-        const id = `${o.t}${k >= u.orders.length && u.def.cls !== "building" ? "?" : ""}${"target" in o ? o.target : o.t === "build" ? `${o.def}${o.x},${o.z}` : ""}`, p = parts.get(id);
+        const id = `${u.def.cls === "building" ? "rally" : o.t}${k >= u.orders.length ? "?" : ""}${"target" in o ? o.target : o.t === "build" ? `${o.def}${o.x},${o.z}` : ""}`, p = parts.get(id);
         if (p) p.push(u); else parts.set(id, [u]);
       }
       for (const part of parts.values()) {
@@ -151,22 +152,24 @@ export class Routes {
           for (const u of part) { const aim = this.aim(u, o, at, k ? from : u); if (!aim) { idle.push(u); continue; } const a = aims.get(aim.to); if (a) a.push({ u, ...aim }); else aims.set(aim.to, [{ u, ...aim }]); }
           if (idle.length) follow(idle, from, k + 1, air);
           if (!aims.size) continue;
-          let ok = false, stand: Spot | undefined;
+          let ok = true;
+          const stands: Spot[] = [];
           for (const [to, all] of aims) {
             // those who can do it from where they are stay there, and the one that must go closest shows the way for the rest
             const go1 = all.filter(({ u, reach }) => d2(k ? from : u, to) > reach), stay = all.filter((g) => !go1.includes(g)), start = go1.length && !k ? middle(go1, (g) => g.u) : from;
             const leg = go((go1.length ? go1 : all).map((g) => g.u), start, k, to, go1.length ? Math.min(...go1.map((g) => g.reach)) : Infinity, o.t, isNext, air, all[0]!.clear), end = leg.ok ? leg.end : start;
-            if (leg.ok) stand = leg.end; else if (stay.length) stand ??= k ? from : middle(stay, (g) => g.u);
-            ok ||= leg.ok || stay.length > 0;
+            if (stay.length) stands.push(k ? from : middle(stay, (g) => g.u));
+            if (go1.length && leg.ok) stands.push(leg.end);
+            ok &&= leg.ok;
             if (stay.length && d2(from, end) > CLUMP) { follow(stay.map((g) => g.u), from, k + 1, air); follow(go1.map((g) => g.u), end, k + 1, air); }
             else follow(all.map((g) => g.u), end, k + 1, air);
           }
-          mark({ ...s, x: at.x, z: at.z, ok, stand, def: o.t === "build" ? o.def : undefined, begun: o.t === "build" && sim.units.some((v) => !v.dead && v.owner === viewer && v.def.id === o.def && d2(v, o) < 2) });
+          mark({ ...s, x: at.x, z: at.z, ok, stands, def: o.t === "build" ? o.def : undefined, begun: o.t === "build" && sim.units.some((v) => !v.dead && v.owner === viewer && v.def.id === o.def && d2(v, o) < 2) });
         } else {
           const to = (u: Unit) => { const q = chains.get(u)![k] as Walk; return { x: q.fx ?? q.x, z: q.fz ?? q.z }; };
           for (const c of clumps(part, to, 48)) {
             const leg = go(c, from, k, middle(c, to), 0, o.t, isNext, air);
-            mark({ ...s, ...leg.end, ok: leg.ok });
+            mark({ ...s, ...leg.end, ok: leg.ok, stands: [] });
             if (o.t === "patrol") for (const u of c) if (!home.has(u)) home.set(u, leg.end);
             follow(c, leg.ok ? leg.end : from, k + 1, air);
           }
@@ -174,8 +177,9 @@ export class Routes {
       }
     };
     for (const air of [false, true]) {
-      const us = [...chains.keys()].filter((u) => flies(u) === air && chains.get(u)!.length);
-      for (const c of clumps(us, (u) => u, CLUMP)) follow(c, middle(c, (u) => u), 0, air);
+      const us = [...chains.keys()].filter((u) => flies(u) === air && chains.get(u)!.length), plant = (u: Unit) => u.def.cls === "building";
+      for (const u of us.filter(plant)) follow([u], u, 0, air);
+      for (const c of clumps(us.filter((u) => !plant(u)), (u) => u, CLUMP)) follow(c, middle(c, (u) => u), 0, air);
     }
     for (let i = 0; i < todo.length && legs.length < MAX_LEGS; i++) visit(todo[i]!);
     if (this.ways.size > 500) for (const [k, w] of this.ways) if (w.used < this.calls - 60) this.ways.delete(k);
@@ -284,6 +288,24 @@ function straight(a: Spot, b: Spot, stop: number): { pts: number[]; ok: boolean 
   const d = d2(a, b), end = Math.max(0, d - stop), n = Math.max(1, Math.ceil(end / (STEP * 2))), pts: number[] = [];
   for (let i = 0; i <= n; i++) { const k = d ? ((i / n) * end) / d : 0; pts.push(a.x + (b.x - a.x) * k, a.z + (b.z - a.z) * k); }
   return { pts, ok: true };
+}
+
+/** One or more stops with one badge: the numbers it goes from and to, whether they are orders of one kind, and whether everybody gets there. */
+export interface Badge { x: number; y: number; from: Stop; to: Stop; same: boolean; ok: boolean }
+/** The badges of everything ordered. Those that would cover each other become one. `at` says where on the screen a stop is, if it is there. */
+export function badges(stops: Stop[], at: (s: Stop) => { x: number; y: number } | null): Badge[] {
+  const out: Badge[] = [];
+  for (const s of stops) {
+    const p = s.next ? null : at(s);
+    if (!p) continue;
+    const on = out.find((b) => Math.hypot(b.x - p.x, b.y - p.y) < 25);
+    if (!on) { out.push({ x: p.x, y: p.y, from: s, to: s, same: true, ok: s.ok }); continue; }
+    on.ok &&= s.ok;
+    on.same &&= s.t === on.from.t && s.def === on.from.def && !s.n === !on.from.n;
+    if (s.n > on.to.n) on.to = s;
+    if (s.n && (!on.from.n || s.n < on.from.n)) on.from = s; // a rally point has no number to show
+  }
+  return out;
 }
 
 /** An aircraft, or a factory that makes them. */

@@ -3,7 +3,7 @@ import { SkirmishAI } from "../src/ai/skirmish.ts";
 import { CELL, COLS, DEFS, WORLD } from "../src/sim/defs.ts";
 import { generateMap, heightAt } from "../src/sim/map.ts";
 import { Nav } from "../src/sim/nav.ts";
-import { Sim, type Command, type Order, type Unit } from "../src/sim/sim.ts";
+import { MAX_ORDERS, Sim, type Command, type Order, type Unit } from "../src/sim/sim.ts";
 
 const duel = (seed = 7) => new Sim(seed, [{ name: "A" }, { name: "B" }]);
 const run = (s: Sim, n: number) => { for (let i = 0; i < n; i++) s.step(); };
@@ -188,6 +188,9 @@ describe("whole matches", () => {
     expect(a.hash()).toBe(b.hash());
   }, 30000);
 
+});
+
+describe("orders", () => {
   test("what an order makes a unit do", () => {
     const s = duel(), b = boss(s), put = (id: "tank" | "engineer", o: number, dx: number) => { const q = Nav.center(s.nav.nearestFree(b.x + dx, b.z + 60)); return s.spawn(id, o, q.x, q.z, 1); }, t = put("tank", 0, 0), e = put("engineer", 0, 30), foe = put("tank", 1, 60);
     s["updateFog"]();
@@ -244,6 +247,36 @@ describe("whole matches", () => {
     expect([t.orders.length, e.orders.length]).toEqual([1, 1]);
   });
 
+  test("what an order does not do", () => {
+    const s = duel(), b = boss(s), put = (dx: number) => { const q = free(s, b.x + dx, b.z + 60); return s.spawn("tank", 0, q.x, q.z, 1); }, t = put(0), mate = put(40), to = { x: b.x + 40, z: b.z + 200 }, half = s.spawn("tank", 0, b.x, b.z + 90, 0.5), tower = s.spawn("laser_tower", 0, b.x - 90, b.z, 1);
+    const give = (us: Unit[], order: Order, queue = false) => s.issue(0, { c: "order", units: us.map((u) => u.id), order, queue });
+    // neither a building nor what is still being made takes one
+    for (const u of [half, tower]) expect(give([u], { t: "move", ...to })).toBe("no such units");
+    // nobody shoots at their own
+    for (const kind of ["attack", "overcharge"] as const) expect(give([t, b], { t: kind, target: mate.id })).toBe("no such enemy in sight");
+    // a full queue takes no more, but a new order still replaces it
+    for (let i = 0; i < MAX_ORDERS + 3; i++) give([t], { t: "move", x: to.x + i, z: to.z }, true);
+    expect(t.orders.length).toBe(MAX_ORDERS);
+    expect(give([t], { t: "attackMove", ...to })).toBeNull();
+    expect(t.orders.map((o) => o.t)).toEqual(["attackMove"]);
+    // stop means everything
+    Object.assign(t, { target: 5, job: { kind: "repair", id: mate.id } });
+    expect(s.issue(0, { c: "stop", units: [t.id] })).toBeNull();
+    expect(t).toMatchObject({ orders: [], target: 0, job: null });
+    // your own building of that type stands somewhere else: that is no reason to build on top of this one
+    const [here, there] = [-80, -200].map((dx) => s.findPlacement("solar", b.x + dx, b.z)!) as [{ x: number; z: number }, { x: number; z: number }];
+    s.spawn("solar", 0, there.x, there.z, 1);
+    s.nav.setOccupied(s["footprint"]("solar", here.x, here.z)!, tower.id);
+    expect(give([b], { t: "build", def: "solar", ...here })).toBe("solar does not fit there");
+  });
+
+  test("nobody is given a place on blocked ground", () => {
+    const s = duel(), wet = [...s.map.blocked.keys()].filter((i) => s.map.blocked[i]).map((i) => Nav.center(i)).find((p) => p.x > 200 && p.x < WORLD - 200 && p.z > 200 && p.z < WORLD - 200 && s.nav.nearestFree(p.x, p.z) >= 0)!;
+    const us = Array.from({ length: 12 }, (_, i) => { const q = free(s, wet.x + 200 + (i % 4) * 20, wet.z + i * 6); return s.spawn("tank", 0, q.x, q.z, 1); });
+    expect(s.issue(0, { c: "order", units: us.map((u) => u.id), order: { t: "move", x: wet.x, z: wet.z }, queue: false })).toBeNull();
+    for (const u of us) { const o = u.orders[0] as { x: number; z: number }; expect(s.nav.blockedAt(o.x, o.z)).toBe(false); }
+  });
+
   test("a builder helps with what the one it guards or repairs has going", () => {
     for (const t of ["guard", "repair"] as const) for (const what of ["site", "damaged", "factory", "builder at a site", "builder at a factory", "nothing"] as const) {
       const s = duel(), b = boss(s), put = (id: "engineer" | "tank", dx: number) => { const q = free(s, b.x + dx, b.z + 90); return s.spawn(id, 0, q.x, q.z, 1); };
@@ -267,6 +300,11 @@ describe("whole matches", () => {
     n.setOccupied([Nav.cell(1024, 1024)], 1);
     n.beginTick();
     expect([fresh(), fresh()]).toEqual([3, 3]); // the match depends on it
+    // a way to somewhere new does not count
+    n.setOccupied([Nav.cell(1024, 1024)], 0);
+    n.beginTick();
+    n.field(Nav.cell(s.map.spots[7]!.x, s.map.spots[7]!.z));
+    expect(fresh()).toBe(3);
     n.beginTick(Infinity);
     expect(fresh()).toBe(5);
   });

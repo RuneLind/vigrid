@@ -27,6 +27,22 @@ test("draws everything it is given, however long the ways are", () => {
   expect(drawn(legs)).toEqual(all);
   expect(freed).toBe(times);
   expect(drawn(legs.slice(0, 2))).toEqual({ ...all, count: count(2), rows: 2 });
+  // when it runs out of room in the middle of a frame, what is written already comes along
+  const d = new Bands(() => 0), geo = (d.group.children[0] as Mesh).geometry as BufferGeometry, held: number[] = [], small = geo.getAttribute("position").count;
+  geo.addEventListener("dispose", () => { held.push(geo.getAttribute("position").count); });
+  const frame = () => {
+    d.begin(0, 4, 1, true);
+    legs.slice(0, 12).forEach((l, i) => d.put(l, 0x100000 * (i + 1)));
+    d.end();
+    const n12 = 12 * n * 2;
+    return [...["position", "aUv", "aCol"].map((k) => { const a = geo.getAttribute(k); return [k, a.count, Bun.hash(a.array.slice(0, n12 * a.itemSize).buffer as ArrayBuffer)]; }), ["index", geo.index!.count, Bun.hash(geo.index!.array.slice(0, geo.drawRange.count).buffer as ArrayBuffer)]];
+  };
+  const grown = frame(), room12 = small * 4;
+  expect(held).toEqual([small, small * 2]); // each time the old arrays, which are the ones to let go of
+  expect(grown.map((a) => a[1])).toEqual([room12, room12, room12, room12 * 3]);
+  expect(frame()).toEqual(grown);
+  const uv = geo.getAttribute("aUv"), at0 = geo.getAttribute("position"), col = geo.getAttribute("aCol");
+  for (let i = 0; i < 12 * n * 2; i += 97) expect([uv.getX(i), Math.round(uv.getY(i)), col.getX(i) > 0, col.getW(i)]).toEqual([i % 2 ? 1 : -1, (n - 1) * 4 - Math.round(at0.getX(i)), true, 1]);
   // two corners more than there is room for at first
   const c = new Bands(() => 0), at = () => ((c.group.children[0] as Mesh).geometry as BufferGeometry).getAttribute("position"), room = at().count;
   c.begin(0, 4, 1, true);

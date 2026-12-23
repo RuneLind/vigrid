@@ -17,6 +17,8 @@ export class Controls {
   buildKeys = false;
   mx = innerWidth / 2; my = innerHeight / 2;
   box: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  /** the line being drawn with the right button, whether or not it will be used */
+  private stroke: { x: number; z: number }[] | null = null;
   private down: { b: number; x: number; y: number; world: { x: number; z: number }; moved: boolean } | null = null;
   private groups = new Map<string, number[]>();
   private keys = new Set<string>();
@@ -40,7 +42,7 @@ export class Controls {
     canvas.addEventListener("contextmenu", (e) => e.preventDefault(), o);
     window.addEventListener("keydown", (e) => this.key(e), o);
     window.addEventListener("keyup", (e) => { this.keys.delete(e.key); this.overlay.showOrders = e.shiftKey; this.alt = e.altKey; }, o);
-    window.addEventListener("blur", () => { this.keys.clear(); this.down = this.box = this.overlay.line = null; this.overlay.showOrders = false; }, o);
+    window.addEventListener("blur", () => { this.keys.clear(); this.down = this.box = this.stroke = this.overlay.line = null; this.overlay.showOrders = false; }, o);
   }
   dispose(): void { this.off.abort(); }
 
@@ -51,7 +53,7 @@ export class Controls {
     this.cancel();
     this.hooks.changed();
   }
-  cancel(): void { this.mode = null; this.overlay.place = null; this.overlay.line = null; this.buildKeys = false; this.hooks.changed(); }
+  cancel(): void { this.mode = null; this.overlay.place = null; this.buildKeys = false; this.hooks.changed(); }
   setMode(m: Mode | null): void { this.cancel(); this.mode = m; this.hooks.changed(); }
 
   /** Per frame: held keys, hover and the placement preview. */
@@ -65,15 +67,16 @@ export class Controls {
     const over = this.down ? null : this.unitAt(this.mx, this.my);
     this.overlay.hover = over?.id ?? 0;
     if (this.overlay.place) this.preview();
+    this.overlay.line = this.stroke && !this.mode && !this.overlay.place && this.liners().length > 1 ? this.stroke : null; // if letting go now would use it
     this.overlay.next = this.overlay.showOrders ? this.upcoming() : [];
   }
 
   /** The orders a click here and now would queue, to preview the way there. */
   private upcoming(): Order[] {
     const { place: p, line } = this.overlay;
-    if (this.me < 0 || !this.onMap || this.box || (this.down?.b === 2 && (this.mode || p))) return []; // letting go only calls the mode off
+    if (this.me < 0 || !this.onMap || this.box || (this.down?.b === 2 && (this.mode || p || (this.stroke?.length ?? 0) > 1) && !line)) return [];
     if (p) return p.at.filter((_, i) => p.ok[i]).map((q) => ({ t: "build", def: p.def, ...q }));
-    if (line && line.length > 1) return this.liners().length > 1 ? [{ t: this.alt ? "attackMove" : "move", ...line[line.length >> 1]! }] : [];
+    if (line && line.length > 1) return [{ t: this.alt ? "attackMove" : "move", ...line[line.length >> 1]! }];
     const o = this.mode ? this.modeOrder(this.mx, this.my) : this.orderAt(this.mx, this.my);
     return o ? [o] : [];
   }
@@ -118,15 +121,15 @@ export class Controls {
     if (!d.moved) return;
     if (d.b === 1) this.scene.cam.pan(px - e.clientX, py - e.clientY);
     else if (d.b === 0 && !this.overlay.place && !this.mode) this.box = { x0: d.x, y0: d.y, x1: e.clientX, y1: e.clientY };
-    else if (d.b === 2 && !this.overlay.place && !this.mode && this.overlay.selected.size > 1 && this.me >= 0) {
-      const w = this.scene.cam.pick(e.clientX, e.clientY), l = (this.overlay.line ??= [d.world]), last = l[l.length - 1]!;
+    else if (d.b === 2 && this.overlay.selected.size > 1 && this.me >= 0) {
+      const w = this.scene.cam.pick(e.clientX, e.clientY), l = (this.stroke ??= [d.world]), last = l[l.length - 1]!;
       if (Math.hypot(w.x - last.x, w.z - last.z) > 8) l.push(w);
     }
   }
 
   private release(e: PointerEvent): void {
-    const d = this.down, box = this.box, line = this.overlay.line;
-    this.down = null; this.box = null; this.overlay.line = null;
+    const d = this.down, box = this.box, line = this.stroke;
+    this.down = null; this.box = null; this.stroke = null;
     if (!d) return;
     if (d.b === 2) {
       if (this.overlay.place || this.mode) return this.cancel();

@@ -384,7 +384,7 @@ export class Scene3D {
     const px = this.cam.unitsPerPixel;
     this.bands.begin(this.time, Math.max(full ? 4.2 : 1.3, px * (full ? 7 : 2)), px, full);
     for (const l of this.plan.legs) this.bands.put(l, ORDER_COLOR[l.t]);
-    if (full) for (const s of this.plan.stops) if (s.stand) this.bands.link(s.stand, s, ORDER_COLOR[s.t]);
+    if (full) for (const s of this.plan.stops) for (const p of s.stands) this.bands.link(p, s, ORDER_COLOR[s.t]);
     this.bands.end();
     if (full) for (const s of this.plan.stops) if (s.def && !s.next && !s.begun) this.sketch(s.def, s, teamColor[ov.viewer]!, ORDER_COLOR.build, near);
   }

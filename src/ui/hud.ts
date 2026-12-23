@@ -6,7 +6,7 @@ import type { LlmDriver } from "../llm/driver.ts";
 import { LETTERS, SECTOR } from "../llm/places.ts";
 import { iconUrl } from "../render/icons.ts";
 import { ORDER_COLOR, TEAM, type Scene3D } from "../render/scene.ts";
-import type { Stop } from "../render/routes.ts";
+import { badges, type Stop } from "../render/routes.ts";
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 export const el = (tag: string, props: Record<string, unknown> = {}, ...kids: (Node | string)[]) => {
@@ -183,18 +183,12 @@ export class Hud {
 
   /** Numbered badges on the queued orders. Badges that would cover each other become one, such as 2–4. */
   private stops(): void {
-    const c = this.o2, cam = this.scene.cam, near = cam.dist < 900, out: { x: number; y: number; from: Stop; to: Stop; same: boolean }[] = [];
-    for (const s of this.scene.plan.stops) {
-      const p = cam.project(s.x, this.sim.height(s.x, s.z), s.z);
-      if (p.behind || p.x < -40 || p.y < -40 || p.x > innerWidth + 40 || p.y > innerHeight + 40) continue;
-      if (s.next) { if (!s.ok) this.badge(p.x, p.y - 26, "No way there", null, "#ff6a5e"); continue; }
-      const on = out.find((b) => Math.hypot(b.x - p.x, b.y - p.y) < 25);
-      if (!on) out.push({ ...p, from: s, to: s, same: true });
-      else { if (s.n > on.to.n) on.to = s; if (s.n < on.from.n) on.from = s; on.same &&= s.t === on.from.t && s.def === on.from.def; }
-    }
-    for (const b of out.reverse()) {
+    const cam = this.scene.cam, near = cam.dist < 900, { stops } = this.scene.plan;
+    const at = (s: Stop) => { const p = cam.project(s.x, this.sim.height(s.x, s.z), s.z); return p.behind || p.x < -40 || p.y < -40 || p.x > innerWidth + 40 || p.y > innerHeight + 40 ? null : p; };
+    for (const s of stops) if (s.next && !s.ok) { const p = at(s); if (p) this.badge(p.x, p.y - 26, "No way there", null, "#ff6a5e"); }
+    for (const b of badges(stops, at).reverse()) {
       const { from: s, to } = b, n = !to.n ? "" : s.n === to.n ? String(s.n) : `${s.n}–${to.n}`;
-      const what = s.ok ? (s.def ? DEFS[s.def].name : s.n ? ORDER_NAME[s.t] : "Rally point") : "No way there", color = s.ok ? `#${ORDER_COLOR[s.t].toString(16).padStart(6, "0")}` : "#ff6a5e";
+      const what = b.ok ? (s.def ? DEFS[s.def].name : s.n ? ORDER_NAME[s.t] : "Rally point") : "No way there", color = b.ok ? `#${ORDER_COLOR[s.t].toString(16).padStart(6, "0")}` : "#ff6a5e";
       this.badge(b.x, b.y, near && b.same ? `${n}  ${what}`.trim() : n, b.same ? s : null, color);
     }
   }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { SkirmishAI } from "../src/ai/skirmish.ts";
-import { Routes, type Leg, type Plan, type Stop } from "../src/render/routes.ts";
+import { Routes, badges, type Leg, type Plan, type Stop } from "../src/render/routes.ts";
 import { DEFS, OVERCHARGE, WORLD, type DefId } from "../src/sim/defs.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { Rng } from "../src/sim/rng.ts";
@@ -382,7 +382,7 @@ describe("route preview", () => {
     expect(Math.abs(end([tank, fast]) - end([fast]))).toBeLessThan(10);
     expect(end([tank])).toBeGreaterThan(end([fast]) + 20);
     expect(end([jet])).toBeLessThan(0.1);
-    // one can shoot from where it is, the other has no way there: the order still gets done
+    // one can shoot from where it is, the other has no way there
     const [m, there, here] = shoal(90), mr = routes(m), a = m.spawn("tank", 0, here.x, here.z, 1), v = m.spawn("engineer", 1, there.x, there.z, 1), main = m.nav.field(Nav.cell(here.x, here.z));
     const back = [...m.map.blocked.keys()].map((i) => Nav.center(i)).find((p) => m.nav.reachable(main, p.x, p.z) && !m.nav.blockedAt(p.x, p.z) && Math.hypot(p.x - there.x, p.z - there.z) > 135 && Math.hypot(p.x - here.x, p.z - here.z) < 65)!, b = m.spawn("tank", 0, back.x, back.z, 1);
     for (let i = 0; i < 4; i++) m.step();
@@ -391,7 +391,7 @@ describe("route preview", () => {
       for (const u of us) u.orders = [{ t: "attack", target: v.id }];
       const { legs, stops } = mr.plan(0, us, [], true);
       expect(legs.filter((l) => !l.ok).length).toBe(1);
-      expect(stops).toMatchObject([{ t: "attack", ok: true, stand: { x: a.x, z: a.z } }]);
+      expect(stops).toMatchObject([{ t: "attack", ok: false, stands: [{ x: a.x, z: a.z }] }]);
     }
   });
 
@@ -488,6 +488,62 @@ describe("route preview", () => {
     expect([next(), give()]).toEqual([0, "the match is over for you"]);
   });
 
+  test("every place somebody works or shoots from is joined to the target, and it says so if one of them cannot get there", () => {
+    const [s, there, here] = shoal(90), r = routes(s), main = s.nav.field(Nav.cell(here.x, here.z)), open = [...s.map.blocked.keys()].filter((i) => !s.map.blocked[i]).map((i) => Nav.center(i)).filter((p) => s.nav.reachable(main, p.x, p.z));
+    // four builders: one that is there already, two on their way from either side, and one with no way there
+    const site = (() => { for (const p of s.map.spots) { const f = s.findPlacement("solar", p.x + 60, p.z); if (f && Math.hypot(f.x - here.x, f.z - here.z) > 400 && [-1, 1].every((k) => open.some((q) => Math.hypot(q.x - f.x - k * 170, q.z - f.z) < 20))) return f; } throw new Error("no site"); })();
+    const at = (dx: number) => { const q = open.reduce((a, q) => (Math.hypot(q.x - site.x - dx, q.z - site.z) < Math.hypot(a.x - site.x - dx, a.z - site.z) ? q : a)); return s.spawn("engineer", 0, q.x, q.z, 1); };
+    const close = at(-36), west = at(-170), east = at(170), lost = s.spawn("engineer", 0, there.x, there.z, 1), all = [close, west, east, lost], o: Order = { t: "build", def: "solar", ...site };
+    let seen = 0;
+    for (let set = 1; set < 16; set++) for (const turn of [false, true]) {
+      const us = all.filter((_, i) => set & (1 << i));
+      if (turn) us.reverse();
+      for (const u of all) u.orders = [];
+      for (const u of us) u.orders = [{ ...o }];
+      const { legs, stops } = r.plan(0, us, [], true), ends = legs.filter((l) => l.ok && length(l) > 1).map((l) => spots(l).at(-1)!), want = [...ends, ...(us.includes(close) ? [{ x: close.x, z: close.z }] : [])], key = (p: { x: number; z: number }) => `${Math.round(p.x)},${Math.round(p.z)}`;
+      expect(ends.length).toBe(us.filter((u) => u === west || u === east).length);
+      expect([set, turn, stops.length, stops[0]!.ok, stops[0]!.stands.map(key).sort()]).toEqual([set, turn, 1, !us.includes(lost), want.map(key).sort()]);
+      seen++;
+    }
+    expect(seen).toBe(30);
+  });
+
+  test("a shared stop has the lowest number, and a rally point does not hide an order", () => {
+    const s = duel(), r = routes(s), q = free(s, 1500, 380), a = s.spawn("tank", 0, q.x, q.z, 1), far = free(s, q.x + 200, q.z), b = s.spawn("tank", 0, far.x, far.z, 1), to = free(s, 1300, 500), by = free(s, 1500, 600);
+    order(s, [a], { t: "move", ...by });
+    order(s, [a], { t: "move", ...to }, true);
+    order(s, [b], { t: "move", ...to });
+    for (const us of [[a, b], [b, a]]) expect(r.plan(0, us, [], true).stops.map((p) => [p.n, Math.round(p.x)])).toEqual([[1, Math.round(us[0] === a ? by.x : to.x)], [1, Math.round(us[0] === a ? to.x : by.x)]]);
+    for (const id of ["land_factory", "air_factory"] as const) {
+      const f = s.findPlacement(id, 1650, 420)!, plant = s.spawn(id, 0, f.x, f.z, 1);
+      plant.rally = { ...to };
+      expect(r.plan(0, [plant, b], [], true).stops.map((p) => p.n).sort()).toEqual([0, 1]);
+      // nor does it hide the next click, for a tank that stands by the factory with nothing to do
+      const idle = s.spawn("tank", 0, plant.x, plant.z + 60, 1);
+      const { legs, stops } = r.plan(0, [plant, idle], [{ t: "move", ...to }], true);
+      expect(stops.map((p) => [p.n, p.next]).sort()).toEqual([[0, false], [1, true]]);
+      // and each way starts where it belongs, however close they are, also with a second factory beside the first
+      expect(legs.map((l) => [l.next, spots(l)[0]])).toEqual(expect.arrayContaining([[false, { x: plant.x, z: plant.z }], [true, { x: idle.x, z: idle.z }]]));
+      const g = s.findPlacement(id, plant.x, plant.z + 130)!, twin = s.spawn(id, 0, g.x, g.z, 1);
+      twin.rally = { ...to };
+      expect(r.plan(0, [plant, twin], [], true).legs.map((l) => spots(l)[0]!)).toEqual([plant, twin].map((u) => ({ x: u.x, z: u.z })));
+    }
+  });
+
+  test("badges too close for one each become one, with the numbers of all", () => {
+    const stop = (n: number, x: number, more: Partial<Stop> = {}): Stop => ({ n, t: "move", x, z: 0, ok: true, next: false, begun: false, stands: [], ...more }), at = (p: Stop) => (p.x < 0 ? null : { x: p.x, y: p.z });
+    const says = (l: Stop[]) => badges(l, at).map((b) => [b.x, b.from.n, b.to.n, b.same, b.ok]);
+    const many = [stop(2, 100), stop(1, 110), stop(4, 90), stop(3, 200), stop(5, 300, { next: true }), stop(6, -10)];
+    expect(says(many)).toEqual([[100, 1, 4, true, true], [200, 3, 3, true, true]]);
+    expect(says([stop(1, 0), stop(2, 5, { t: "patrol" })])).toEqual([[0, 1, 2, false, true]]);
+    expect(says([stop(1, 0, { t: "build", def: "solar" }), stop(2, 5, { t: "build", def: "radar" })])).toEqual([[0, 1, 2, false, true]]);
+    // one that cannot be reached, whichever comes first
+    for (const [i, k] of [[true, false], [false, true]] as const) expect(says([stop(1, 0, { ok: i }), stop(2, 5, { ok: k })])).toEqual([[0, 1, 2, true, false]]);
+    // a rally point has no number
+    for (const l of [[stop(0, 0), stop(2, 5), stop(3, 5)], [stop(3, 0), stop(0, 5), stop(2, 5)]]) expect(says(l)).toEqual([[0, 2, 3, false, true]]);
+    expect(says([stop(0, 0), stop(0, 5)])).toEqual([[0, 0, 0, true, true]]);
+  });
+
   test("what several units share shows if one of them cannot get there, and what is ordered already", () => {
     const s = duel(), r = routes(s), [a] = shores(s), main = s.nav.field(Nav.cell(a.x, a.z)), isle = Nav.center([...s.map.blocked.keys()].find((i) => !s.map.blocked[i] && !s.nav.reachable(main, Nav.center(i).x, Nav.center(i).z))!);
     const put = (id: DefId, dx: number) => { const q = free(s, a.x + dx, a.z); return s.spawn(id, 0, q.x, q.z, 1); }, tank = put("tank", 0), jet = put("fighter", 0), other = put("tank", -24), to = free(s, a.x - 200, a.z);
@@ -530,6 +586,31 @@ describe("route preview", () => {
     expect(now[1]!.pts).toEqual(was[1]!);
     r.budget = Infinity;
     expect(r.plan(0, [a, b, c], [], true).legs.map(from)).toEqual([a, b, c].map((u) => ({ x: u.x, z: u.z })));
+  });
+
+  test("time for new ways runs out by the clock, and until then each stop keeps its own way", () => {
+    const s = duel(), at = free(s, 1500, 380), t = s.spawn("tank", 0, at.x, at.z, 1), by = [free(s, 1300, 500), free(s, 1500, 700), free(s, 1100, 380), free(s, 1300, 300), free(s, 1600, 300)], now = performance.now;
+    by.forEach((p, i) => order(s, [t], { t: "move", ...p }, i > 0));
+    try {
+      // a clock that moves on one millisecond each time somebody looks at it
+      let ms = 1e6;
+      performance.now = () => ms++;
+      const r = new Routes(s), ends = (l: Leg[]) => l.map((q) => { const e = spots(q).at(-1)!; return by.findIndex((p) => Math.hypot(p.x - e.x, p.z - e.z) < 1); });
+      r.budget = 3;
+      const first = r.plan(0, [t], [], true);
+      expect(ends(first.legs)).toEqual([0, 1]); // the first look sets the end, two more come before it
+      // what has not been worked out yet is not said to be out of reach
+      expect(first.stops.map((q) => q.ok)).toEqual([true, true, true, true, true]);
+      expect(ends(r.plan(0, [t], [], true).legs)).toEqual([0, 1, 2, 3]);
+      expect(ends(r.plan(0, [t], [], true).legs)).toEqual([0, 1, 2, 3, 4]);
+      // the third stop has moved: it keeps the way it had, or shows none if it is another kind of order now
+      r.budget = -1;
+      const third = t.orders[2] as { t: string; fx?: number; fz?: number };
+      Object.assign(third, { fx: by[2]!.x, fz: by[2]!.z + 200 });
+      expect(ends(r.plan(0, [t], [], true).legs)).toEqual([0, 1, 2, 3, 4]);
+      Object.assign(third, { t: "attackMove", fz: by[2]!.z + 300 });
+      expect(ends(r.plan(0, [t], [], true).legs)).toEqual([0, 1, 3, 4]);
+    } finally { performance.now = now; }
   });
 
   test("a unit that stands on blocked ground first gets off it", () => {
@@ -623,7 +704,7 @@ describe("route preview", () => {
       order(s, us, { t: "guard", target: b.id });
       const { legs, stops } = r.plan(0, us, [], true);
       expect(legs.map((l) => l.ok).sort()).toEqual([false, true]);
-      expect(stops).toMatchObject([{ t: "guard", ok: true }]);
+      expect(stops).toMatchObject([{ t: "guard", ok: false, stands: [spots(legs.find((l) => l.ok)!).at(-1)!] }]);
     }
     order(s, [t], { t: "guard", target: b.id });
     order(s, [t], { t: "move", x: to.x, z: to.z }, true);

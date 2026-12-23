@@ -24,7 +24,10 @@ async function hands(s: Sim, sel: Unit[]) {
     over(p: { x: number; z: number }) { win.emit("pointermove", at(p)); c.update(0); return c.overlay.next; },
     /** a line drawn with two fingers, not let go of yet */
     draw(path: { x: number; z: number }[], more: object) { canvas.emit("pointerdown", at(path[0]!, { button: 2, ...more })); for (const p of path.slice(1)) win.emit("pointermove", at(p, more)); c.update(0); return c.overlay.next; },
+    pull(path: { x: number; z: number }[]) { for (const p of path) win.emit("pointermove", at(p)); },
     drop(p: { x: number; z: number }, more = {}) { win.emit("pointerup", at(p, { button: 2, ...more })); },
+    /** a button that is down and stays down */
+    hold(p: { x: number; z: number }, button: number) { canvas.emit("pointerdown", at(p, { button })); c.update(0); },
     /** a click with two fingers */
     click(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 2, ...more })); win.emit("pointerup", at(p, { button: 2, ...more })); },
   };
@@ -78,6 +81,92 @@ describe("a line drawn with two fingers", () => {
       h.drop(path.at(-1)!);
     }
     expect(e.orders).toEqual([]);
+  });
+});
+
+describe("a line, and something else before letting go", () => {
+  const press = (key: string, more = {}) => win.emit("keydown", { key, code: "", shiftKey: true, target: {}, preventDefault() {}, ...more });
+  test("letting go goes by what is active then, and the preview says the same", async () => {
+    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e, b]), { c } = h, us = [e, b];
+    const curve = Array.from({ length: 13 }, (_, i) => ({ x: b.x + 60 + i * 12, z: b.z + 120 + 40 * Math.sin(i / 4) })), half = curve.slice(0, 7), on = curve.slice(7);
+    press("2", { code: "Digit2", altKey: true });
+    const run = (first: () => void, then: () => void, rest: boolean) => {
+      c.select(us.map((u) => u.id));
+      for (const u of us) u.orders = [];
+      first();
+      h.draw(half, {});
+      then();
+      press("Shift");
+      if (rest) h.pull(on);
+      c.update(0);
+      const next = c.overlay.next, line = c.overlay.line?.length ?? 0;
+      h.drop((rest ? on : half).at(-1)!, { shiftKey: false });
+      return { next, line, got: us.map((u) => u.orders.map((o) => ({ t: o.t, ...("fx" in o ? { x: o.fx, z: o.fz } : {}) }))) };
+    };
+    const nothing = () => {}, mode = () => press("p"), place = () => c.startPlace("solar"), escape = () => press("Escape"), keys = () => press("b");
+    let seen = 0;
+    for (const rest of [false, true]) {
+      const line = run(nothing, nothing, rest), off = { next: [], line: 0, got: [[], []] };
+      // it is a line indeed: each its own place on it, at either end
+      expect(line.next).toMatchObject([{ t: "move" }]);
+      expect(line.line).toBeGreaterThan(rest ? 9 : 4);
+      expect(new Set(line.got.flat().map((o) => `${o.t}${o.x}`)).size).toBe(2);
+      for (const first of [nothing, mode, place]) {
+        const cases: [string, () => void, typeof line | typeof off][] = [
+          ["nothing", nothing, first === nothing ? line : off],
+          ["a mode", mode, off],
+          ["a placement", place, off],
+          ["a mode and Escape", () => { mode(); escape(); }, line],
+          ["Escape", escape, first === nothing ? off : line], // with nothing to call off, Escape lets go of the units
+          ["B", keys, line],
+          ["B and Escape", () => { keys(); escape(); }, line],
+          ["a group", () => press("2", { code: "Digit2", shiftKey: false }), line],
+          ["stop", () => press("s"), first === nothing ? line : off],
+        ];
+        for (const [name, then, want] of cases) { expect([first.name, name, rest, run(first, then, rest)]).toEqual([first.name, name, rest, want]); seen++; c.cancel(); }
+      }
+    }
+    expect(seen).toBe(54);
+    // the window loses the keyboard: whatever was begun is over
+    h.draw(half, {});
+    win.emit("blur");
+    for (const u of us) u.orders = [];
+    h.drop(half.at(-1)!);
+    c.update(0);
+    expect([e.orders, b.orders, c.overlay.line]).toEqual([[], [], null]);
+    // also when the button was let go of over another window
+    h.draw(half, {});
+    win.emit("blur");
+    h.draw(on, {});
+    expect(c.overlay.line![0]).toEqual(on[0]!);
+    h.drop(on.at(-1)!);
+  });
+
+  test("Command belongs to the browser, and only the button that calls a mode off hides what it would do", async () => {
+    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e, b]), { c } = h, g = { x: b.x + 90, z: b.z + 90 };
+    for (const k of ["a", "p", "s", "g", "b", "m", "c", "x", "Escape", "Tab"]) {
+      e.orders = [{ t: "move", ...g }];
+      win.emit("keydown", { key: k, code: "", metaKey: true, shiftKey: false, target: {}, preventDefault() {} });
+      expect([k, c.mode, c.buildKeys, c.selection.length, e.orders.length]).toEqual([k, null, false, 2, 1]);
+    }
+    c.overlay.showOrders = false;
+    win.emit("keydown", { key: "Shift", metaKey: true, shiftKey: true, target: {} });
+    expect(c.overlay.showOrders).toBe(true);
+    c.setMode("attackMove");
+    expect(h.over(g)).toEqual([{ t: "attackMove", ...g }]);
+    h.hold(g, 0);
+    expect(c.overlay.next).toEqual([{ t: "attackMove", ...g }]);
+    h.drop(g, { button: 0 });
+    c.setMode("attackMove");
+    h.hold(g, 2);
+    expect(c.overlay.next).toEqual([]);
+    h.drop(g);
+    c.startPlace("solar");
+    const site = s.findPlacement("solar", b.x + 60, b.z)!;
+    expect(h.over(site)).toMatchObject([{ t: "build" }]);
+    h.hold(site, 2);
+    expect(c.overlay.next).toEqual([]);
+    h.drop(site);
   });
 });
 
