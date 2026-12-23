@@ -24,6 +24,14 @@ function shores(s: Sim): [{ x: number; z: number }, { x: number; z: number }] {
   throw new Error("no lake");
 }
 
+/** Puts an unarmed scout beside something, so that player 0 sees it. */
+function spotted(s: Sim, v: Unit): Unit {
+  const q = free(s, v.x, v.z + 90);
+  s.spawn("scout", 0, q.x, q.z, 1).def = { ...DEFS.scout, weapon: undefined };
+  for (let i = 0; i < 4; i++) s.step();
+  return v;
+}
+
 /** Ground no way leads to, and a place on the mainland at most `d` from it. */
 function shoal(d: number): [Sim, { x: number; z: number }, { x: number; z: number }] {
   for (let seed = 1; seed < 60; seed++) {
@@ -240,14 +248,24 @@ describe("route preview", () => {
     s.players[0]!.ghosts.set(v.id, { id: v.id, def: v.def, owner: 1, x: v.x, z: v.z });
     s.players[0]!.visible.fill(0); s.players[0]!.radar.fill(0);
     for (const t of ["attack", "overcharge"] as const) for (let d = wall * 0.2; d < wall; d += wall * 0.2) {
-      Object.assign(c, { x: v.x, z: v.z - (t === "attack" ? c.def.weapon!.range * 0.8 : OVERCHARGE.range) - d, orders: [{ t, target: v.id }] });
+      Object.assign(c, { x: v.x, z: v.z - (t === "attack" ? c.def.weapon!.range * 0.92 : OVERCHARGE.range) - d, orders: [{ t, target: v.id }] });
       v.dead = false;
       const alive = r.plan(0, [c], [], true);
       v.dead = true;
       expect(r.plan(0, [c], [], true)).toEqual(alive);
       expect(alive.stops.length).toBe(1);
-      expect(length(alive.legs[0]!) < 0.1).toBe(t === "overcharge"); // near enough to its wall for one of the two
+      expect(length(alive.legs[0]!)).toBe(0); // near enough to its wall, but not to its middle
     }
+    // also where the radar reaches; and what it is, one still knows
+    const at2 = free(s, v.x, v.z - 500 > 60 ? v.z - 500 : v.z + 500), gun = s.spawn("artillery", 0, at2.x, at2.z, 1), flak = s.spawn("flak", 0, at2.x, at2.z, 1), o: Order = { t: "attack", target: v.id };
+    s.players[0]!.radar.fill(1);
+    v.dead = false;
+    expect(r.plan(0, [flak], [o], true).stops).toMatchObject([{ t: "attackMove" }]);
+    gun.orders = [o];
+    const alive = r.plan(0, [gun], [], true);
+    v.dead = true;
+    expect(r.plan(0, [gun], [], true)).toEqual(alive);
+    expect(length(alive.legs[0]!)).toBeGreaterThan(50);
   });
 
   test("when there is too much to draw, everybody still gets the way to their first stop", () => {
@@ -272,5 +290,83 @@ describe("route preview", () => {
     expect(b.orders[0]).toMatchObject({ site: expect.any(Number) });
     e.orders = [{ t: "move", x: p.x + 20, z: p.z }, { ...o }];
     expect(begun()).toBe(true);
+  });
+
+  test("units halt where the preview says, whatever the order is about", () => {
+    const wrong: string[] = [], [bx, bz] = [1500, 380];
+    const run = (name: string, who: DefId, set: (s: Sim, put: (id: DefId, o: number, dx: number, dz: number, hp?: number) => Unit) => Order | null) => {
+      const s = duel(), at = free(s, bx - 400, bz), u = who === "commander" ? s.commander(0)! : s.spawn(who, 0, at.x, at.z, 1);
+      Object.assign(u, at);
+      const o = set(s, (id, owner, dx, dz, hp) => { const def = DEFS[id], q = def.cls === "building" ? s.findPlacement(id, bx + dx, bz + dz)! : free(s, bx + dx, bz + dz), v = s.spawn(id, owner, q.x, q.z, 1); if (hp) v.hp = hp; if (def.cls === "building") s.nav.setOccupied((v.cells = s["footprint"](id, v.x, v.z)!), v.id); return v; });
+      if (o) order(s, [u], o);
+      const { legs, stops } = routes(s).plan(0, [u], [], true), end = spots(legs[0]!).at(-1)!, from = { x: u.x, z: u.z };
+      let far = 0, still = 0;
+      for (let i = 0; i < 400 && (still < 5 || far < 20); i++) { s.step(); far = Math.max(far, Math.hypot(u.x - from.x, u.z - from.z)); still = Math.hypot(u.x - u.px, u.z - u.pz) < 0.05 ? still + 1 : 0; }
+      const miss = Math.hypot(u.x - end.x, u.z - end.z);
+      if (legs.length !== 1 || !stops[0]!.ok || far < 20 || miss > 10) wrong.push(`${name}: ${who} halts ${miss.toFixed(1)} from the end of the band, after ${far.toFixed(0)}`);
+    };
+    const remembered = (s: Sim, v: Unit) => { s.players[0]!.ghosts.set(v.id, { id: v.id, def: v.def, owner: 1, x: v.x, z: v.z }); return v; };
+    for (const who of ["tank", "artillery", "commander", "raider"] as const) for (const what of ["solar", "fusion"] as const) {
+      run(`attack a ${what} in sight`, who, (s, put) => ({ t: "attack", target: spotted(s, put(what, 1, 0, 0, 1e6)).id }));
+      run(`attack a remembered ${what}`, who, (s, put) => ({ t: "attack", target: remembered(s, put(what, 1, 0, 0, 1e6)).id }));
+    }
+    run("overcharge", "commander", (s, put) => ({ t: "overcharge", target: spotted(s, put("fusion", 1, 0, 0, 1e6)).id }));
+    for (const who of ["commander", "engineer"] as const) {
+      run("build", who, (s) => ({ t: "build", def: "solar", ...s.findPlacement("solar", bx, bz)! }));
+      run("reclaim", who, (s) => { const q = free(s, bx, bz); s.wrecks.set(9999, { id: 9999, def: DEFS.tank, ...q, heading: 0, metal: 500, full: 500 }); return { t: "reclaim", target: 9999 }; });
+      for (const t of ["repair", "guard"] as const) {
+        run(`${t} something damaged`, who, (_, put) => ({ t, target: put("fusion", 0, 0, 0, 100).id }));
+        run(`${t} a builder with nothing to do`, who, (_, put) => ({ t, target: put("engineer", 0, 0, 0).id }));
+        run(`${t} a builder at work`, who, (s, put) => { const v = put("engineer", 0, 0, 0), b = v.x + 70; order(s, [v], { t: "build", def: "fusion", ...s.findPlacement("fusion", b, v.z)! }); for (let i = 0; i < 20; i++) s.step(); if (!v.job) throw new Error("not at work"); return { t, target: v.id }; });
+      }
+    }
+    for (const who of ["tank", "engineer"] as const) run("guard something whole", who, (_, put) => ({ t: "guard", target: put("tank", 0, 0, 0).id }));
+    expect(wrong.join("\n")).toBe("");
+  });
+
+  test("in a mixed group only those too far away have a way to go", () => {
+    const s = duel(), foe = (() => { const q = free(s, 1500, 380); return s.spawn("solar", 1, q.x, q.z, 1); })(), put = (id: DefId, dx: number, dz = 0) => { const q = free(s, foe.x + dx, foe.z + dz); return s.spawn(id, 0, q.x, q.z, 1); };
+    const gun = put("artillery", -260), tank = put("tank", -230, 10), r = routes(s), need = DEFS.tank.weapon!.range * 0.92 + foe.def.radius * 0.7, o: Order = { t: "attack", target: foe.id };
+    spotted(s, foe);
+    order(s, [gun, tank], o);
+    for (const us of [[gun, tank], [tank, gun]]) {
+      const { legs, stops } = r.plan(0, us, [], true), go = legs.filter((l) => length(l) > 1);
+      expect(go.length).toBe(1);
+      expect(spots(go[0]!)[0]).toEqual({ x: tank.x, z: tank.z });
+      const end = spots(go[0]!).at(-1)!;
+      expect(Math.abs(Math.hypot(end.x - foe.x, end.z - foe.z) - need)).toBeLessThan(10);
+      expect(stops).toMatchObject([{ t: "attack", ok: true }]);
+    }
+    // afterwards they go on from where each of them stood
+    order(s, [gun, tank], { t: "move", x: foe.x, z: foe.z + 300 }, true);
+    expect(r.plan(0, [gun, tank], [], true).legs.slice(1).map((l) => spots(l)[0])).toEqual([{ x: gun.x, z: gun.z }, spots(r.plan(0, [gun, tank], [], true).legs[0]!).at(-1)!]);
+    // of two that have to go, the one that must go closest shows the way; aircraft fly right over it
+    const fast = put("raider", -230, -10), jet = put("bomber", -230), end = (us: Unit[]) => { for (const u of us) u.orders = [{ ...o }]; const p = spots(r.plan(0, us, [], true).legs[0]!).at(-1)!; return Math.hypot(p.x - foe.x, p.z - foe.z); };
+    expect(Math.abs(end([tank, fast]) - end([fast]))).toBeLessThan(10);
+    expect(end([tank])).toBeGreaterThan(end([fast]) + 20);
+    expect(end([jet])).toBeLessThan(0.1);
+    // one can shoot from where it is, the other has no way there: the order still gets done
+    const [m, there, here] = shoal(90), mr = routes(m), a = m.spawn("tank", 0, here.x, here.z, 1), v = m.spawn("engineer", 1, there.x, there.z, 1), main = m.nav.field(Nav.cell(here.x, here.z));
+    const back = [...m.map.blocked.keys()].map((i) => Nav.center(i)).find((p) => m.nav.reachable(main, p.x, p.z) && !m.nav.blockedAt(p.x, p.z) && Math.hypot(p.x - there.x, p.z - there.z) > 135 && Math.hypot(p.x - here.x, p.z - here.z) < 65)!, b = m.spawn("tank", 0, back.x, back.z, 1);
+    for (let i = 0; i < 4; i++) m.step();
+    Object.assign(a, here); Object.assign(b, back);
+    for (const us of [[a, b], [b, a]]) {
+      for (const u of us) u.orders = [{ t: "attack", target: v.id }];
+      const { legs, stops } = mr.plan(0, us, [], true);
+      expect(legs.filter((l) => !l.ok).length).toBe(1);
+      expect(stops).toMatchObject([{ t: "attack", ok: true }]);
+    }
+  });
+
+  test("a dot on the radar does not tell what it is", () => {
+    const s = duel(), r = routes(s), at = free(s, 1500, 380), from = free(s, 1100, 380), t = s.spawn("tank", 0, from.x, from.z, 1), seen = new Set<string>();
+    for (const id of ["raider", "jotun", "mex", "forge", "fighter", "bomber"] as const) {
+      const v = s.spawn(id, 1, at.x, at.z, 1);
+      s.players[0]!.visible.fill(0); s.players[0]!.radar.fill(1);
+      seen.add(JSON.stringify(r.plan(0, [t], [{ t: "attack", target: v.id }], true)));
+      v.dead = true;
+    }
+    expect(seen.size).toBe(1);
+    expect(JSON.parse([...seen][0]!).stops).toMatchObject([{ t: "attack", next: true, ok: true }]);
   });
 });

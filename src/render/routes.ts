@@ -1,6 +1,6 @@
-import { CELL, COLS, DEFS, OVERCHARGE, type DefId, type UnitDef } from "../sim/defs.ts";
+import { CELL, COLS, DEFS, type DefId } from "../sim/defs.ts";
 import { Nav } from "../sim/nav.ts";
-import { MAX_ORDERS, type Order, type Sim, type Unit } from "../sim/sim.ts";
+import { MAX_ORDERS, REACH, type Order, type Sim, type Unit } from "../sim/sim.ts";
 
 type Spot = { x: number; z: number };
 type Walk = Extract<Order, { t: "move" | "attackMove" | "patrol" }>;
@@ -20,8 +20,14 @@ export interface Stop extends Spot { /** place in the queue from 1, or 0 for a f
 export interface Plan { legs: Leg[]; stops: Stop[] }
 
 const STEP = 8;
+/** Units closer together than this set off as one group. */
+const CLUMP = 72;
+/** A unit rolls on a little after it has come within reach. */
+const BRAKE = 3;
 /** No more than this many legs at once. `Bands` has room for them all. */
 export const MAX_LEGS = 160;
+/** Radius of something that is only a dot on the radar: that of a tank, whatever it is. */
+const DOT = DEFS.tank.radius;
 const NONE: Plan = { legs: [], stops: [] };
 const d2 = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -89,12 +95,14 @@ export class Routes {
     for (const u of mobile) chains.set(u, all ? [...u.orders] : u.orders.slice(0, 1));
     if (all && mobile.length) for (const o of next) {
       const share = sim.share(viewer, mobile, o, true, []); // no slots: the band leads to the middle of the group
-      if (typeof share !== "string") for (const { u, orders, more } of share) { const c = chains.get(u)!; if (more || c.length < MAX_ORDERS || o.t === "patrol") c.push(...orders); }
+      if (typeof share === "string") continue;
+      const dot = "target" in o && this.dot(viewer, o.target); // what it is decides if they can hit it, and the player does not know that
+      for (const { u, orders, more } of share) { const c = chains.get(u)!; if (more || c.length < MAX_ORDERS || o.t === "patrol") c.push(...(dot ? orders.map((q) => (q.t === "attackMove" ? o : q)) : orders)); }
     }
 
     /** One leg from a place to a stop, unless another group already drew the same. Returns where it ends. */
-    const go = (us: Unit[], from: Spot, k: number, to: Spot, { stop, reach }: Halt, t: Order["t"], isNext: boolean, air: boolean): { end: Spot; ok: boolean } => {
-      const key = `${air ? "a" : "g"}${Math.round(from.x)},${Math.round(from.z)}>${Math.round(to.x)},${Math.round(to.z)}|${Math.round(stop)},${Math.round(reach)}`, place = `${us[0]!.id}/${k}/${t}`;
+    const go = (us: Unit[], from: Spot, k: number, to: Spot, reach: number, t: Order["t"], isNext: boolean, air: boolean): { end: Spot; ok: boolean } => {
+      const stop = Math.max(0, reach - BRAKE), key = `${air ? "a" : "g"}${Math.round(from.x)},${Math.round(from.z)}>${Math.round(to.x)},${Math.round(to.z)}|${Math.round(reach)}`, place = `${us[0]!.id}/${k}/${t}`;
       let w = this.ways.get(key);
       if (!w || (w.version !== this.nav.version && !air)) {
         if (performance.now() < until || !legs.length) this.ways.set(key, (w = { ...(d2(from, to) <= reach ? { pts: [from.x, from.z, from.x, from.z], ok: true } : air ? straight(from, to, stop) : this.drive(from, to, stop)), version: this.nav.version, used: 0 }));
@@ -114,7 +122,7 @@ export class Routes {
     const visit = ({ us, from, k, air }: (typeof todo)[number]): void => {
       const parts = new Map<string, Unit[]>();
       const first = us[0]!, loop = k > 1 && k === first.orders.length ? first.orders.find((q): q is Walk => q.t === "patrol") : undefined;
-      if (loop && all) go(us, from, k, { x: loop.fx ?? loop.x, z: loop.fz ?? loop.z }, THERE, "patrol", false, air); // a patrol starts over after its last stop
+      if (loop && all) go(us, from, k, { x: loop.fx ?? loop.x, z: loop.fz ?? loop.z }, 0, "patrol", false, air); // a patrol starts over after its last stop
       for (const u of us) {
         const o = chains.get(u)![k];
         if (!o) continue;
@@ -124,15 +132,25 @@ export class Routes {
       for (const part of parts.values()) {
         const o = chains.get(part[0]!)![k]!, isNext = part[0]!.def.cls !== "building" && k >= part[0]!.orders.length, s = { n: part[0]!.def.cls === "building" ? 0 : k + 1, t: o.t, next: isNext, begun: false };
         if ("target" in o || o.t === "build") {
-          const at = "target" in o ? this.find(viewer, o) : { x: o.x, z: o.z, def: DEFS[o.def] };
+          const at = "target" in o ? this.find(viewer, o) : { x: o.x, z: o.z };
           if (!at) { follow(part, from, k + 1, air); continue; }
-          const leg = go(part, from, k, at, halt(part[0]!, o, at.def.radius, !("target" in o) || this.seen(viewer, o.target)), o.t, isNext, air);
-          mark({ ...s, x: at.x, z: at.z, ok: leg.ok, stand: leg.ok ? leg.end : undefined, def: o.t === "build" ? o.def : undefined, begun: o.t === "build" && sim.units.some((v) => !v.dead && v.owner === viewer && v.def.id === o.def && d2(v, o) < 2) });
-          follow(part, leg.ok ? leg.end : from, k + 1, air);
+          const aims = new Map<string, { to: Spot; us: { u: Unit; reach: number }[] }>();
+          for (const u of part) { const { x, z, reach } = this.aim(viewer, u, o), id = `${x},${z}`, a = aims.get(id); if (a) a.us.push({ u, reach }); else aims.set(id, { to: { x, z }, us: [{ u, reach }] }); }
+          let ok = false, stand: Spot | undefined;
+          for (const { to, us: all } of aims.values()) {
+            // those who can do it from where they are stay there, and the one that must go closest shows the way for the rest
+            const go1 = all.filter(({ u, reach }) => d2(k ? from : u, to) > reach), stay = all.length - go1.length, start = go1.length && !k ? middle(go1, (g) => g.u) : from;
+            const leg = go((go1.length ? go1 : all).map((g) => g.u), start, k, to, go1.length ? Math.min(...go1.map((g) => g.reach)) : Infinity, o.t, isNext, air), end = leg.ok ? leg.end : start;
+            if (leg.ok) stand = leg.end; else if (stay) stand ??= from;
+            ok ||= leg.ok || stay > 0;
+            if (stay && d2(from, end) > CLUMP) { follow(all.filter((g) => !go1.includes(g)).map((g) => g.u), from, k + 1, air); follow(go1.map((g) => g.u), end, k + 1, air); }
+            else follow(all.map((g) => g.u), end, k + 1, air);
+          }
+          mark({ ...s, x: at.x, z: at.z, ok, stand, def: o.t === "build" ? o.def : undefined, begun: o.t === "build" && sim.units.some((v) => !v.dead && v.owner === viewer && v.def.id === o.def && d2(v, o) < 2) });
         } else {
           const goal = (u: Unit) => { const q = chains.get(u)![k] as Walk; return { x: q.fx ?? q.x, z: q.fz ?? q.z }; };
           for (const c of clumps(part, goal, 48)) {
-            const leg = go(c, from, k, middle(c, goal), THERE, o.t, isNext, air);
+            const leg = go(c, from, k, middle(c, goal), 0, o.t, isNext, air);
             mark({ ...s, ...leg.end, ok: leg.ok });
             follow(c, leg.ok ? leg.end : from, k + 1, air);
           }
@@ -141,7 +159,7 @@ export class Routes {
     };
     for (const air of [false, true]) {
       const us = [...chains.keys()].filter((u) => flies(u) === air && chains.get(u)!.length);
-      for (const c of clumps(us, (u) => u, 72)) follow(c, middle(c, (u) => u), 0, air);
+      for (const c of clumps(us, (u) => u, CLUMP)) follow(c, middle(c, (u) => u), 0, air);
     }
     for (let i = 0; i < todo.length && legs.length < MAX_LEGS; i++) visit(todo[i]!);
     if (this.ways.size > 500) for (const [k, w] of this.ways) if (w.used < this.calls - 60) this.ways.delete(k);
@@ -165,13 +183,36 @@ export class Routes {
     }
   }
 
-  /** Where the player believes the target of an order is. */
-  private find(viewer: number, o: Extract<Order, { target: number }>): (Spot & { def: UnitDef }) | undefined {
+  /** Where the player believes the target of an order is, and how big. It may be gone by now, and the player must not learn that here. */
+  private find(viewer: number, o: Extract<Order, { target: number }>): (Spot & { r: number; detected: boolean }) | undefined {
     const { sim } = this;
-    if (o.t === "reclaim") return sim.wrecks.get(o.target);
-    return this.seen(viewer, o.target) ? sim.get(o.target) : sim.players[viewer]!.ghosts.get(o.target);
+    if (o.t === "reclaim") { const w = sim.wrecks.get(o.target); return w && { x: w.x, z: w.z, r: w.def.radius, detected: true }; }
+    const v = sim.get(o.target), g = sim.players[viewer]!.ghosts.get(o.target);
+    if (v && sim.sees(viewer, v)) return { x: v.x, z: v.z, r: v.def.radius, detected: true };
+    if (g) return { x: g.x, z: g.z, r: g.def.radius, detected: sim.detects(viewer, g) };
+    return v && sim.detects(viewer, v) ? { x: v.x, z: v.z, r: DOT, detected: true } : undefined;
   }
-  private seen(viewer: number, id: number): boolean { const v = this.sim.get(id); return !!v && this.sim.detects(viewer, v); }
+  /** Is all the player knows of it a dot on the radar? */
+  private dot(viewer: number, id: number): boolean { const v = this.sim.get(id); return !!v && !this.sim.sees(viewer, v) && !this.sim.players[viewer]!.ghosts.has(id); }
+
+  /** Where one unit goes for an order on something, and how near. */
+  private aim(viewer: number, u: Unit, o: Extract<Order, { target: number } | { t: "build" }>): Spot & { reach: number } {
+    if (o.t === "build") return { x: o.x, z: o.z, reach: REACH.build(u, DEFS[o.def].radius) };
+    const { x, z, r, detected } = this.find(viewer, o)!;
+    switch (o.t) {
+      case "attack": {
+        if (u.def.cls === "air") return { x, z, reach: 0 };
+        const near = REACH.attack(u, r), look = REACH.look(u);
+        return { x, z, reach: detected ? near : Math.max(look, Math.min(near, u.def.vision)) };
+      }
+      case "overcharge": return { x, z, reach: REACH.overcharge(r) };
+      case "reclaim": return { x, z, reach: REACH.reclaim(u) };
+      case "guard": case "repair": {
+        const v = this.sim.get(o.target)!, on = u.def.build && (this.sim.need(v)?.on ?? (o.t === "repair" ? v : undefined));
+        return on ? { x: on.x, z: on.z, reach: REACH.help(u, on.def.radius) } : { x, z, reach: REACH.guard(r) };
+      }
+    }
+  }
 
   /** The same choices as `Sim.steer`, a few units at a time, but strict about corners. */
   private drive(from: Spot, to: Spot, stop: number): { pts: number[]; ok: boolean } {
@@ -228,21 +269,3 @@ function straight(a: Spot, b: Spot, stop: number): { pts: number[]; ok: boolean 
 
 /** An aircraft, or a factory that makes them. */
 const flies = (u: Unit): boolean => u.def.cls === "air" || (u.def.cls === "building" && !!u.def.build?.options.every((d) => DEFS[d].cls === "air"));
-
-/** Distances to a target: a unit closer than `reach` starts at once, any other goes on to `stop`. */
-interface Halt { stop: number; reach: number }
-const THERE: Halt = { stop: 0, reach: 0 };
-/**
- * The same distances as in `Sim.think`.
- * @param r radius of the target as the player knows it. It may be gone by now, and the player must not learn that here.
- */
-function halt(u: Unit, o: Order, r: number, seen: boolean): Halt {
-  const b = u.def.build, w = u.def.weapon;
-  if (o.t === "build") { const reach = b!.range + r; return { stop: reach * 0.88, reach }; }
-  if (u.def.cls === "air") return THERE;
-  if (o.t === "reclaim") return { stop: b!.range * 0.85, reach: b!.range };
-  if (o.t === "overcharge") return { stop: OVERCHARGE.range * 0.9, reach: OVERCHARGE.range + r * 0.7 };
-  if (o.t === "attack") return seen ? { stop: w!.range * 0.85 + r * 0.7, reach: w!.range * 0.92 + r * 0.7 } : { stop: w!.range * 0.8, reach: w!.range * 0.8 };
-  if (o.t === "repair" && b) return { stop: b.range * 0.8 + r, reach: b.range + r * 0.7 };
-  return { stop: r + 34, reach: r + 48 };
-}
