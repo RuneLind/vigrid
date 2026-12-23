@@ -138,7 +138,7 @@ export class Terrain {
           chart = mix(vec3(.030,.062,.080), chart, land);
           chart *= mix(1., .72, (1.-smoothstep(.0,1.3,cl))*land);
           c = mix(c, chart, uStrat*.8);
-          vec2 gw = abs(fract(vW.xz/128.-.5)-.5) / fwidth(vW.xz/128.);
+          vec2 gw = abs(fract(vW.xz/128.-.5)-.5) / max(vec2(1e-4), fwidth(vW.xz/128.));
           c += vec3(.10,.13,.14) * (1.-min(1., min(gw.x,gw.y))) * uStrat * .32;
           diffuseColor.rgb = c;`)
         .replace("#include <normal_fragment_maps>", "normal = normalize((viewMatrix*vec4(facing, 0.)).xyz);")

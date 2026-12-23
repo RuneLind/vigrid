@@ -1,13 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import type * as THREE from "three";
 import { Particles } from "../src/render/fx.ts";
 import { Traces } from "../src/render/traces.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
+import { sameLuck } from "./luck.ts";
 
-/** The same luck in every run, so that no test fails by chance. */
-const { random } = Math, SEED = Number(process.env.SEED ?? 1);
-beforeEach(() => { let a = SEED; Math.random = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), a | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; });
-afterEach(() => { Math.random = random; });
+sameLuck();
 
 /** A match with a few tanks on the move and a wreck, drawn at so many frames a second. It counts what is made. */
 function show(speed = 1, fps = 60) {
@@ -78,8 +76,27 @@ describe("what driving and fighting leave behind", () => {
       for (const w of wrecks) (m.s as unknown as { hurt(v: Unit, dmg: number, by: number): void }).hurt(w, 1e6, 1);
       // flames and smoke of one wreck in a second, in stretches of so many seconds of the match
       const [start, middle, , end, last, after] = [5, 6, 5, 4, 2.3, 5].map((t) => m.run(t / speed).dust / (t / speed) / 12) as [number, number, number, number, number, number];
-      expect([speed, start > 16, start < 25, middle < start, end > 1.5, end < start / 2, last < end, after]).toEqual([speed, true, true, true, true, true, true, 0]);
+      expect([speed, start > 16, start < 25, middle < start, end > 1.5, end < start / 2, last < end, last > 0, after]).toEqual([speed, true, true, true, true, true, true, true, 0]);
     }
+  });
+
+  test("a burning wreck has flames, smoke and a glow on the ground", () => {
+    const m = show(), wreck = m.s.spawn("tank", 0, m.b.x + 60, m.b.z, 1), made = { flame: 0, smoke: 0, glow: 0 };
+    (m.s as unknown as { hurt(v: Unit, dmg: number, by: number): void }).hurt(wreck, 1e6, 1);
+    for (const u of m.tanks) u.dead = true;
+    m.fx.extra = (...a) => { made[a[14] === 2 ? "glow" : a[13] ? "flame" : "smoke"]++; };
+    m.run(5);
+    expect([made.flame > 40, made.smoke > 12, made.glow > 5]).toEqual([true, true, true]);
+  });
+
+  test("no track across a stretch that nobody saw, or after a jump", () => {
+    const s = new Sim(7, [{ name: "a" }, { name: "b" }]), c = s.commander(0)!, t = new Traces(s, new Particles()), u = s.spawn("tank", 1, c.x + 60, c.z, 1), made: number[] = [], see = (on: boolean) => { s.players[0]!.visible.fill(on ? 1 : 0); };
+    t.marks.track = (a, b) => { made.push(Math.hypot(b.x - a.x, b.z - a.z)); };
+    const go = (far: number) => { u.z += far; s.tick++; t.frame(0, 0.1, 0); };
+    see(true); go(0); go(4); expect(made).toEqual([4]);
+    see(false); for (let i = 0; i < 5; i++) go(4);
+    see(true); go(4); go(4); expect(made).toEqual([4, 4]);
+    go(200); go(4); expect(made).toEqual([4, 4, 4]);
   });
 
   test("tracks behind belts and wheels, one foot after the other behind legs, and nothing behind what is out of sight", () => {
@@ -106,9 +123,11 @@ describe("what driving and fighting leave behind", () => {
 
   test("burnt ground only where something big enough went off near it", () => {
     const s = new Sim(7, [{ name: "a" }, { name: "b" }]), c = s.commander(0)!, t = new Traces(s, new Particles()), y = s.height(c.x, c.z), burnt: number[] = [];
-    t.marks.scorch = (_x, _z, r) => { burnt.push(r); };
+    t.marks.scorch = (_x, _z, r, strength) => { burnt.push(r); expect([strength > 0.4, strength <= 1]).toEqual([true, true]); };
     t.scorch(c.x, y + 4, c.z, 0.4); t.scorch(c.x, y + 40, c.z, 2); expect(burnt).toEqual([]);
     t.scorch(c.x, y + 4, c.z, 0.5); t.scorch(c.x, y + 14, c.z, 2); expect(burnt).toEqual([7, 19]);
+    const water = Array.from({ length: 128 * 128 }, (_, i) => [(i % 128) * 16 + 8, Math.floor(i / 128) * 16 + 8] as const).find(([x, z]) => s.height(x, z) === 0)!;
+    t.scorch(water[0], 1, water[1], 2); expect(burnt.length).toBe(2);
   });
 
   test("belts roll as far as the unit drives, at every speed of the match", () => {
@@ -121,10 +140,17 @@ describe("what driving and fighting leave behind", () => {
 
   test("belts never seem to stand still or run backwards", () => {
     for (const speed of [0.5, 1, 2, 4]) {
-      const m = show(speed); // at 60 frames a second a tank drives more than half a link in each
+      const m = show(speed); // at normal speed and 60 frames a second a tank drives more than half a link in each
       m.run(2 / speed); m.steps.length = 0; m.run(3 / speed);
       expect(m.steps.length).toBeGreaterThan(100);
       expect([speed, Math.min(...m.steps) > 0.03, Math.max(...m.steps) < 0.4]).toEqual([speed, true, true]);
+    }
+  });
+
+  test("belts roll back when the unit drives backwards, slow or fast", () => {
+    for (const step of [0.1, 0.3, 0.6]) {
+      const s = new Sim(7, [{ name: "a" }, { name: "b" }]), u = s.commander(0)!, t = new Traces(s, new Particles()), at = [0, 1, 2, 3].map((i) => t.roll(u, 500, 500 - i * step, 0));
+      for (let i = 1; i < 4; i++) { const seen = ((at[i]! - at[i - 1]! + 1.425) % 0.95) - 0.475; expect([step, seen < -0.09, seen > -0.4]).toEqual([step, true, true]); }
     }
   });
 

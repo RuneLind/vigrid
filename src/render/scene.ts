@@ -5,18 +5,18 @@ import { Bands } from "./bands.ts";
 import { StrategicCamera, FOV } from "./camera.ts";
 import { Cover } from "./cover.ts";
 import { Beams, Particles, Shade } from "./fx.ts";
+import { showFight } from "./fight.ts";
 import { Guns } from "./guns.ts";
 import { ICON_BLIP, ICON_SPOT, ICON_WRECK, Sprites, iconIndex, iconSize } from "./icons.ts";
 import { unitMaterial } from "./material.ts";
 import { model, solid } from "./models.ts";
 import { Routes, type Plan } from "./routes.ts";
-import { building, inSight } from "./sight.ts";
+import { building, inSight, partInSight } from "./sight.ts";
 import { Terrain, shared } from "./terrain.ts";
 import { Traces } from "./traces.ts";
 
 export const TEAM = ["#3fa9dc", "#ee6234"];
 const teamColor = TEAM.map((c) => new THREE.Color(c));
-const teamBeam = [new THREE.Color("#57c4ff"), new THREE.Color("#ff7a3d")];
 const NANO = new THREE.Color("#7dffb0"), TRACER = new THREE.Color("#ffc46b"), MISSILE = new THREE.Color("#ffe2b0");
 const GREY = new THREE.Color("#8a949b"), SPOT = new THREE.Color("#e7d08c"), WRECK = new THREE.Color("#98a2a8");
 const HP = [new THREE.Color("#e2483a"), new THREE.Color("#e6b13c"), new THREE.Color("#62c466")], PROG = new THREE.Color("#7dffb0");
@@ -289,7 +289,7 @@ export class Scene3D {
           if (u.making && (u.owner === ov.viewer || ov.viewer < 0)) this.bars.put(x, y + u.def.height, z, PROG, Math.min(1, u.making.progress), w, up - 6);
         }
       }
-      if (u.job && near) this.nano(u, x, y, z);
+      if (u.job && near) this.nano(u, x, y, z, ov.viewer);
     }
 
     if (ov.viewer >= 0) for (const g of sim.players[ov.viewer]!.ghosts.values()) {
@@ -301,7 +301,7 @@ export class Scene3D {
       if (strat > 0.02) this.icons.put(g.x, y, g.z, this.c.copy(teamColor[g.owner]!).multiplyScalar(0.6), iconIndex(g.def.id), iconSize(g.def.id), strat * 0.8);
     }
 
-    this.consumeFx(ov.viewer);
+    this.shake = Math.min(9, this.shake + showFight(sim, ov.viewer, this.time, cam, { guns: this.guns, beams: this.beams, fx: this.fx, traces: this.traces }));
     this.drawProjectiles(alpha, ov.viewer, inView);
     this.drawRoutes(ov, near);
     if (ov.place) this.drawPlacement(ov.place, ov.viewer);
@@ -343,7 +343,7 @@ export class Scene3D {
       const spin = d.id === "radar" ? this.time * 0.9 : lerpA(u.pturret, u.turret, alpha) - (d.cls === "building" ? 0 : h);
       this.m2.makeRotationY(spin).setPosition(0, model(d.id).ty ?? 0, 0).premultiply(o.matrix);
       t.put(this.m2, col, p, flash, 0, solid(d.id, "turret", p));
-      this.guns.aim(u, this.m2);
+      this.guns.aim(u, o.matrix, d.cls === "building" ? 0 : h);
     }
     if (u.making && d.cls === "building") {
       const md = DEFS[u.making.def], pr = Math.min(0.999, u.making.progress);
@@ -371,15 +371,16 @@ export class Scene3D {
     this.shade.put(this.m2.makeScale(s, 1, s * (d.cls === "building" ? 1 : 1.2)).setPosition(0, 0.25, 0).premultiply(at));
   }
 
-  private nano(u: Unit, x: number, y: number, z: number): void {
+  private nano(u: Unit, x: number, y: number, z: number, viewer: number): void {
     const j = u.job!, t = this.time * 9 + u.id;
     const w = j.kind === "reclaim" ? this.sim.wrecks.get(j.id) : undefined, v = w ?? this.sim.get(j.id);
     if (!v) return;
     const r = v.def.radius * 0.6, h = ("progress" in v ? Math.max(0.1, v.progress) : 0.4) * v.def.height, ty = this.sim.height(v.x, v.z);
     for (let k = 0; k < 2; k++) {
       const a = t * (0.7 + k * 0.5) + k * 2, p = [v.x + Math.sin(a) * r, ty + h * (0.5 + 0.5 * Math.sin(a * 1.3)), v.z + Math.cos(a * 0.8) * r] as const;
-      this.beams.put(x, y + u.def.height * 0.75, z, ...p, 0.55, j.kind === "reclaim" ? SPOT : NANO, 0.5);
-      if (Math.random() < 0.25) this.fx.add(...p, (Math.random() - 0.5) * 8, 6, (Math.random() - 0.5) * 8, 0.4, 1, 0.2, 0, 0.5, 1.4, 0.8, 1);
+      const line = partInSight(this.sim, viewer, [x, y + u.def.height * 0.75, z], p, u.owner);
+      if (line) this.beams.put(...line[0], ...line[1], 0.55, j.kind === "reclaim" ? SPOT : NANO, 0.5);
+      if (Math.random() < 0.25 && inSight(this.sim, viewer, p[0], p[2], u.owner)) this.fx.add(...p, (Math.random() - 0.5) * 8, 6, (Math.random() - 0.5) * 8, 0.4, 1, 0.2, 0, 0.5, 1.4, 0.8, 1);
     }
   }
 
@@ -391,20 +392,6 @@ export class Scene3D {
       this.beams.put(x - (dx / L) * len, y - (dy / L) * len, z - (dz / L) * len, x, y, z, p.kind === "arty" || p.damage > 200 ? 0.62 : p.kind === "bomb" ? 0.8 : 0.4, p.kind === "missile" ? MISSILE : TRACER, 1);
       if (p.kind === "missile" && Math.random() < 0.6 && this.cam.dist < 1100) this.fx.add(x, y, z, 0, 2, 0, 0.6, 1, 3.2, 0, 0.16, 0.16, 0.17, 0);
     }
-  }
-
-  private consumeFx(viewer: number): void {
-    const vis = (x: number, z: number, owner = -1) => inSight(this.sim, viewer, x, z, owner);
-    for (const f of this.sim.fx) {
-      if (f.k === "beam") { const from = this.guns.beam(f); if (vis(f.x0, f.z0, f.owner) || vis(f.x1, f.z1)) this.beams.flash([...from, f.x1, f.y1, f.z1], 0.5 + f.big * 0.8, teamBeam[f.owner]!, this.time, 0.1 + f.big * 0.05); if (vis(f.x1, f.z1)) this.fx.add(f.x1, f.y1, f.z1, 0, 6, 0, 0.2, 2 + f.big * 2.4, 0.5, 0, 1.4, 1, 0.6, 1); }
-      else if (f.k === "muzzle") {
-        const from = this.guns.shot(f); // also when it is out of sight: what it fired may come into view
-        if (vis(f.x, f.z)) this.fx.muzzle(...from, f.big, this.sim.height(from[0], from[2]));
-      }
-      else if (f.k === "boom") { if (vis(f.x, f.z)) { this.fx.boom(f.x, f.y, f.z, f.big, this.sim.height(f.x, f.z)); this.traces.scorch(f.x, f.y, f.z, f.big); if (f.big > 1.8) this.shake = Math.min(9, this.shake + (f.big * 900) / (300 + this.cam.dist + Math.hypot(f.x - this.cam.x, f.z - this.cam.z) * 2)); } }
-      else if (vis(f.x, f.z, f.owner)) this.fx.add(f.x, this.sim.height(f.x, f.z) + 2, f.z, 0, 0, 0, 0.7, 4, DEFS[f.def].radius * 2, 0, 0.35, 1, 0.65, 1, 1);
-    }
-    this.sim.fx.length = 0;
   }
 
   /** The way ahead of the selected units: all of it with Shift held, else a faint line to the current order. */

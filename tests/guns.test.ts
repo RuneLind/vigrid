@@ -40,11 +40,11 @@ describe("where shots start", () => {
     const a = alone({ id: "tank", turret: 0 }); expect(a.shot(a.units[0]!).z).toBeGreaterThan(12);
   });
 
-  test("at the end of the barrel as it is drawn: tilted on a slope, and still on its way round", () => {
+  test("at the end of the barrel as it is drawn, tilted on a slope", () => {
     for (const id of armed) {
-      const a = alone({ id, turret: 0.4 }), u = a.units[0]!, at = new Matrix4().makeRotationFromEuler(new Euler(0.3, -0.9, 0.25, "YXZ")).setPosition(480, 33, 710), ends = corners(id).map((p) => new Vector3(p.x, p.y, p.z).applyMatrix4(at));
+      const a = alone({ id, turret: 0.4 }), u = a.units[0]!, body = new Matrix4().makeRotationFromEuler(new Euler(0.3, -0.9, 0.25, "YXZ")).setPosition(480, 33, 710), at = body.clone().multiply(new Matrix4().makeTranslation(0, model(id).ty!, 0)).multiply(new Matrix4().makeRotationY(1.3)), ends = corners(id).map((p) => new Vector3(p.x, p.y, p.z).applyMatrix4(at));
       const off = () => { const f = new Vector3(...a.flash(u)); return Math.min(...ends.map((e) => e.distanceTo(f))); };
-      a.guns.aim(u, new Matrix4()); a.guns.begin(); a.guns.aim(u, at); // the newest place counts
+      a.guns.aim(u, new Matrix4(), 0); a.guns.begin(); a.guns.aim(u, body, 0.4 - 1.3); // the newest place counts
       expect([id, off() < 3.2, off() < 3.2]).toEqual([id, true, true]);
       a.guns.begin(); // and in the next frame it is not drawn
       expect([id, off() > 10]).toEqual([id, true]);

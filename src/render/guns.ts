@@ -7,7 +7,7 @@ type Point = [number, number, number];
 /** Seconds until a shell that left the end of a gun is where the match has it. */
 const JOIN = 0.4;
 
-/** Where shots leave the units, as these are drawn. The match lets every shot start a little in front of the middle of the unit. */
+/** Where shots leave the units, as these are drawn. In the match they start in the middle of the unit or a little in front of it. */
 export class Guns {
   private frame = 0;
   private drawn = new WeakMap<Unit, { at: Matrix4; frame: number }>();
@@ -22,10 +22,12 @@ export class Guns {
 
   /** Call first in every frame. */
   begin(): void { this.frame++; }
-  /** Call for each turret, with where it is drawn in this frame. */
-  aim(u: Unit, at: Matrix4): void {
-    const d = this.drawn.get(u);
-    if (d) { d.at.copy(at); d.frame = this.frame; } else this.drawn.set(u, { at: at.clone(), frame: this.frame });
+  /** Call for each unit with a turret, with where its body is drawn in this frame, heading that way. The turret may be drawn a little behind where it points in the match, but a shot goes where it points, and is still there when the turret has caught up. */
+  aim(u: Unit, body: Matrix4, heading: number): void {
+    let d = this.drawn.get(u);
+    if (!d) this.drawn.set(u, (d = { at: new Matrix4(), frame: 0 }));
+    d.at.makeRotationY(u.turret - heading).setPosition(0, model(u.def.id).ty ?? 0, 0).premultiply(body);
+    d.frame = this.frame;
   }
 
   /** The end of the gun for the next shot of a unit, from one barrel after the other. Nothing for what has no turret. */
@@ -57,7 +59,7 @@ export class Guns {
   }
   /** Where a shell is drawn. alpha: how far we are between the last two sim ticks. */
   shell(p: Projectile, alpha: number): Point {
-    const a = this.aside.get(p), k = a ? Math.max(0, 1 - (p.t + (alpha - 1) * TICK) / Math.min(JOIN, p.dur)) : 0, at = (i: 0 | 1 | 2, from: number, to: number) => from + (to - from) * alpha + (a ? a[i] * Math.min(1, k) : 0);
+    const a = this.aside.get(p), k = a ? Math.max(0, 1 - (p.t + (alpha - 1) * TICK) / Math.min(JOIN, p.dur)) : 0, at = (i: 0 | 1 | 2, from: number, to: number) => from + (to - from) * alpha + (a ? a[i] * k : 0);
     return [at(0, p.px, p.x), at(1, p.py, p.y), at(2, p.pz, p.z)];
   }
 }

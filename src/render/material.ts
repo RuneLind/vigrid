@@ -24,7 +24,7 @@ export function unitMaterial(): THREE.MeshStandardMaterial {
         float seam(float d, float w, float px){ return 1. - smoothstep(w, w + max(px, .03), d); }
         vec3 paint(vec3 c, float team){
           vec2 q = vFace.xy, s = floor(abs(vFace.zw)*${GRID.toFixed(1)} + .5)/${GRID.toFixed(1)}; // exactly the same size in every pixel, as patterns are made from it
-          float px = max(length(fwidth(q)), length(fwidth(vP))*.5), near = 1.-smoothstep(.12, .75, px);
+          float px = max(1e-4, max(length(fwidth(q)), length(fwidth(vP))*.5)), near = 1.-smoothstep(.12, .75, px);
           float n = vnoise(vP.xz*1.7 + vP.y*2.3) , fine = vnoise(vP.xy*4.1 + vP.z*3.7);
           if (vInfo.z < .5) {
             // plates: seams inside a large face, bare metal along its edges
@@ -47,7 +47,7 @@ export function unitMaterial(): THREE.MeshStandardMaterial {
               }
               c *= 1. - line*.5*near;
             }
-            float wear = smoothstep(min(.20, small*.10), 0., e + (n - .4)*.16)*near;
+            float wear = (1.-smoothstep(0., max(1e-4, min(.20, small*.10)), e + (n - .4)*.16))*near;
             c = mix(c, vec3(.36, .37, .36)*mix(1., .8, fine), wear*.55);
             // rain has left streaks and stains
             c *= 1. - .20*smoothstep(.58, .85, vnoise(vP.xz*.8 + vP.y*.35 + s))*near;

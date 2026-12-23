@@ -1,0 +1,82 @@
+import { describe, expect, test } from "bun:test";
+import { Matrix4 } from "three";
+import { showFight } from "../src/render/fight.ts";
+import { Beams, Particles } from "../src/render/fx.ts";
+import { Guns } from "../src/render/guns.ts";
+import { inSight, partInSight } from "../src/render/sight.ts";
+import { Traces } from "../src/render/traces.ts";
+import { DEFS } from "../src/sim/defs.ts";
+import { Sim, type Fx } from "../src/sim/sim.ts";
+
+/** A match in which player 0 sees everything west of x = 1024, and nothing east of it. It notes what is shown. */
+function stage() {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), fx = new Particles(), beams = new Beams(), traces = new Traces(sim, fx), guns = new Guns(sim), shown: { k: string; at: number[] }[] = [];
+  sim.players[0]!.visible.forEach((_, i, v) => { v[i] = i % 128 < 64 ? 1 : 0; });
+  for (const [on, k] of [[beams, "flash"], [fx, "muzzle"], [fx, "boom"], [fx, "add"], [traces, "scorch"]] as const) Object.assign(on, { [k]: (...a: unknown[]) => { shown.push({ k, at: (Array.isArray(a[0]) ? a[0] : a) as number[] }); } });
+  const show = (viewer: number, ...list: Fx[]) => { shown.length = 0; sim.fx.push(...list); guns.begin(); const shake = showFight(sim, viewer, 1, { x: 1000, z: 1000, dist: 200 }, { guns, beams, fx, traces }); expect(sim.fx.length).toBe(0); return { shake, shown: [...shown], kinds: shown.map((s) => s.k).join(" ") }; };
+  return { sim, show, guns };
+}
+const WEST = 900, EAST = 1150, EDGE = 1024;
+
+describe("what a player sees of a fight", () => {
+  test("a beam from gun to target, as far as sight goes", () => {
+    const { show } = stage();
+    for (const viewer of [0, -1]) for (const owner of [0, 1]) for (const [x0, x1] of [[WEST, 980], [WEST, EAST], [EAST, WEST], [EAST, 1200]] as const) {
+      const got = show(viewer, { k: "beam", by: 0, owner, x0, y0: 50, z0: 700, x1, y1: 30, z1: 760, big: 1 }), line = got.shown.find((s) => s.k === "flash")?.at, name = [viewer, owner, x0, x1], all = viewer < 0 || owner === 0;
+      if (!all && x0 > EDGE && x1 > EDGE) { expect([name, line]).toEqual([name, undefined]); continue; }
+      const [a, , az, b, , bz] = line as [number, number, number, number, number, number];
+      if (all || (x0 < EDGE && x1 < EDGE)) expect([name, a, b]).toEqual([name, x0, x1]);
+      else {
+        expect([name, x0 < EDGE ? a : b]).toEqual([name, WEST]); // the end in sight
+        const cut = x0 < EDGE ? b : a; // and the other where sight ends, on the way there
+        expect([name, cut < EDGE, cut > EDGE - 10]).toEqual([name, true, true]);
+        expect((bz - az) / (b - a)).toBeCloseTo(60 / (x1 - x0), 5);
+      }
+      // sparks where it hits, only if that can be seen
+      expect([name, got.kinds.includes("add")]).toEqual([name, viewer < 0 || x1 < EDGE]);
+    }
+  });
+
+  test("a line on the very edge of sight", () => {
+    const { sim } = stage(), at = (x: number) => [x, 0, 700] as const;
+    expect(partInSight(sim, 0, at(1022), at(1026), 1)).toEqual([at(1022), at(1022)]);
+    expect(partInSight(sim, 0, at(1026), at(1022), 1)).toEqual([at(1022), at(1022)]);
+    expect(partInSight(sim, 0, at(EAST), at(EAST), 1)).toBeNull();
+    for (let x = 700; x < 1020; x += 7) { const cut = partInSight(sim, 0, at(x), at(1300 - x / 9), 1)!; expect([inSight(sim, 0, cut[1][0], 700), cut[1][0] > EDGE - 5]).toEqual([true, true]); }
+  });
+
+  test("a flash if the gun is in sight, an explosion if the spot is, and what is finished", () => {
+    const { show, sim } = stage(), y = (x: number) => sim.height(x, 700);
+    for (const viewer of [0, -1]) for (const x of [WEST, EAST]) {
+      const seen = viewer < 0 || x < EDGE, name = [viewer, x];
+      const flash = show(viewer, { k: "muzzle", by: 0, kind: "shell", x, y: y(x) + 9, z: 700, big: 1 });
+      expect([name, flash.kinds]).toEqual([name, seen ? "muzzle" : ""]);
+      if (seen) expect(flash.shown[0]!.at).toEqual([x, y(x) + 9, 700, 1, y(x)]);
+      const boom = show(viewer, { k: "boom", x, y: y(x) + 70, z: 700, big: 3 });
+      expect([name, boom.kinds, boom.shake > 0]).toEqual([name, seen ? "boom scorch" : "", seen]);
+      if (seen) expect(boom.shown[0]!.at).toEqual([x, y(x) + 70, 700, 3, y(x)]); // with the height of the land
+      expect(show(viewer, { k: "boom", x, y: 0, z: 700, big: 1.5 }).shake).toBe(0);
+      for (const owner of [0, 1]) expect([name, owner, show(viewer, { k: "done", owner, x, z: 700, def: "tank" }).kinds]).toEqual([name, owner, seen || owner === 0 ? "add" : ""]);
+    }
+  });
+
+  test("a shot out of sight counts, so that the next one comes from the other barrel", () => {
+    const { sim, show } = stage(), u = sim.spawn("jotun", 1, WEST, 700, 1), shot: Fx = { k: "muzzle", by: u.id, kind: "laser", x: WEST, y: 0, z: 700, big: 1 };
+    const [a, , b] = [show(0, shot), show(0, { ...shot, x: EAST }), show(0, shot)].map((s) => s.shown[0]?.at);
+    expect(a).toEqual(b);
+  });
+});
+
+test("the big shot of the commander starts on the side of its target, also when he had turned his back", () => {
+  const { sim, show, guns } = stage(), c = sim.commander(0)!, foe = sim.spawn("solar", 1, c.x + 120, c.z + 10, 1);
+  sim.players[0]!.visible.fill(1); sim.players[0]!.energy = 1e5; c.turret = c.pturret = c.heading = c.pheading = -1.6; c.orders = [{ t: "overcharge", target: foe.id }];
+  for (let i = 0; i < 20 && !sim.fx.some((f) => f.k === "beam"); i++) { sim.fx.length = 0; sim.step(); }
+  const f = sim.fx.find((f) => f.k === "beam")!;
+  sim.fx.length = 0;
+  expect(c.pturret).toBe(-1.6);
+  // the first frame after the step: drawn almost as it stood before
+  const body = new Matrix4().makeRotationY(c.pheading).setPosition(c.px, c.py, c.pz), begin = guns.begin.bind(guns);
+  guns.begin = () => { begin(); guns.aim(c, body, c.pheading); };
+  const [x, , z] = show(0, f).shown[0]!.at as [number, number, number];
+  expect(((x - c.px) * (foe.x - c.x) + (z - c.pz) * (foe.z - c.z)) / Math.hypot(foe.x - c.x, foe.z - c.z)).toBeGreaterThan(DEFS.commander.radius);
+});
