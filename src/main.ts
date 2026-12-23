@@ -1,4 +1,5 @@
 import { SkirmishAI, levelIncome, type Level } from "./ai/skirmish.ts";
+import { Sound, type SoundPrefs } from "./audio/audio.ts";
 import { Controls } from "./input/controls.ts";
 import type { WheelPrefs } from "./input/wheel.ts";
 import { LlmDriver } from "./llm/driver.ts";
@@ -16,7 +17,8 @@ const KEY = "vigrid";
 const load = <T,>(k: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(`${KEY}.${k}`) ?? "{}") }; } catch { return d; } };
 const save = (k: string, v: unknown) => localStorage.setItem(`${KEY}.${k}`, JSON.stringify(v));
 
-const prefs: WheelPrefs = load("prefs", { scroll: "pan", zoomSpeed: 1 } as WheelPrefs);
+const prefs = load<WheelPrefs & SoundPrefs>("prefs", { scroll: "pan", zoomSpeed: 1, volume: 0.7, muted: false });
+const sound = new Sound(prefs);
 const side = (who: Who): Side => ({ who, level: "normal", model: "claude-opus-5-6", effort: "low", style: "", gap: 5 });
 const setup: Setup = load("setup", { sides: [side("you"), side("llm")], seed: 7, wait: false } as Setup);
 let llm: { provider: string | null; models: string[]; efforts: string[] } = { provider: null, models: [], efforts: [] };
@@ -107,7 +109,7 @@ class Match {
     });
     this.scene = new Scene3D(canvas, this.sim);
     this.ctl = new Controls(this.sim, this.scene, canvas, me, prefs, {
-      speed: (d) => this.setSpeed(d), pause: () => this.togglePause(), help: () => openHelp(), changed: () => {},
+      speed: (d) => this.setSpeed(d), pause: () => this.togglePause(), help: () => openHelp(), changed: () => {}, sound: (id) => sound.play(id),
     });
     this.hud = new Hud(this.sim, this.scene, this.ctl, this.drivers, names);
     this.hud.resize();
@@ -133,6 +135,8 @@ class Match {
       if (this.acc >= TICK) this.acc = 0; // too slow to keep up: let the match lag, not the page
     }
     this.ctl.update(dt);
+    const { cam } = this.scene;
+    sound.frame(this.sim, this.ctl.overlay.viewer, this.ctl.me, { x: cam.x, z: cam.z, dist: cam.dist, wide: (cam.unitsPerPixel * cam.w) / 2 }, run && !this.sim.over);
     this.scene.render(Math.min(1, this.acc / TICK), dt, this.ctl.overlay);
     this.hud.update(dt, { paused: this.paused, speed: this.speed, waiting });
     if (this.sim.over && !this.ended) { this.ended = true; setTimeout(() => this === match && this.finish(), 2600); }
@@ -151,21 +155,23 @@ class Match {
     $("end-text").textContent = `${sim.players[1 - w]?.name === "You" ? "Your" : `${sim.players[1 - w]?.name}'s`} commander fell after ${mmss(sim.time)}.`;
     const row = (t: string, f: (p: Sim["players"][number]) => number) => el("tr", {}, el("td", { textContent: t }), ...sim.players.map((p) => el("td", { textContent: Math.round(f(p)).toLocaleString("en") })));
     $("end-stats").replaceChildren(el("tr", {}, el("th"), ...sim.players.map((p) => el("th", { textContent: p.name }))), row("Units and structures built", (p) => p.stats.built), row("Lost", (p) => p.stats.lost), row("Destroyed", (p) => p.stats.killed), row("Metal gathered", (p) => p.stats.metalMade), row("Enemy metal destroyed", (p) => p.stats.metalKilled));
+    sound.play(me < 0 || w === me ? "won" : "lost");
     $<HTMLDialogElement>("end").showModal();
   }
 
   resize(): void { this.scene.resize(); this.hud.resize(); }
-  stop(): void { cancelAnimationFrame(this.raf); this.ctl.dispose(); for (const d of this.drivers) d.close(); this.scene.dispose(); }
+  stop(): void { cancelAnimationFrame(this.raf); sound.reset(); this.ctl.dispose(); for (const d of this.drivers) d.close(); this.scene.dispose(); }
 }
 
 function start(): void {
+  sound.unlock();
   $("menu").hidden = true;
   $("hud").hidden = false;
   match?.stop();
   match = new Match(structuredClone(setup));
   (window as unknown as { vigrid: Match }).vigrid = match; // for the console and the browser test
 }
-function openHelp(): void { $<HTMLSelectElement>("pref-scroll").value = prefs.scroll; $<HTMLInputElement>("pref-zoom").value = String(prefs.zoomSpeed); $<HTMLDialogElement>("controls").showModal(); }
+function openHelp(): void { $<HTMLSelectElement>("pref-scroll").value = prefs.scroll; $<HTMLInputElement>("pref-zoom").value = String(prefs.zoomSpeed); $<HTMLInputElement>("pref-volume").value = String(prefs.volume); $<HTMLInputElement>("pref-mute").checked = prefs.muted; $<HTMLDialogElement>("controls").showModal(); }
 
 $("start").onclick = start;
 $("reroll").onclick = () => { setup.seed = 1 + Math.floor(Math.random() * 99999); $<HTMLInputElement>("seed").value = String(setup.seed); changed(); preview(); };
@@ -180,11 +186,16 @@ $("end-look").onclick = () => $<HTMLDialogElement>("end").close();
 $("end-menu").onclick = () => { $<HTMLDialogElement>("end").close(); showMenu(); };
 $<HTMLSelectElement>("pref-scroll").onchange = (e) => { prefs.scroll = (e.target as HTMLSelectElement).value as WheelPrefs["scroll"]; save("prefs", prefs); };
 $<HTMLInputElement>("pref-zoom").oninput = (e) => { prefs.zoomSpeed = Number((e.target as HTMLInputElement).value); save("prefs", prefs); };
+const soundPref = () => { save("prefs", prefs); sound.unlock(); sound.apply(); sound.play("order"); };
+$<HTMLInputElement>("pref-volume").oninput = (e) => { prefs.volume = Number((e.target as HTMLInputElement).value); soundPref(); };
+$<HTMLInputElement>("pref-mute").onchange = (e) => { prefs.muted = (e.target as HTMLInputElement).checked; soundPref(); };
+addEventListener("pointerdown", () => match && sound.unlock()); // some browsers put sound to sleep by themselves
 // a focused button would swallow Space and letters meant for the match
 $("hud").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button")) (document.activeElement as HTMLElement | null)?.blur(); });
 addEventListener("resize", () => match?.resize());
 addEventListener("pagehide", () => match?.stop());
 
 try { llm = await (await fetch("/api/llm")).json(); } catch { /* opened without the server: script AI still works */ }
+void sound.prepare();
 for (const s of setup.sides) { if (!llm.models.includes(s.model)) s.model = llm.models[0] ?? s.model; if (s.who === "llm" && !llm.provider) s.who = "script"; }
 showMenu();

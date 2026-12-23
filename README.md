@@ -25,7 +25,7 @@ To open it from another machine, name the host it is reached by:
 | Two-finger click and drag | draw the line the group forms up on |
 | Shift | add to the selection, queue orders, and see the way the selected units will take |
 
-A mouse wheel zooms. All keys are listed under **Controls** in the match.
+A mouse wheel zooms. All keys are listed under **Controls** in the match, with the zoom speed, the sound volume and mute.
 
 ## LLM players
 
@@ -54,6 +54,7 @@ bun scripts/llm-match.ts --a claude-sonnet-5-6 --b claude-haiku-5-5
 | `src/sim/` | the game itself: no browser, no clock, no `Math.random`. The same seed and orders give the same match |
 | `src/ai/` | the scripted opponent |
 | `src/llm/` | report, brief, reply format and order translation for LLM players |
+| `src/audio/` | the sounds, computed in code; what is heard, how loud and from which side |
 | `src/render/` | three.js: terrain, instanced models, strategic icons, particles, camera |
 | `src/input/`, `src/ui/` | touchpad, mouse and keyboard; panels and minimap |
 | `server/` | serves the page and holds the LLM sessions |

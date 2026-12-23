@@ -80,7 +80,7 @@ kbd { font: inherit; color: var(--volt); margin-right: 5px; }
 #hint { left: 50%; bottom: 172px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--volt); border-radius: 3px; padding: 3px 14px; pointer-events: none; }
 dialog { background: #10171b; color: var(--text); border: 1px solid var(--line2); border-radius: 5px; padding: 22px 26px; max-width: min(860px, 94vw); max-height: 92vh; overflow: auto; } dialog::backdrop { background: rgba(5, 8, 10, .6); } dialog h2 { margin: 0 0 6px; font-size: 32px; font-weight: 600; }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; } @media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
-.prefs { display: flex; gap: 26px; margin: 20px 0; flex-wrap: wrap; } .prefs label { display: flex; gap: 9px; align-items: center; }
+.prefs { display: flex; gap: 12px 26px; margin: 20px 0; flex-wrap: wrap; } .prefs label { display: flex; gap: 9px; align-items: center; }
 #end table { border-collapse: collapse; margin: 14px 0 18px; width: 100%; font-variant-numeric: tabular-nums; } #end td, #end th { text-align: right; padding: 4px 0 4px 22px; border-bottom: 1px solid var(--line); font-weight: 500; } #end td:first-child, #end th:first-child { text-align: left; padding-left: 0; color: var(--mute); }
 @media (max-width: 1180px) { #build { width: 289px; max-height: 330px; overflow: auto; } #info { width: 170px; } #llms { width: 230px; } }
 @media (prefers-reduced-motion: no-preference) { #stall { animation: warn 1.6s ease-in-out infinite; } @keyframes warn { 50% { background: #8a2d1e; } } }
