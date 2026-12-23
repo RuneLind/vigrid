@@ -26,8 +26,8 @@ const CLUMP = 72;
 const DRIFT = 24;
 /** A unit rolls on a little after it has come within reach. */
 const BRAKE = 3;
-/** No more than this many legs at once. `Bands` has room for them all. */
-export const MAX_LEGS = 160;
+/** No more than this many legs at once. More is a tangle, and takes time to draw. */
+const MAX_LEGS = 160;
 /** Radius of something that is only a dot on the radar: that of a tank, whatever it is. */
 const DOT = DEFS.tank.radius;
 const NONE: Plan = { legs: [], stops: [] };
@@ -94,7 +94,7 @@ export class Routes {
     this.calls++;
     this.learn(viewer);
     this.nav.beginTick(Infinity); // an outdated field would be drawn as if it were right; `budget` keeps the time down
-    const until = performance.now() + this.budget, legs: Leg[] = [], stops: Stop[] = [], drawn = new Set<string>(), marked = new Set<string>();
+    const until = performance.now() + this.budget, legs: Leg[] = [], stops: Stop[] = [], drawn = new Map<string, Leg>(), marked = new Map<string, Stop>();
     const chains = new Map<Unit, Order[]>(), mobile = units.filter((u) => u.def.cls !== "building");
     for (const u of units) if (u.rally) chains.set(u, [{ t: "move", ...u.rally }]);
     for (const u of mobile) chains.set(u, all ? [...u.orders] : u.orders.slice(0, 1));
@@ -116,11 +116,17 @@ export class Routes {
       const show = w ?? this.shown.get(place);
       if (!show) return { end: to, ok: true };
       this.shown.set(place, show);
-      if (!drawn.has(key) && legs.length < MAX_LEGS) { drawn.add(key); legs.push({ pts: show.pts, ok: show.ok, t, next: isNext, lift: air && k === 0 && us[0]!.def.cls === "air" ? us[0]!.y : 0 }); }
+      const same = drawn.get(key);
+      if (same) { if (same.next && !isNext) { same.next = false; same.t = t; } } // what is ordered already counts for more
+      else if (legs.length < MAX_LEGS) { const leg = { pts: show.pts, ok: show.ok, t, next: isNext, lift: air && k === 0 && us[0]!.def.cls === "air" ? us[0]!.y : 0 }; drawn.set(key, leg); legs.push(leg); }
       const n = show.pts.length;
       return { end: { x: show.pts[n - 2]!, z: show.pts[n - 1]! }, ok: show.ok };
     };
-    const mark = (s: Stop): void => { const key = `${s.t}${Math.round(s.x)},${Math.round(s.z)}`; if (!marked.has(key)) { marked.add(key); stops.push(s); } };
+    /** Units that share a stop share its badge, with the lowest number. If one of them cannot get there, it says so. */
+    const mark = (s: Stop): void => {
+      const key = `${s.next}${s.t}${Math.round(s.x)},${Math.round(s.z)}`, same = marked.get(key);
+      if (same) same.ok &&= s.ok; else { marked.set(key, s); stops.push(s); }
+    };
 
     // everybody's first stop, then everybody's second: when it gets too much, only the far end is missing
     const todo: { us: Unit[]; from: Spot; k: number; air: boolean }[] = [], follow = (us: Unit[], from: Spot, k: number, air: boolean) => { todo.push({ us, from, k, air }); };

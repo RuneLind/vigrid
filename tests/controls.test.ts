@@ -51,6 +51,24 @@ describe("a line drawn with two fingers", () => {
     h.c.update(0);
     expect(h.c.overlay.next).toMatchObject([{ t: "move" }]);
     h.drop(path.at(-1)!);
+    // and so does Alt pressed while Command is down
+    h.draw(path, {});
+    win.emit("keydown", { key: "Alt", altKey: true, shiftKey: true, metaKey: true, target: {} });
+    h.c.update(0);
+    expect(h.c.overlay.next).toMatchObject([{ t: "attackMove" }]);
+    win.emit("keyup", { key: "Alt", altKey: false, shiftKey: true });
+    h.drop(path.at(-1)!);
+    // while something else is about to be ordered, letting go only calls that off
+    for (const begin of [() => h.c.setMode("patrol"), () => h.c.startPlace("solar")]) for (const late of [false, true]) {
+      for (const u of [e, b]) u.orders = [];
+      if (!late) begin();
+      h.draw(path, {});
+      if (late) { begin(); h.c.update(0); }
+      expect(h.c.overlay.next).toEqual([]);
+      expect(h.c.overlay.line).toBeNull();
+      h.drop(path.at(-1)!);
+      expect([e.orders, b.orders, h.c.mode, h.c.overlay.place]).toEqual([[], [], null, null]);
+    }
     // one unit and a building make no line
     e.orders = [];
     h.c.select([e.id, solar.id]);

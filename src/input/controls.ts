@@ -51,7 +51,7 @@ export class Controls {
     this.cancel();
     this.hooks.changed();
   }
-  cancel(): void { this.mode = null; this.overlay.place = null; this.buildKeys = false; this.hooks.changed(); }
+  cancel(): void { this.mode = null; this.overlay.place = null; this.overlay.line = null; this.buildKeys = false; this.hooks.changed(); }
   setMode(m: Mode | null): void { this.cancel(); this.mode = m; this.hooks.changed(); }
 
   /** Per frame: held keys, hover and the placement preview. */
@@ -71,7 +71,7 @@ export class Controls {
   /** The orders a click here and now would queue, to preview the way there. */
   private upcoming(): Order[] {
     const { place: p, line } = this.overlay;
-    if (this.me < 0 || !this.onMap || this.box) return [];
+    if (this.me < 0 || !this.onMap || this.box || (this.down?.b === 2 && (this.mode || p))) return []; // letting go only calls the mode off
     if (p) return p.at.filter((_, i) => p.ok[i]).map((q) => ({ t: "build", def: p.def, ...q }));
     if (line && line.length > 1) return this.liners().length > 1 ? [{ t: this.alt ? "attackMove" : "move", ...line[line.length >> 1]! }] : [];
     const o = this.mode ? this.modeOrder(this.mx, this.my) : this.orderAt(this.mx, this.my);
@@ -118,7 +118,7 @@ export class Controls {
     if (!d.moved) return;
     if (d.b === 1) this.scene.cam.pan(px - e.clientX, py - e.clientY);
     else if (d.b === 0 && !this.overlay.place && !this.mode) this.box = { x0: d.x, y0: d.y, x1: e.clientX, y1: e.clientY };
-    else if (d.b === 2 && this.overlay.selected.size > 1 && this.me >= 0) {
+    else if (d.b === 2 && !this.overlay.place && !this.mode && this.overlay.selected.size > 1 && this.me >= 0) {
       const w = this.scene.cam.pick(e.clientX, e.clientY), l = (this.overlay.line ??= [d.world]), last = l[l.length - 1]!;
       if (Math.hypot(w.x - last.x, w.z - last.z) > 8) l.push(w);
     }
@@ -280,10 +280,11 @@ export class Controls {
   // ----------------------------------------------------------------- keyboard
 
   private key(e: KeyboardEvent): void {
-    if ((e.target as HTMLElement).closest?.("input, textarea, select, dialog") || e.metaKey) return;
+    if ((e.target as HTMLElement).closest?.("input, textarea, select, dialog")) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     this.overlay.showOrders = e.shiftKey;
     this.alt = e.altKey;
+    if (e.metaKey) return;
     if (k.startsWith("Arrow") || k === "+" || k === "=" || k === "-") { this.keys.add(k); e.preventDefault(); return; }
     if (e.repeat) return;
     const digit = /^Digit([1-9])$/.exec(e.code)?.[1];

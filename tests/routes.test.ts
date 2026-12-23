@@ -423,4 +423,31 @@ describe("route preview", () => {
     s.over = { winner: 1, reason: "" } as unknown as typeof s.over;
     expect([next(), give()]).toEqual([0, "the match is over for you"]);
   });
+
+  test("what several units share shows if one of them cannot get there, and what is ordered already", () => {
+    const s = duel(), r = routes(s), [a] = shores(s), main = s.nav.field(Nav.cell(a.x, a.z)), isle = Nav.center([...s.map.blocked.keys()].find((i) => !s.map.blocked[i] && !s.nav.reachable(main, Nav.center(i).x, Nav.center(i).z))!);
+    const put = (id: DefId, dx: number) => { const q = free(s, a.x + dx, a.z); return s.spawn(id, 0, q.x, q.z, 1); }, tank = put("tank", 0), jet = put("fighter", 0), other = put("tank", -24), to = free(s, a.x - 200, a.z);
+    order(s, [tank], { t: "move", ...to });
+    // the aircraft gets there first in the queue, the tank never does
+    for (const us of [[tank, jet], [jet, tank]]) expect(r.plan(0, us, [{ t: "move", ...isle }], true).stops.filter((q) => q.next)).toMatchObject([{ n: 1, ok: false }]);
+    expect(r.plan(0, [jet], [{ t: "move", ...isle }], true).stops).toMatchObject([{ n: 1, ok: true }]);
+    // and the other way round: the tank first, and the aircraft after what it has to do already
+    tank.orders = [];
+    order(s, [jet], { t: "move", ...to });
+    for (const us of [[tank, jet], [jet, tank]]) expect(r.plan(0, us, [{ t: "move", ...isle }], true).stops.filter((q) => q.next)).toMatchObject([{ n: 1, ok: false }]);
+    // the aircraft is on its way there, and only the click for the tank is in vain
+    order(s, [jet], { t: "move", ...isle });
+    tank.orders = [];
+    expect(r.plan(0, [jet], [], true).stops).toMatchObject([{ n: 1, ok: true }]);
+    const both = r.plan(0, [jet, tank], [{ t: "move", ...isle }], true).stops;
+    expect(both.filter((q) => !q.next)).toMatchObject([{ n: 1, ok: true }]);
+    expect(both.filter((q) => q.next)).toMatchObject([{ ok: false }]);
+    order(s, [tank], { t: "move", ...to });
+    // one has the order already, the other would get it from this click
+    for (const us of [[tank, other], [other, tank]]) {
+      const { legs, stops } = r.plan(0, us, [{ t: "attackMove", ...to }], true), way = legs.filter((l) => length(l) > 1);
+      expect(way).toMatchObject([{ t: "move", next: false }]);
+      expect(stops.filter((q) => !q.next)).toMatchObject([{ t: "move", n: 1, ok: true }]);
+    }
+  });
 });

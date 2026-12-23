@@ -1,18 +1,16 @@
 import * as THREE from "three";
-import { WORLD } from "../sim/defs.ts";
-import { MAX_LEGS, type Leg } from "./routes.ts";
-
-/** Two corners every 8 units, for legs that on average go once across the map, and a quarter more for detours. */
-const MAXV = MAX_LEGS * (WORLD / 8) * 2 * 1.25;
+import type { Leg } from "./routes.ts";
 
 /** Routes as wide bands lying on the ground, with arrows running the way the units will go. */
 export class Bands {
   readonly group = new THREE.Group();
   private g = new THREE.BufferGeometry();
-  private pos = new THREE.BufferAttribute(new Float32Array(MAXV * 3), 3);
-  private uv = new THREE.BufferAttribute(new Float32Array(MAXV * 2), 2);
-  private col = new THREE.BufferAttribute(new Float32Array(MAXV * 4), 4);
-  private idx = new THREE.BufferAttribute(new Uint32Array(MAXV * 3), 1);
+  /** corners there is room for */
+  private room = 0;
+  private pos!: THREE.BufferAttribute;
+  private uv!: THREE.BufferAttribute;
+  private col!: THREE.BufferAttribute;
+  private idx!: THREE.BufferAttribute;
   private u = { uTime: { value: 0 }, uW: { value: 1 }, uLift: { value: 0 } };
   private full = true;
   private thin = 0.4;
@@ -21,8 +19,7 @@ export class Bands {
   private c = new THREE.Color();
 
   constructor(private height: (x: number, z: number) => number) {
-    for (const a of [this.pos, this.uv, this.col, this.idx]) a.setUsage(THREE.DynamicDrawUsage);
-    this.g.setAttribute("position", this.pos); this.g.setAttribute("aUv", this.uv); this.g.setAttribute("aCol", this.col); this.g.setIndex(this.idx);
+    this.grow(16384);
     // the second pass shows faintly where a hill, a tree or a tank is in front
     for (const [depthFunc, strength] of [[THREE.LessEqualDepth, 1], [THREE.GreaterDepth, 0.3]] as const) {
       const m = new THREE.Mesh(this.g, new THREE.ShaderMaterial({
@@ -56,6 +53,17 @@ export class Bands {
     }
   }
 
+  private grow(room: number): void {
+    this.g.dispose(); // or the graphics card keeps the old arrays
+    const more = (old: THREE.BufferAttribute | undefined, a: Float32Array | Uint32Array, n: number) => { if (old) a.set(old.array); return new THREE.BufferAttribute(a, n).setUsage(THREE.DynamicDrawUsage); };
+    this.pos = more(this.pos, new Float32Array(room * 3), 3);
+    this.uv = more(this.uv, new Float32Array(room * 2), 2);
+    this.col = more(this.col, new Float32Array(room * 4), 4);
+    this.idx = more(this.idx, new Uint32Array(room * 3), 1); // six for every two corners
+    this.g.setAttribute("position", this.pos); this.g.setAttribute("aUv", this.uv); this.g.setAttribute("aCol", this.col); this.g.setIndex(this.idx);
+    this.room = room;
+  }
+
   /** @param full wide with arrows, or a faint line. `width` and `pixel` are in world units. */
   begin(time: number, width: number, pixel: number, full: boolean): void {
     this.thin = Math.max(0.4, (pixel * 3) / width);
@@ -76,7 +84,8 @@ export class Bands {
 
   private strip(p: number[], color: number, code: number, wide: number, lift: number): void {
     const n = p.length / 2, w = this.u.uW.value * wide;
-    if (n < 2 || this.nv + n * 2 > MAXV) return;
+    if (n < 2) return;
+    if (this.nv + n * 2 > this.room) this.grow(Math.max(this.room * 2, this.nv + n * 2));
     this.c.setHex(color);
     let left = 0, dx = 0, dz = 1;
     for (let i = 1; i < n; i++) left += Math.hypot(p[i * 2]! - p[i * 2 - 2]!, p[i * 2 + 1]! - p[i * 2 - 1]!);
