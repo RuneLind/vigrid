@@ -249,4 +249,28 @@ describe("route preview", () => {
       expect(length(alive.legs[0]!) < 0.1).toBe(t === "overcharge"); // near enough to its wall for one of the two
     }
   });
+
+  test("when there is too much to draw, everybody still gets the way to their first stop", () => {
+    const s = duel(), r = routes(s), at = s.map.spots.slice(0, 20), us = at.map((p) => { const q = free(s, p.x + 30, p.z + 30); return s.spawn("tank", 0, q.x, q.z, 1); });
+    us.forEach((u, i) => { u.orders = Array.from({ length: 12 }, (_, k) => ({ t: "move", x: at[(i + k + 1) % at.length]!.x + i * 3, z: at[(i + k + 1) % at.length]!.z + k * 3 })); });
+    const { legs } = r.plan(0, us, [], true);
+    expect(legs.length).toBe(160);
+    for (const u of us) expect(legs.some((l) => l.pts[0] === u.x && l.pts[1] === u.z)).toBe(true);
+  });
+
+  test("a building that is going up is not sketched over, whoever started it", () => {
+    const s = duel(), r = routes(s), b = s.commander(0)!, at = s.findPlacement("solar", b.x + 40, b.z)!, p = free(s, b.x - 200, b.z - 200), e = s.spawn("engineer", 0, p.x, p.z, 1), o: Order = { t: "build", def: "solar", ...at };
+    order(s, [b], o);
+    order(s, [e], { t: "move", x: p.x + 20, z: p.z });
+    order(s, [e], o, true);
+    const begun = () => (r.plan(0, [e], [], true).stops.at(-1) as Stop).begun;
+    expect(begun()).toBe(false);
+    // the enemy's own, another kind and a ruin in the same place do not count
+    for (const [def, owner, dead] of [["solar", 1, false], ["radar", 0, false], ["solar", 0, true]] as const) { const v = s.spawn(def, owner, at.x, at.z, 1); v.dead = dead; expect(begun()).toBe(false); v.dead = true; }
+    s.units = s.units.filter((u) => !u.dead);
+    for (let i = 0; i < 600 && !s.units.some((u) => u.def.id === "solar"); i++) s.step();
+    expect(b.orders[0]).toMatchObject({ site: expect.any(Number) });
+    e.orders = [{ t: "move", x: p.x + 20, z: p.z }, { ...o }];
+    expect(begun()).toBe(true);
+  });
 });

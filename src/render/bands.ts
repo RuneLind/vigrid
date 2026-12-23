@@ -1,7 +1,9 @@
 import * as THREE from "three";
-import type { Leg } from "./routes.ts";
+import { WORLD } from "../sim/defs.ts";
+import { MAX_LEGS, type Leg } from "./routes.ts";
 
-const MAXV = 24000;
+/** Two corners every 8 units, for legs that on average go once across the map, and a quarter more for detours. */
+const MAXV = MAX_LEGS * (WORLD / 8) * 2 * 1.25;
 
 /** Routes as wide bands lying on the ground, with arrows running the way the units will go. */
 export class Bands {

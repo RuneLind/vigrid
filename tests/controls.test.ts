@@ -21,6 +21,8 @@ async function hands(s: Sim, sel: Unit[]) {
     /** what the preview shows with Shift held and the cursor there */
     over(p: { x: number; z: number }) { win.emit("pointermove", at(p)); c.update(0); return c.overlay.next; },
     /** a click with two fingers */
+    draw(path: { x: number; z: number }[], more: object) { canvas.emit("pointerdown", at(path[0]!, { button: 2, ...more })); for (const p of path.slice(1)) win.emit("pointermove", at(p, more)); c.update(0); return c.overlay.next; },
+    drop(p: { x: number; z: number }, more = {}) { win.emit("pointerup", at(p, { button: 2, ...more })); },
     click(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 2, ...more })); win.emit("pointerup", at(p, { button: 2, ...more })); },
   };
 }
@@ -28,6 +30,32 @@ const setup = () => { const s = new Sim(7, [{ name: "A" }, { name: "B" }]), b = 
 /** An extractor that holds its metal spot, as one built in a match does. */
 const mex = (s: Sim, owner: number, p: { id: string; x: number; z: number }) => { const m = s.spawn("mex", owner, p.x, p.z, 1); (s as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
 const far = (s: Sim) => s.commander(1)!;
+
+describe("a line drawn with two fingers", () => {
+  test("previews the order that letting go will give", async () => {
+    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e, b]), solar = s.spawn("solar", 0, b.x - 150, b.z, 1), path = [0, 1, 2, 3, 4].map((i) => ({ x: b.x + 60 + i * 20, z: b.z + 120 }));
+    for (const altKey of [false, true]) {
+      expect(h.draw(path, { altKey })).toEqual([{ t: altKey ? "attackMove" : "move", ...path[2]! }]);
+      h.drop(path.at(-1)!, { altKey, shiftKey: false });
+      expect([e, b].map((u) => u.orders.map((o) => o.t))).toEqual([[altKey ? "attackMove" : "move"], [altKey ? "attackMove" : "move"]]);
+    }
+    // the key alone changes it too
+    h.draw(path, {});
+    win.emit("keydown", { key: "Alt", altKey: true, shiftKey: true, target: {} });
+    h.c.update(0);
+    expect(h.c.overlay.next).toMatchObject([{ t: "attackMove" }]);
+    win.emit("keyup", { key: "Alt", altKey: false, shiftKey: true });
+    h.c.update(0);
+    expect(h.c.overlay.next).toMatchObject([{ t: "move" }]);
+    h.drop(path.at(-1)!);
+    // one unit and a building make no line
+    e.orders = [];
+    h.c.select([e.id, solar.id]);
+    expect(h.draw(path, {})).toEqual([]);
+    h.drop(path.at(-1)!);
+    expect(e.orders).toEqual([]);
+  });
+});
 
 describe("what the cursor gives away", () => {
   test("a wreck nobody of yours has been near", async () => {

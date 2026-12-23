@@ -24,6 +24,7 @@ export class Controls {
   private idleAt = 0;
   private gesture = 1;
   private onMap = false;
+  private alt = false;
   private off = new AbortController();
 
   constructor(private sim: Sim, private scene: Scene3D, private canvas: HTMLCanvasElement, readonly me: number, private prefs: WheelPrefs, private hooks: Hooks) {
@@ -38,7 +39,7 @@ export class Controls {
     window.addEventListener("pointerup", (e) => this.release(e), o);
     canvas.addEventListener("contextmenu", (e) => e.preventDefault(), o);
     window.addEventListener("keydown", (e) => this.key(e), o);
-    window.addEventListener("keyup", (e) => { this.keys.delete(e.key); this.overlay.showOrders = e.shiftKey; }, o);
+    window.addEventListener("keyup", (e) => { this.keys.delete(e.key); this.overlay.showOrders = e.shiftKey; this.alt = e.altKey; }, o);
     window.addEventListener("blur", () => { this.keys.clear(); this.down = this.box = this.overlay.line = null; this.overlay.showOrders = false; }, o);
   }
   dispose(): void { this.off.abort(); }
@@ -72,7 +73,7 @@ export class Controls {
     const { place: p, line } = this.overlay;
     if (this.me < 0 || !this.onMap || this.box) return [];
     if (p) return p.at.filter((_, i) => p.ok[i]).map((q) => ({ t: "build", def: p.def, ...q }));
-    if (line && line.length > 1) return [{ t: "move", ...line[line.length >> 1]! }];
+    if (line && line.length > 1) return this.liners().length > 1 ? [{ t: this.alt ? "attackMove" : "move", ...line[line.length >> 1]! }] : [];
     const o = this.mode ? this.modeOrder(this.mx, this.my) : this.orderAt(this.mx, this.my);
     return o ? [o] : [];
   }
@@ -109,6 +110,7 @@ export class Controls {
     const px = this.mx, py = this.my;
     this.mx = e.clientX; this.my = e.clientY;
     this.onMap = e.target === this.canvas;
+    this.alt = e.altKey;
     this.overlay.showOrders = e.shiftKey; // the key may have changed while another window had the keyboard
     const d = this.down;
     if (!d) return;
@@ -231,9 +233,12 @@ export class Controls {
     return t ? { t: m, target: t.id } : null;
   }
 
+  /** Who takes part in a drawn line. It takes two. */
+  private liners(): Unit[] { return this.selection.filter((u) => u.owner === this.me && u.def.cls !== "building"); }
+
   /** Spread the group along a drawn line. */
   private orderLine(l: { x: number; z: number }[], e: PointerEvent): void {
-    const us = this.selection.filter((u) => u.owner === this.me && u.def.cls !== "building");
+    const us = this.liners();
     if (us.length < 2) return;
     const len = l.slice(1).map((p, i) => Math.hypot(p.x - l[i]!.x, p.z - l[i]!.z)), total = len.reduce((a, b) => a + b, 0);
     const at = (d: number) => { let i = 0; while (i < len.length - 1 && d > len[i]!) d -= len[i++]!; const a = l[i]!, b = l[i + 1]!, k = len[i] ? d / len[i]! : 0; return { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k }; };
@@ -278,6 +283,7 @@ export class Controls {
     if ((e.target as HTMLElement).closest?.("input, textarea, select, dialog") || e.metaKey) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     this.overlay.showOrders = e.shiftKey;
+    this.alt = e.altKey;
     if (k.startsWith("Arrow") || k === "+" || k === "=" || k === "-") { this.keys.add(k); e.preventDefault(); return; }
     if (e.repeat) return;
     const digit = /^Digit([1-9])$/.exec(e.code)?.[1];

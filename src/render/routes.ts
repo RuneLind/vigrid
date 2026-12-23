@@ -19,7 +19,9 @@ export interface Leg {
 export interface Stop extends Spot { /** place in the queue from 1, or 0 for a factory's rally point */ n: number; t: Order["t"]; def?: DefId; /** the building is already standing or going up */ begun: boolean; next: boolean; ok: boolean; /** where the units stand while they work on it or shoot at it */ stand?: Spot }
 export interface Plan { legs: Leg[]; stops: Stop[] }
 
-const STEP = 8, MAX_LEGS = 160;
+const STEP = 8;
+/** No more than this many legs at once. `Bands` has room for them all. */
+export const MAX_LEGS = 160;
 const NONE: Plan = { legs: [], stops: [] };
 const d2 = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -107,8 +109,9 @@ export class Routes {
     };
     const mark = (s: Stop): void => { const key = `${s.t}${Math.round(s.x)},${Math.round(s.z)}`; if (!marked.has(key)) { marked.add(key); stops.push(s); } };
 
-    const follow = (us: Unit[], from: Spot, k: number, air: boolean): void => {
-      if (legs.length >= MAX_LEGS) return;
+    // everybody's first stop, then everybody's second: when it gets too much, only the far end is missing
+    const todo: { us: Unit[]; from: Spot; k: number; air: boolean }[] = [], follow = (us: Unit[], from: Spot, k: number, air: boolean) => { todo.push({ us, from, k, air }); };
+    const visit = ({ us, from, k, air }: (typeof todo)[number]): void => {
       const parts = new Map<string, Unit[]>();
       const first = us[0]!, loop = k > 1 && k === first.orders.length ? first.orders.find((q): q is Walk => q.t === "patrol") : undefined;
       if (loop && all) go(us, from, k, { x: loop.fx ?? loop.x, z: loop.fz ?? loop.z }, THERE, "patrol", false, air); // a patrol starts over after its last stop
@@ -124,7 +127,7 @@ export class Routes {
           const at = "target" in o ? this.find(viewer, o) : { x: o.x, z: o.z, def: DEFS[o.def] };
           if (!at) { follow(part, from, k + 1, air); continue; }
           const leg = go(part, from, k, at, halt(part[0]!, o, at.def.radius, !("target" in o) || this.seen(viewer, o.target)), o.t, isNext, air);
-          mark({ ...s, x: at.x, z: at.z, ok: leg.ok, stand: leg.ok ? leg.end : undefined, def: o.t === "build" ? o.def : undefined, begun: o.t === "build" && !!o.site });
+          mark({ ...s, x: at.x, z: at.z, ok: leg.ok, stand: leg.ok ? leg.end : undefined, def: o.t === "build" ? o.def : undefined, begun: o.t === "build" && sim.units.some((v) => !v.dead && v.owner === viewer && v.def.id === o.def && d2(v, o) < 2) });
           follow(part, leg.ok ? leg.end : from, k + 1, air);
         } else {
           const goal = (u: Unit) => { const q = chains.get(u)![k] as Walk; return { x: q.fx ?? q.x, z: q.fz ?? q.z }; };
@@ -140,6 +143,7 @@ export class Routes {
       const us = [...chains.keys()].filter((u) => flies(u) === air && chains.get(u)!.length);
       for (const c of clumps(us, (u) => u, 72)) follow(c, middle(c, (u) => u), 0, air);
     }
+    for (let i = 0; i < todo.length && legs.length < MAX_LEGS; i++) visit(todo[i]!);
     if (this.ways.size > 500) for (const [k, w] of this.ways) if (w.used < this.calls - 60) this.ways.delete(k);
     if (this.shown.size > 500) this.shown.clear();
     return { legs, stops };
