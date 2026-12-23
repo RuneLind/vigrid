@@ -86,19 +86,20 @@ export class Kit {
     g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
     return this.add(g, x, 0, 0, color, o, (i) => face.slice(i * 4, i * 4 + 4) as [number, number, number, number]);
   }
-  /** The foremost point: on a turret, where the barrels end. */
-  private tip(): { y: number; z: number } {
-    const p = [...this.big.pos, ...this.small.pos];
-    let front = -Infinity, y = 0, n = 0;
-    for (let i = 2; i < p.length; i += 3) front = Math.max(front, p[i]!);
-    for (let i = 2; i < p.length; i += 3) if (p[i]! > front - 0.4) { y += p[i - 1]!; n++; }
-    return { y: y / n, z: front };
+  /** The middle of what is foremost: on a turret, where the gun ends. There are two if nothing lies right in front. */
+  private tips(): { x: number; y: number; z: number }[] {
+    const p = [...this.big.pos, ...this.small.pos], at: [number, number][] = [];
+    let z = -Infinity;
+    for (let i = 2; i < p.length; i += 3) z = Math.max(z, p[i]!);
+    for (let i = 2; i < p.length; i += 3) if (p[i]! > z - 0.4) at.push([p[i - 2]!, p[i - 1]!]);
+    const mid = (v: number[]) => (Math.min(...v) + Math.max(...v)) / 2, two = !at.some(([x]) => Math.abs(x) < 0.1);
+    return (two ? [at.filter(([x]) => x > 0), at.filter(([x]) => x < 0)] : [at]).filter((g) => g.length).map((g) => ({ x: mid(g.map(([x]) => x)), y: mid(g.map(([, y]) => y)), z }));
   }
   /** The small parts come last, so a far camera can stop drawing before them: `userData.far` is where. */
   geo(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     for (const k of Object.keys(FLOATS) as (keyof Buf)[]) g.setAttribute(NAMES[k], new THREE.Float32BufferAttribute([...this.big[k], ...this.small[k]], FLOATS[k]));
-    g.userData = { far: this.big.pos.length / 3, track: this.track, tip: this.tip() };
+    g.userData = { far: this.big.pos.length / 3, track: this.track, tips: this.tips() };
     return g;
   }
 }

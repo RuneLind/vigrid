@@ -5,6 +5,7 @@ import { Bands } from "./bands.ts";
 import { StrategicCamera, FOV } from "./camera.ts";
 import { Cover } from "./cover.ts";
 import { Beams, Particles, Shade } from "./fx.ts";
+import { nextMuzzle } from "./guns.ts";
 import { ICON_BLIP, ICON_SPOT, ICON_WRECK, Sprites, iconIndex, iconSize } from "./icons.ts";
 import { unitMaterial } from "./material.ts";
 import { model } from "./models.ts";
@@ -22,6 +23,7 @@ const HP = [new THREE.Color("#e2483a"), new THREE.Color("#e6b13c"), new THREE.Co
 
 /** Small parts are drawn when the camera is nearer than this. Icons begin to take over a little further out. */
 const FINE = 560;
+const UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1);
 
 /** What the player interface wants drawn on top of the world this frame. */
 export interface Overlay {
@@ -38,12 +40,18 @@ export interface Overlay {
 }
 
 /** Every instance of one model part, drawn in a single call. */
-class Batch {
+export class Batch {
   mesh: THREE.InstancedMesh;
   private team!: THREE.InstancedBufferAttribute;
   private info!: THREE.InstancedBufferAttribute;
   n = 0;
-  constructor(private geo: THREE.BufferGeometry, private mat: THREE.Material, private scene: THREE.Scene, private shadow: boolean, private cap = 32) { this.mesh = this.alloc(); }
+  /** How far up the model goes. An unfinished unit is solid up to its share of that. */
+  private top: number;
+  constructor(private geo: THREE.BufferGeometry, private mat: THREE.Material, private scene: THREE.Scene, private shadow: boolean, private cap = 32) {
+    geo.computeBoundingBox();
+    this.top = geo.boundingBox!.max.y;
+    this.mesh = this.alloc();
+  }
   private alloc(): THREE.InstancedMesh {
     const g = this.geo.clone();
     this.team = new THREE.InstancedBufferAttribute(new Float32Array(this.cap * 3), 3);
@@ -58,7 +66,7 @@ class Batch {
     this.scene.add(m);
     return m;
   }
-  put(mat: THREE.Matrix4, team: THREE.Color, progress: number, flash: number, height: number, dim: number): void {
+  put(mat: THREE.Matrix4, team: THREE.Color, progress: number, flash: number, dim: number): void {
     if (this.n >= this.cap) {
       const old = this.mesh, t = this.team.array, i = this.info.array;
       this.cap *= 2;
@@ -70,7 +78,7 @@ class Batch {
     }
     mat.toArray(this.mesh.instanceMatrix.array, this.n * 16);
     this.team.setXYZ(this.n, team.r, team.g, team.b);
-    this.info.setXYZW(this.n, progress, flash, height, dim);
+    this.info.setXYZW(this.n, progress, flash, this.top, dim);
     this.n++;
   }
   /** @param fine also draw the small parts, which come last in the model */
@@ -122,8 +130,11 @@ export class Scene3D {
   private shake = 0;
   private o = new THREE.Object3D();
   private m2 = new THREE.Matrix4();
+  private m3 = new THREE.Matrix4();
   private q = new THREE.Quaternion();
+  private q2 = new THREE.Quaternion();
   private up = new THREE.Vector3();
+  private v = new THREE.Vector3();
   private c = new THREE.Color();
 
   constructor(private canvas: HTMLCanvasElement, private sim: Sim) {
@@ -241,8 +252,9 @@ export class Scene3D {
       if (near) {
         const y = sim.height(w.x, w.z);
         this.o.position.set(w.x, y - (w.def.cls === "building" ? 0 : w.def.height * 0.18), w.z); const flat = w.def.cls === "building"; this.o.rotation.set(flat ? 0 : 0.12, w.heading, flat ? 0 : 0.16, "YXZ"); this.o.scale.set(1, flat ? 0.45 : 0.7, 1); this.o.updateMatrix();
-        this.part(w.def.id, "body")!.put(this.o.matrix, GREY, 1, 0, w.def.height, 1);
-        this.contact(w.def);
+        this.part(w.def.id, "body")!.put(this.o.matrix, GREY, 1, 0, 1);
+        // on the ground, although the wreck itself has sunk into it askew
+        this.contact(w.def, this.m3.compose(this.v.set(w.x, y, w.z), this.lie(w.x, w.z, w.def.radius, w.heading), ONE));
         if (cam.dist < 900 && (ov.viewer < 0 || sim.sees(ov.viewer, { owner: -1, x: w.x, z: w.z }))) this.traces.fire(w, y);
       } else if (w.full > 80) this.icons.put(w.x, sim.height(w.x, w.z), w.z, WRECK, ICON_WRECK, 5, strat * 0.55);
     }
@@ -281,7 +293,7 @@ export class Scene3D {
       const u = sim.get(g.id);
       if (u && sim.sees(ov.viewer, u)) continue;
       const y = sim.height(g.x, g.z);
-      if (near) { this.o.position.set(g.x, y, g.z); this.o.rotation.set(0, 0, 0); this.o.scale.setScalar(1); this.o.updateMatrix(); this.part(g.def.id, "body")!.put(this.o.matrix, teamColor[g.owner]!, 1, 0, g.def.height, 1); }
+      if (near) { this.o.position.set(g.x, y, g.z); this.o.rotation.set(0, 0, 0); this.o.scale.setScalar(1); this.o.updateMatrix(); this.part(g.def.id, "body")!.put(this.o.matrix, teamColor[g.owner]!, 1, 0, 1); }
       if (strat > 0.02) this.icons.put(g.x, y, g.z, this.c.copy(teamColor[g.owner]!).multiplyScalar(0.6), iconIndex(g.def.id), iconSize(g.def.id), strat * 0.8);
     }
 
@@ -311,30 +323,28 @@ export class Scene3D {
     const h = lerpA(u.pheading, u.heading, alpha), o = this.o, sim = this.sim, d = u.def;
     o.scale.setScalar(1);
     if (d.cls === "ground" && this.cam.dist < 700) {
-      const r = d.radius, nx = sim.height(x - r, z) - sim.height(x + r, z), nz = sim.height(x, z - r) - sim.height(x, z + r);
-      this.up.set(nx, r * 2, nz).normalize();
-      o.quaternion.setFromUnitVectors(o.up, this.up).multiply(this.q.setFromAxisAngle(o.up, h));
+      o.quaternion.copy(this.lie(x, z, d.radius, h));
     } else if (d.cls === "air") o.rotation.set(0, h, -Math.max(-0.7, Math.min(0.7, lerpA(0, u.heading - u.pheading, 1) * 3.2)), "YXZ");
     else o.rotation.set(0, d.cls === "building" ? 0 : h, 0);
     const bob = d.id === "commander" || d.id === "jotun" ? Math.abs(Math.sin(this.time * (d.id === "jotun" ? 2.6 : 6))) * Math.min(1, u.speed / 10) * d.radius * 0.07 : 0;
     o.position.set(x, y + bob, z);
     o.updateMatrix();
     const flash = Math.max(0, 1 - (sim.tick + alpha - u.lastHit) / 1.6), p = u.progress >= 1 ? 1 : u.progress;
-    this.part(d.id, "body")!.put(o.matrix, col, p, flash, d.height, d.cls === "ground" ? -this.traces.roll(u, x, z, h) : 0);
-    if (d.cls !== "air") this.contact(d);
+    this.part(d.id, "body")!.put(o.matrix, col, p, flash, d.cls === "ground" ? -this.traces.roll(u, x, z, h) : 0);
+    if (d.cls !== "air") this.contact(d, o.matrix);
     if (d.cls === "ground" && this.cam.dist < 620) this.traces.dust(u, x, y, z, h);
     const t = this.part(d.id, "turret");
     if (t) {
       const spin = d.id === "radar" ? this.time * 0.9 : lerpA(u.pturret, u.turret, alpha) - (d.cls === "building" ? 0 : h);
       this.m2.makeRotationY(spin).setPosition(0, model(d.id).ty ?? 0, 0).premultiply(o.matrix);
-      t.put(this.m2, col, p >= 1 ? 1 : Math.max(0, p * 2 - 1), flash, d.height - (model(d.id).ty ?? 0), 0);
+      t.put(this.m2, col, p >= 1 ? 1 : Math.max(0, p * 2 - 1), flash, 0);
     }
     if (u.making && d.cls === "building") {
       const md = DEFS[u.making.def], pr = Math.min(0.999, u.making.progress);
       o.position.set(x, y + 5, z + 6); o.rotation.set(0, 0, 0); o.updateMatrix();
-      this.part(md.id, "body")!.put(o.matrix, col, pr, 0, md.height, 0);
+      this.part(md.id, "body")!.put(o.matrix, col, pr, 0, 0);
       const mt = this.part(md.id, "turret");
-      if (mt) { this.m2.makeTranslation(0, model(md.id).ty ?? 0, 0).premultiply(o.matrix); mt.put(this.m2, col, Math.max(0, pr * 2 - 1), 0, md.height, 0); }
+      if (mt) { this.m2.makeTranslation(0, model(md.id).ty ?? 0, 0).premultiply(o.matrix); mt.put(this.m2, col, Math.max(0, pr * 2 - 1), 0, 0); }
       if (building(this.sim, u) && this.cam.dist < 700) for (const s of [-1, 1]) {
         const a = this.time * 3 + s;
         this.beams.put(x + s * d.radius * 0.6, y + 20, z + Math.sin(a) * 16, x + Math.sin(a * 1.7) * md.radius * 0.6, y + 6 + pr * md.height, z + 6 + Math.cos(a * 1.3) * md.radius * 0.6, 0.5, NANO, 0.55);
@@ -343,10 +353,16 @@ export class Scene3D {
     if (u.hp < d.hp * 0.45 && p >= 1 && Math.random() < 0.09 && this.cam.dist < 900) this.fx.add(x, y + d.height * 0.7, z, (Math.random() - 0.5) * 4, 9, (Math.random() - 0.5) * 4, 1.4, d.radius * 0.3, d.radius * 0.9, -1, 0.04, 0.04, 0.045, 0);
   }
 
+  /** How a thing of this size lies on the slope, heading that way. */
+  private lie(x: number, z: number, r: number, h: number): THREE.Quaternion {
+    const { sim, up } = this;
+    up.set(sim.height(x - r, z) - sim.height(x + r, z), r * 2, sim.height(x, z - r) - sim.height(x, z + r)).normalize();
+    return this.q2.setFromUnitVectors(UP, up).multiply(this.q.setFromAxisAngle(UP, h));
+  }
   /** Shade under the thing whose place `this.o` holds right now. */
-  private contact(d: UnitDef): void {
+  private contact(d: UnitDef, at: THREE.Matrix4): void {
     const s = d.cls === "building" ? d.size * CELL * 0.72 : d.radius * 1.25;
-    this.shade.put(this.m2.makeScale(s, 1, s * (d.cls === "building" ? 1 : 1.2)).setPosition(0, 0.25, 0).premultiply(this.o.matrix));
+    this.shade.put(this.m2.makeScale(s, 1, s * (d.cls === "building" ? 1 : 1.2)).setPosition(0, 0.25, 0).premultiply(at));
   }
 
   private nano(u: Unit, x: number, y: number, z: number): void {
@@ -373,13 +389,13 @@ export class Scene3D {
 
   private consumeFx(viewer: number): void {
     const vis = (x: number, z: number, owner = -1) => inSight(this.sim, viewer, x, z, owner);
+    let shot = { x: NaN, z: NaN }, gun: [number, number, number] = [0, 0, 0];
     for (const f of this.sim.fx) {
-      if (f.k === "beam") { if (vis(f.x0, f.z0, f.owner) || vis(f.x1, f.z1)) this.beams.flash([f.x0, f.y0, f.z0, f.x1, f.y1, f.z1], 0.5 + f.big * 0.8, teamBeam[f.owner]!, this.time, 0.1 + f.big * 0.05); if (vis(f.x1, f.z1)) this.fx.add(f.x1, f.y1, f.z1, 0, 6, 0, 0.2, 2 + f.big * 2.4, 0.5, 0, 1.4, 1, 0.6, 1); }
+      if (f.k === "beam") { const [x0, y0, z0] = f.x0 === shot.x && f.z0 === shot.z ? gun : [f.x0, f.y0, f.z0]; if (vis(f.x0, f.z0, f.owner) || vis(f.x1, f.z1)) this.beams.flash([x0, y0, z0, f.x1, f.y1, f.z1], 0.5 + f.big * 0.8, teamBeam[f.owner]!, this.time, 0.1 + f.big * 0.05); if (vis(f.x1, f.z1)) this.fx.add(f.x1, f.y1, f.z1, 0, 6, 0, 0.2, 2 + f.big * 2.4, 0.5, 0, 1.4, 1, 0.6, 1); }
       else if (f.k === "muzzle") {
-        if (!vis(f.x, f.z)) continue;
-        const u = this.sim.get(f.by), m = u && model(u.def.id), tip = m?.turret?.userData.tip as { y: number; z: number } | undefined;
-        const [x, y, z] = u && tip ? [u.x + Math.sin(u.turret) * tip.z, u.y + (m!.ty ?? 0) + tip.y, u.z + Math.cos(u.turret) * tip.z] : [f.x, f.y, f.z];
-        this.fx.muzzle(x, y, z, f.big, this.sim.height(x, z));
+        const u = this.sim.get(f.by);
+        shot = f; gun = u ? nextMuzzle(u, f) : [f.x, f.y, f.z]; // the beam of the same shot comes next, and starts there too
+        if (vis(f.x, f.z)) this.fx.muzzle(...gun, f.big, this.sim.height(gun[0], gun[2]));
       }
       else if (f.k === "boom") { if (vis(f.x, f.z)) { this.fx.boom(f.x, f.y, f.z, f.big); this.traces.scorch(f.x, f.y, f.z, f.big); if (f.big > 1.8) this.shake = Math.min(9, this.shake + (f.big * 900) / (300 + this.cam.dist + Math.hypot(f.x - this.cam.x, f.z - this.cam.z) * 2)); } }
       else if (vis(f.x, f.z, f.owner)) this.fx.add(f.x, this.sim.height(f.x, f.z) + 2, f.z, 0, 0, 0, 0.7, 4, DEFS[f.def].radius * 2, 0, 0.35, 1, 0.65, 1, 1);
@@ -405,9 +421,9 @@ export class Scene3D {
     const d = DEFS[id], s = d.size * 8, y = this.sim.height(at.x, at.z);
     if (near) {
       this.o.position.set(at.x, y + 0.5, at.z); this.o.rotation.set(0, 0, 0); this.o.scale.setScalar(1); this.o.updateMatrix();
-      this.part(id, "body", true)!.put(this.o.matrix, team, 0.0001, 0, d.height, 0);
+      this.part(id, "body", true)!.put(this.o.matrix, team, 0.0001, 0, 0);
       const t = this.part(id, "turret", true), ty = model(id).ty ?? 0;
-      if (t) { this.m2.makeTranslation(0, ty, 0).premultiply(this.o.matrix); t.put(this.m2, team, 0.0001, 0, d.height - ty, 0); }
+      if (t) { this.m2.makeTranslation(0, ty, 0).premultiply(this.o.matrix); t.put(this.m2, team, 0.0001, 0, 0); }
     }
     for (const [a, b, c, e] of [[-s, -s, s, -s], [s, -s, s, s], [s, s, -s, s], [-s, s, -s, -s]] as const) this.seg(at.x + a, y + 2, at.z + b, at.x + c, y + 2, at.z + e, outline);
   }

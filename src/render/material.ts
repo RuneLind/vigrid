@@ -75,7 +75,7 @@ export function unitMaterial(): THREE.MeshStandardMaterial {
       .replace("#include <color_fragment>", /* glsl */ `#include <color_fragment>
         diffuseColor.rgb = mix(diffuseColor.rgb, vTeam*.9, vInfo.x);
         if (vInfo.y < .01) diffuseColor.rgb = paint(diffuseColor.rgb, 1.);
-        float cut = vInst.x*vInst.z*1.08, over = vP.y - cut; bool holo = vInst.x < 1. && over > 0.;
+        float cut = vInst.x*vInst.z, over = vP.y - cut; bool holo = vInst.x < 1. && over > 0.;
         if (holo && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y)*2., 4.) > .5) discard;
         if (vInst.w > .5) { float g = dot(diffuseColor.rgb, vec3(.33)); diffuseColor.rgb = mix(vec3(g), diffuseColor.rgb, .35)*.55; }`)
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = clamp(roughness + skinRough + vInfo.x*.22, .12, 1.);")

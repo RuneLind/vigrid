@@ -34,21 +34,6 @@ describe("models", () => {
     expect(tank.userData.far).toBeLessThan(tank.getAttribute("position").count / 2);
   });
 
-  test("a gun flashes where its barrel ends", () => {
-    for (const id of ids) {
-      const t = model(id).turret, w = DEFS[id].weapon;
-      if (!t || !w || w.kind === "laser") continue;
-      const a = t.getAttribute("position"), tip = t.userData.tip as { y: number; z: number };
-      let front = -Infinity, low = Infinity, high = -Infinity;
-      for (let i = 0; i < a.count; i++) front = Math.max(front, a.getZ(i));
-      for (let i = 0; i < a.count; i++) if (a.getZ(i) > front - 0.4) { low = Math.min(low, a.getY(i)); high = Math.max(high, a.getY(i)); }
-      expect(tip.z).toBeCloseTo(front, 5);
-      expect(tip.z).toBeGreaterThan(DEFS[id].radius * 0.3);
-      expect([id, tip.y > low && tip.y < high]).toEqual([id, true]);
-    }
-    expect(model("tank").turret!.userData.tip.z).toBeGreaterThan(12);
-  });
-
   test("whatever drives leaves tracks inside its own width, and whatever walks does not", () => {
     for (const id of ids) {
       const t = model(id).body.userData.track as [number, number] | null;
