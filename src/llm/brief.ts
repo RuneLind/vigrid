@@ -53,7 +53,7 @@ Reply with one JSON object and nothing else:
 Each order: {"do":KIND,"who":...,"what":...,"where":...,"count":N,"type":...,"queue":true}. Leave out fields you do not need.
 Places ("where"): a sector "F7", a metal spot "m12", a unit or building "#31", or "home". M7 is a sector, m7 a metal spot.
 Who: ids "#5" or "#5,#8", a squad name, "idle" (idle builders), "builders", or "army" (all squads and the reserve).
-- build: who=builder, what=structure, where=place. {"do":"build","who":"#5","what":"mex","where":"m4"}. A free legal position near the place is chosen for you. Places on order are taken until a line gives their builder something else to do, so put that line first when another builder is to have them. Several orders for the same unit or squad in one reply are carried out one after the other. The first one replaces what it was doing, unless you add "queue":true.
+- build: who=builder, what=structure, where=place. {"do":"build","who":"#5","what":"mex","where":"m4"}. A free legal position near the place is chosen for you. Several orders for the same unit or squad in one reply are carried out one after the other. The first one replaces what it was doing, unless you add "queue":true.
 - produce: who=factory id, what=unit, count. repeat: who=factory id, what="on" or "off" (keeps cycling the queue). cancel: who=factory, what=unit, count.
 - rally: who=factory id or "all", where. New combat units join the squad "reserve".
 - squad: move units between squads. who=source squad or ids, what=target squad name, optional count and type. {"do":"squad","who":"reserve","what":"alpha","type":"raider","count":6}

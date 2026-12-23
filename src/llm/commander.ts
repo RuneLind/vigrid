@@ -164,13 +164,13 @@ export class LlmCommander {
         const def = tidyDef(o.what);
         if (!isDef(def) || DEFS[def].cls !== "building") return `no structure called "${o.what}"`;
         const near = at(), us = this.who(o.who).filter((u) => u.def.build && u.def.cls !== "building");
-        let ids = need(us);
-        const sector = sectorCenter(o.where ?? ""), exact = def === "mex" && !(sector?.x === near.x && sector.z === near.z) ? sim.spotAt(near.x, near.z, 24) : undefined;
-        if (exact && sim.spotOwner(exact.id) === me) return `${exact.id} already has your extractor`;
+        const ids = need(us), sector = sectorCenter(o.where ?? ""), spot = def === "mex" ? sim.spotAt(near.x, near.z, 24) : undefined;
+        if (spot && sim.spotOwner(spot.id) === me) return `${spot.id} already has your extractor`;
+        const exact = sector?.x === near.x && sector.z === near.z ? undefined : spot; // a sector is more than the spot in its middle
         const goes = (u: Unit) => !o.queue && !this.ordered.has(u.id); // this order replaces what it had
-        // who has this spot on order already does not get it twice
-        if (exact) ids = us.filter((u) => goes(u) || !u.orders.some((q) => q.t === "build" && sim.spotAt(q.x, q.z, 1) === exact)).map((u) => u.id);
-        if (exact && !ids.length) return `${exact.id} is already on order`;
+        // who has this spot on order already does not get it twice, but has been told: its next line follows
+        if (exact) for (const u of us) if (!goes(u) && u.orders.some((q) => q.t === "build" && sim.spotAt(q.x, q.z, 1) === exact)) { ids.splice(ids.indexOf(u.id), 1); this.ordered.add(u.id); }
+        if (!ids.length) return `${exact!.id} is already on order`;
         const all = def === "mex" ? 1 : Math.min(6, n);
         for (let i = 0; i < all; i++) {
           const find = (planned?: ReturnType<typeof this.planned>) => sim.findPlacement(def, near.x, near.z, def === "mex" ? 260 : 340, planned);
