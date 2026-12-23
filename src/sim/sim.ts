@@ -26,6 +26,8 @@ export interface Unit {
   ax: number; az: number; pass: number;
   hasGoal: boolean; gx: number; gz: number; fx: number; fz: number; stop: number; arrived: boolean;
   wx: number; wz: number; hasWay: boolean; stuck: number; lastD: number;
+  /** how far it still is around what is in the way, 0 while the unit heads straight for its goal */
+  way: number; lastWay: number;
   job: { kind: "site" | "repair" | "factory" | "reclaim"; id: number } | null;
   queue: { def: DefId; n: number }[]; repeat: boolean; making: { def: DefId; progress: number } | null; rally: { x: number; z: number } | null;
   cells: number[] | null; spot: string | null;
@@ -185,7 +187,7 @@ export class Sim {
       px: x, pz: z, py: y, pheading: 0, pturret: 0,
       hp: def.hp * Math.max(0.05, progress), progress, dead: false,
       orders: [], target: 0, reload: 0, overcharge: 0, lastHit: -999, ax: x, az: z, pass: 0,
-      hasGoal: false, gx: 0, gz: 0, fx: 0, fz: 0, stop: 0, arrived: false, wx: 0, wz: 0, hasWay: false, stuck: 0, lastD: 1e9,
+      hasGoal: false, gx: 0, gz: 0, fx: 0, fz: 0, stop: 0, arrived: false, wx: 0, wz: 0, hasWay: false, stuck: 0, lastD: 1e9, way: 0, lastWay: 0,
       job: null, queue: [], repeat: false, making: null, rally: null, cells: null, spot: null,
     };
     this.units.push(u);
@@ -639,7 +641,11 @@ export class Sim {
       if (!s || s.progress >= 1) return this.done(u);
     }
     const reach = REACH.build(u, def.radius);
-    if (dist(u.x - o.x, u.z - o.z) > reach) return this.go(u, o.x, o.z, reach * 0.88);
+    if (dist(u.x - o.x, u.z - o.z) > reach) {
+      this.go(u, o.x, o.z, reach * 0.88);
+      if (u.arrived) this.done(u); // it cannot get that near
+      return;
+    }
     u.hasGoal = false;
     if (!o.site) {
       const same = this.units.find((v) => !v.dead && v.owner === u.owner && v.def.id === o.def && dist(v.x - o.x, v.z - o.z) < 2);
@@ -898,8 +904,10 @@ export class Sim {
       else {
         if (!u.hasWay || (this.tick + u.id) % 3 === 0) this.steer(u, d);
         if ((this.tick + u.id) % 10 === 0) {
-          if (u.lastD - d < 2.5) u.stuck++; else u.stuck = Math.max(0, u.stuck - 1);
-          u.lastD = d;
+          // on the way around a lake the goal can get farther off, so there it is the way left that has to get shorter
+          const gain = u.way && u.lastWay ? u.lastWay - u.way : u.lastD - d;
+          if (gain < 2.5) u.stuck++; else u.stuck = Math.max(0, u.stuck - 1);
+          u.lastD = d; u.lastWay = u.way;
           // close to a crowded goal, or going nowhere for a long time: call it done
           if ((u.stuck >= 3 && d < 90 + u.stop) || u.stuck >= 25) u.arrived = true;
         }
@@ -923,12 +931,15 @@ export class Sim {
 
   private steer(u: Unit, d: number): void {
     const nav = this.nav;
+    if (!u.hasWay) u.lastWay = 0; // off to a new goal
     u.hasWay = true;
+    u.way = 0;
     if (d < 300 && nav.clear(u.x, u.z, u.gx, u.gz)) { u.wx = u.gx; u.wz = u.gz; return; }
     let goal = Nav.cell(u.fx, u.fz);
     if (nav.blocked(goal)) goal = nav.nearestFree(u.fx, u.fz);
     const w = goal >= 0 ? nav.waypoint(nav.field(goal), u.x, u.z) : null;
-    if (w && dist(w.x - u.x, w.z - u.z) > 3) { u.wx = w.x; u.wz = w.z; }
+    const ahead = w ? dist(w.x - u.x, w.z - u.z) : 0;
+    if (w && ahead > 3) { u.wx = w.x; u.wz = w.z; u.way = ahead + w.left; }
     else if (w || nav.blockedAt(u.x, u.z)) { u.wx = u.gx; u.wz = u.gz; }
     else u.arrived = true; // no way there
   }

@@ -7,6 +7,7 @@ import { buildBrief } from "../src/llm/brief.ts";
 import { LlmCommander } from "../src/llm/commander.ts";
 import { parsePlace, sectorCenter, sectorOf } from "../src/llm/places.ts";
 import { parseReply } from "../src/llm/schema.ts";
+import { CELL, DEFS } from "../src/sim/defs.ts";
 import { Sim } from "../src/sim/sim.ts";
 import { apiProvider, cliProvider } from "../server/providers.ts";
 
@@ -116,11 +117,14 @@ describe("orders", () => {
     c.execute({ plan: "", orders: [build(id(b), "solar", 3), build(id(e), "solar")] });
     c.execute({ plan: "", orders: [build(id(f), "land_factory")] });
     expect([places().length, c.failed]).toEqual([5, []]);
+    // with room to walk between them
+    const solar = places().filter((p) => p.startsWith("solar")).map((p) => p.slice(6).split(",").map(Number) as [number, number]);
+    for (const p of solar) for (const q of solar) if (p !== q) expect(Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]))).toBeGreaterThanOrEqual((DEFS.solar.size + 1) * CELL);
     // a new order for the same builder replaces the old one, so its place is free again
     const was = places().at(-1);
     c.execute({ plan: "", orders: [build(id(f), "land_factory")] });
     expect(places().at(-1)).toBe(was!);
-    c.execute({ plan: "", orders: [build(id(f), "radar", 1, true)] });
+    c.execute({ plan: "", orders: [build(id(f), "land_factory", 1, true)] });
     expect(places().length).toBe(6);
     // builders named in one order share the work
     c.execute({ plan: "", orders: [build(`${id(e)},${id(f)}`, "silo")] });

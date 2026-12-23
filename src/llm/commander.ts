@@ -34,8 +34,8 @@ export class LlmCommander {
   private fighters(us = this.mine()): Unit[] { return us.filter((u) => u.def.weapon && u.def.cls !== "building" && !u.def.build && u.progress >= 1); }
   private squadOf(id: number): string { for (const [n, s] of this.squads) if (s.has(id)) return n; return RESERVE; }
 
-  /** Buildings ordered but not begun, leaving out what these builders have to do. */
-  private planned(but: Unit[]) { return this.mine().flatMap((u) => (but.includes(u) ? [] : u.orders.flatMap((o) => (o.t === "build" && !o.site ? [o] : [])))); }
+  /** The buildings on order, leaving out what these builders have to do. */
+  private planned(but: Unit[]) { return this.mine().flatMap((u) => (but.includes(u) ? [] : u.orders.flatMap((o) => (o.t === "build" ? [o] : [])))); }
 
   // ------------------------------------------------------------------- report
 

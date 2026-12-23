@@ -4,10 +4,11 @@ import { Rng } from "../sim/rng.ts";
 
 export type Level = "easy" | "normal" | "hard";
 
-const LEVELS: Record<Level, { every: number; engineers: number; wave: number; income: number }> = {
-  easy: { every: 40, engineers: 3, wave: 1.5, income: 0.75 },
-  normal: { every: 10, engineers: 9, wave: 1, income: 1 },
-  hard: { every: 5, engineers: 12, wave: 1, income: 1.35 },
+/** `help`: ticks a builder helps a factory before it looks for something better to do. Much less, and solar arrays and towers eat up the army. */
+const LEVELS: Record<Level, { every: number; engineers: number; wave: number; income: number; help: number }> = {
+  easy: { every: 40, engineers: 3, wave: 1.5, income: 0.75, help: 600 },
+  normal: { every: 10, engineers: 9, wave: 1, income: 1, help: 600 },
+  hard: { every: 5, engineers: 12, wave: 1, income: 1.35, help: 2400 },
 };
 export const levelIncome = (l: Level) => LEVELS[l].income;
 
@@ -23,6 +24,8 @@ export class SkirmishAI {
   private waveAt: number;
   private aim: { x: number; z: number } | null = null;
   private scoutLeg = 0;
+  /** when each builder at a factory has helped long enough */
+  private helpUntil = new Map<number, number>();
   private home: { x: number; z: number };
   private foe: { x: number; z: number };
 
@@ -47,7 +50,8 @@ export class SkirmishAI {
 
   private build(mine: Unit[], ready: Unit[], n: (id: DefId) => number, foes: Unit[]): void {
     const { sim, me } = this, p = sim.players[me]!;
-    const idle = ready.filter((u) => u.def.build && u.def.cls !== "building" && !u.orders.length);
+    // helping a factory never ends by itself
+    const idle = ready.filter((u) => u.def.build && u.def.cls !== "building" && (!u.orders.length || (u.orders[0]!.t === "repair" && sim.tick >= (this.helpUntil.get(u.id) ?? 0))));
     const planned = (id: DefId) => ready.reduce((s, u) => s + u.orders.filter((o) => o.t === "build" && o.def === id && !o.site).length, 0);
     const danger = (at: { x: number; z: number }) => foes.some((f) => f.def.weapon && f.def.cls !== "air" && d2(f, at) < 260) || [...p.ghosts.values()].some((g) => g.def.weapon && d2(g, at) < 330);
     for (const b of idle) {
@@ -104,7 +108,9 @@ export class SkirmishAI {
     const wreck = [...sim.wrecks.values()].filter((w) => sim.sees(me, { owner: -1, x: w.x, z: w.z }) && d2(w, b) < 300).sort((a, c) => d2(a, b) - d2(c, b))[0];
     if (wreck) { sim.issue(me, { c: "order", units: [b.id], order: { t: "reclaim", target: wreck.id } }); return; }
     const f = ready.filter((u) => u.making).sort((a, c) => d2(a, b) - d2(c, b))[0];
-    if (f && sim.players[me]!.eff > 0.7) sim.issue(me, { c: "order", units: [b.id], order: { t: "repair", target: f.id } });
+    if (!f || sim.players[me]!.eff <= 0.7) return;
+    this.helpUntil.set(b.id, sim.tick + LEVELS[this.level].help);
+    sim.issue(me, { c: "order", units: [b.id], order: { t: "repair", target: f.id } });
   }
 
   private produce(ready: Unit[], n: (id: DefId) => number, foes: Unit[]): void {

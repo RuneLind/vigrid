@@ -74,6 +74,7 @@ test("a slow click on a command, a building or a kind of unit is heard", async (
   h.ctl.selection = [b, t, u];
   h.draw();
   expect(h.click("2", () => { h.ctl.selection = [b, u]; })).toEqual([`select ${u.id}`]); // one tank died meanwhile
+  expect($("info").textContent).toBe("2 selected11");
 });
 
 test("the panel follows the match and the selection", async () => {
