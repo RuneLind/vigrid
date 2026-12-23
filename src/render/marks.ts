@@ -84,5 +84,7 @@ export class Marks {
     gl.autoClear = auto;
     this.n = 0;
   }
+  /** Start again with untouched ground. */
+  wipe(): void { this.fresh = true; }
   dispose(): void { this.rt.dispose(); }
 }

@@ -19,6 +19,7 @@ export function unitMaterial(): THREE.MeshStandardMaterial {
         uniform float uTime; varying vec3 vInfo; varying vec4 vFace; varying vec3 vTeam; varying vec4 vInst; varying vec3 vP;
         ${NOISE}
         float skinRough = 0., skinMetal = 0.;
+        const float DONE = .9995; // a finished unit has 1, but it can get here a little less
         // a dark line where d is 0, w wide, never sharper than a pixel
         float seam(float d, float w, float px){ return 1. - smoothstep(w, w + max(px, .03), d); }
         vec3 paint(vec3 c, float team){
@@ -75,16 +76,16 @@ export function unitMaterial(): THREE.MeshStandardMaterial {
       .replace("#include <color_fragment>", /* glsl */ `#include <color_fragment>
         diffuseColor.rgb = mix(diffuseColor.rgb, vTeam*.9, vInfo.x);
         if (vInfo.y < .01) diffuseColor.rgb = paint(diffuseColor.rgb, 1.);
-        float cut = vInst.x*vInst.z, over = vP.y - cut; bool holo = vInst.x < 1. && over > 0.;
+        float cut = vInst.x*vInst.z, over = vP.y - cut; bool holo = vInst.x < DONE && over > 0.;
         if (holo && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y)*2., 4.) > .5) discard;
         if (vInst.w > .5) { float g = dot(diffuseColor.rgb, vec3(.33)); diffuseColor.rgb = mix(vec3(g), diffuseColor.rgb, .35)*.55; }`)
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = clamp(roughness + skinRough + vInfo.x*.22, .12, 1.);")
       .replace("#include <metalnessmap_fragment>", "float metalnessFactor = clamp(metalness + skinMetal, 0., 1.)*(1. - vInfo.x*.85); // the team colour must stay a colour")
       .replace("#include <emissivemap_fragment>", /* glsl */ `
-        totalEmissiveRadiance += (vInfo.x > .5 ? vTeam : diffuseColor.rgb)*vInfo.y*(vInst.w > .5 || vInst.x < 1. ? .1 : 1.);
+        totalEmissiveRadiance += (vInfo.x > .5 ? vTeam : diffuseColor.rgb)*vInfo.y*(vInst.w > .5 || vInst.x < DONE ? .1 : 1.);
         totalEmissiveRadiance += vec3(1.,.75,.55)*vInst.y*.55;
         if (holo) { diffuseColor.rgb *= .15; totalEmissiveRadiance = vec3(.05,.26,.15)*(.65+.35*sin(vP.y*1.4-uTime*7.)); }
-        else if (vInst.x < 1.) totalEmissiveRadiance += vec3(.12,.5,.3)*smoothstep(1.2,0.,-over)*step(.06, vInst.x);`);
+        else if (vInst.x < DONE) totalEmissiveRadiance += vec3(.12,.5,.3)*smoothstep(1.2,0.,-over)*step(.06, vInst.x);`);
   };
   return m;
 }

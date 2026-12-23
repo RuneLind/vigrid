@@ -80,7 +80,7 @@ describe("what driving and fighting leave behind", () => {
       for (const w of s.wrecks.values()) t.fire(w, 0);
       small = false;
       for (let k = 0; k < 5; k++) fx.muzzle(0, 0, 0, 0.72, 0);
-      if (i % 3) for (let k = 0; k < 2; k++) fx.boom(0, 0, 0, 1.2);
+      if (i % 3) for (let k = 0; k < 2; k++) fx.boom(0, 0, 0, 1.2, 0);
     }
     expect(made).toBeGreaterThan(6 * 3500); // as many as a battle of 560 units makes
     expect(faint).toBeGreaterThan(6 * 1000);
@@ -97,7 +97,7 @@ describe("the list of particles", () => {
     let time = 0, sent = 0;
     for (let i = 0; i < 700; i++) {
       fx.update((time += 1 / 60));
-      if (i % 9) for (let k = 0; k < 4; k++) fx.boom(i, k, 0, 1.2);
+      if (i % 9) for (let k = 0; k < 4; k++) fx.boom(i, k, 0, 1.2, 0);
       if (i % 4) for (let k = 0; k < 30; k++) dust(fx, 0.2);
       for (const a of lists(fx)) a.clearUpdateRanges(); // as three.js does once it has sent them
       fx.update(time);

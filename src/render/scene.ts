@@ -146,6 +146,7 @@ export class Scene3D {
     this.gl.shadowMap.type = THREE.PCFShadowMap;
     this.scene.background = new THREE.Color("#0c1115");
     this.mat.envMap = sky(this.gl);
+    canvas.addEventListener("webglcontextrestored", this.repaint);
     this.mat.envMapIntensity = 0.42;
     this.scene.add(new THREE.HemisphereLight(0xb8d0e6, 0x4c4a40, 1.7), this.sun, this.sun.target);
     this.sun.castShadow = true;
@@ -185,7 +186,9 @@ export class Scene3D {
     this.bars.uView.value.set(w, h);
   }
 
-  dispose(): void { this.traces.dispose(); this.gl.dispose(); }
+  /** The browser took the graphics card away for a while, and with it the pictures that were painted there. three.js brings back all others. */
+  private repaint = (): void => { this.mat.envMap = sky(this.gl); this.traces.marks.wipe(); };
+  dispose(): void { this.canvas.removeEventListener("webglcontextrestored", this.repaint); this.traces.dispose(); this.gl.dispose(); }
 
   /** @param sketch a see-through model, which throws no shadow */
   private part(id: DefId, which: "body" | "turret", sketch = false): Batch | null {
@@ -397,7 +400,7 @@ export class Scene3D {
         shot = f; gun = u ? nextMuzzle(u, f) : [f.x, f.y, f.z]; // the beam of the same shot comes next, and starts there too
         if (vis(f.x, f.z)) this.fx.muzzle(...gun, f.big, this.sim.height(gun[0], gun[2]));
       }
-      else if (f.k === "boom") { if (vis(f.x, f.z)) { this.fx.boom(f.x, f.y, f.z, f.big); this.traces.scorch(f.x, f.y, f.z, f.big); if (f.big > 1.8) this.shake = Math.min(9, this.shake + (f.big * 900) / (300 + this.cam.dist + Math.hypot(f.x - this.cam.x, f.z - this.cam.z) * 2)); } }
+      else if (f.k === "boom") { if (vis(f.x, f.z)) { this.fx.boom(f.x, f.y, f.z, f.big, this.sim.height(f.x, f.z)); this.traces.scorch(f.x, f.y, f.z, f.big); if (f.big > 1.8) this.shake = Math.min(9, this.shake + (f.big * 900) / (300 + this.cam.dist + Math.hypot(f.x - this.cam.x, f.z - this.cam.z) * 2)); } }
       else if (vis(f.x, f.z, f.owner)) this.fx.add(f.x, this.sim.height(f.x, f.z) + 2, f.z, 0, 0, 0, 0.7, 4, DEFS[f.def].radius * 2, 0, 0.35, 1, 0.65, 1, 1);
     }
     this.sim.fx.length = 0;

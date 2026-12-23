@@ -91,10 +91,11 @@ export class Particles {
     if (big > 0.7) for (let i = 0; i < 2; i++) this.add(x, y, z, (Math.random() - 0.5) * 9, 3 + i * 2, (Math.random() - 0.5) * 9, 0.7 + Math.random() * 0.5, s * 0.3, s * 1.1, -0.8, 0.17, 0.165, 0.16, 0, 3);
   }
 
-  boom(x: number, y: number, z: number, big: number): void {
+  /** `ground` is how high the land is there. */
+  boom(x: number, y: number, z: number, big: number, ground: number): void {
     const R = Math.random, s = big * 9;
     this.add(x, y + s * 0.3, z, 0, 0, 0, 0.16 + big * 0.05, s * 0.8, s * 1.9, 0, 1.15, 0.62, 0.24, 1);
-    this.add(x, y + 1, z, 0, 0, 0, 0.3 + big * 0.08, s * 3, s * 4, 0, 0.42, 0.21, 0.07, 1, 2); // lights up the ground
+    if (y - ground < s * 3) this.add(x, ground + 1, z, 0, 0, 0, 0.3 + big * 0.08, s * 3, s * 4, 0, 0.42, 0.21, 0.07, 1, 2); // lights up the ground
     if (big > 1) this.add(x, y + 1.5, z, 0, 0, 0, 0.35 + big * 0.1, s * 0.4, s * 4.2, 0, 0.45, 0.26, 0.12, 1, 1);
     for (let i = 0, n = 3 + big * 5; i < n; i++) {
       const a = R() * 6.28, v = (0.4 + R()) * s * 2;
