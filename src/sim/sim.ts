@@ -26,7 +26,7 @@ export interface Unit {
   ax: number; az: number; pass: number;
   hasGoal: boolean; gx: number; gz: number; fx: number; fz: number; stop: number; arrived: boolean;
   wx: number; wz: number; hasWay: boolean; stuck: number; lastD: number;
-  /** how far it still is around what is in the way, 0 while the unit heads straight for its goal or the cell the goal is in */
+  /** how far it still is around what is in the way, 0 while the unit heads straight for its goal, or for the last cell of the way */
   way: number; lastWay: number;
   job: { kind: "site" | "repair" | "factory" | "reclaim"; id: number } | null;
   queue: { def: DefId; n: number }[]; repeat: boolean; making: { def: DefId; progress: number } | null; rally: { x: number; z: number } | null;
