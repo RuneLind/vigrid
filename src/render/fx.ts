@@ -12,10 +12,10 @@ const inst = (g: THREE.InstancedBufferGeometry, name: string, n: number, size: n
   g.setAttribute(name, a);
   return a;
 };
-const PREMUL = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
+const PREMUL = { side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
 
 /** Room for what a fight throws up, and for dust and wreck fire. */
-const FIGHT = 12000, EXTRA = 10000, MAXP = FIGHT + EXTRA;
+const FIGHT = 24000, EXTRA = 10000, MAXP = FIGHT + EXTRA;
 
 /** Fire, sparks and smoke. Each particle is written once; the shader moves it. */
 export class Particles {
@@ -55,7 +55,7 @@ export class Particles {
         varying vec2 vUv; varying vec4 vCol; varying float vK, vShape;
         void main(){
           float r = length(vUv); if (r > 1.) discard;
-          float a = vShape > .5 && vShape < 1.5 ? smoothstep(.68,.9,r)*(1.-smoothstep(.9,1.,r)) : pow(1.-r, vCol.a > .5 ? 2.7 : 1.4);
+          float a = vShape > .5 && vShape < 1.5 ? smoothstep(.8,.95,r)*(1.-smoothstep(.95,1.,r)) : pow(1.-r, vCol.a > .5 ? 2.7 : 1.4);
           if (vShape > 2.5) a *= .24;
           a *= (1.-vK)*(vCol.a > .5 ? 1. : .62*smoothstep(0., .3, vK)); // smoke comes after the fire
           vec3 c = vCol.rgb*a;
@@ -69,12 +69,21 @@ export class Particles {
   }
 
   add(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape = 0): void {
-    this.put(this.fight, x, y, z, vx, vy, vz, life, s0, s1, grav, r, g, b, additive, shape);
+    if (this.free()) this.put(this.fight, x, y, z, vx, vy, vz, life, s0, s1, grav, r, g, b, additive, shape);
   }
   /** For what is nice to have, such as dust. It has a part of its own, so it never takes the place of an explosion, and thins out evenly as that part fills up. */
   extra(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape = 0): void {
     const used = (this.more.i - this.oldest + EXTRA) % EXTRA;
     if (used < EXTRA - 1 && Math.random() < 2 - (2 * used) / EXTRA) this.put(this.more, x, y, z, vx, vy, vz, life, s0, s1, grav, r, g, b, additive, shape);
+  }
+  /** Steps over places where something is still alive: smoke lives much longer than sparks. @returns false if all places have been used since the last frame. */
+  private free(): boolean {
+    const f = this.fight, now = this.uTime.value;
+    for (let n = 0; ; n++) {
+      if ((f.i + 1) % FIGHT === f.sent) return false;
+      if (n === 200 || this.a.getW(f.i) + this.b.getW(f.i) <= now) return true;
+      f.i = (f.i + 1) % FIGHT;
+    }
   }
   private put(ring: { at: number; size: number; i: number }, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape: number): void {
     const i = ring.at + ring.i;
@@ -96,7 +105,7 @@ export class Particles {
     const R = Math.random, s = big * 9;
     this.add(x, y + s * 0.3, z, 0, 0, 0, 0.16 + big * 0.05, s * 0.8, s * 1.9, 0, 1.15, 0.62, 0.24, 1);
     if (y - ground < s * 3) this.add(x, ground + 1, z, 0, 0, 0, 0.3 + big * 0.08, s * 3, s * 4, 0, 0.42, 0.21, 0.07, 1, 2); // lights up the ground
-    if (big > 1) this.add(x, y + 1.5, z, 0, 0, 0, 0.35 + big * 0.1, s * 0.4, s * 4.2, 0, 0.45, 0.26, 0.12, 1, 1);
+    if (big > 1) this.add(x, y + 1.5, z, 0, 0, 0, 0.35 + big * 0.1, s * 0.4, s * 4.2, 0, 0.17, 0.11, 0.06, 1, 1);
     for (let i = 0, n = 3 + big * 5; i < n; i++) {
       const a = R() * 6.28, v = (0.4 + R()) * s * 2;
       this.add(x, y + 1, z, Math.sin(a) * v, (0.4 + R()) * s * 2, Math.cos(a) * v, 0.35 + R() * 0.35 * Math.sqrt(big), s * 0.75, s * 0.12, 6, 1.3, 0.4 + R() * 0.25, 0.07, 1);
@@ -161,14 +170,16 @@ export class Beams {
     this.a = inst(this.g, "aA", MAXB, 4); this.b = inst(this.g, "aB", MAXB, 4); this.c = inst(this.g, "aC", MAXB, 3);
     const m = new THREE.ShaderMaterial({
       ...PREMUL,
-      vertexShader: /* glsl */ `attribute vec4 aA, aB; attribute vec3 aC; varying vec2 vUv; varying vec4 vC;
+      vertexShader: /* glsl */ `attribute vec4 aA, aB; attribute vec3 aC; varying vec2 vUv; varying vec4 vC; varying float vHalf;
         void main(){ vUv = position.xy; vC = vec4(aC, aB.w);
           vec4 a = viewMatrix*vec4(aA.xyz,1.), b = viewMatrix*vec4(aB.xyz,1.);
           vec2 d = b.xy/-b.z - a.xy/-a.z; d = length(d) > 1e-6 ? normalize(d) : vec2(1.,0.);
           vec4 p = position.y < 0. ? a : b; float w = max(aA.w, -p.z*.0011)*2.6;
+          vHalf = length(b.xy - a.xy)*.5/w; vUv.y *= vHalf + 1.; // along the beam, in widths
           p.xy += vec2(-d.y, d.x)*position.x*w + d*position.y*w; gl_Position = projectionMatrix*p; }`,
-      fragmentShader: /* glsl */ `varying vec2 vUv; varying vec4 vC;
-        void main(){ float r = abs(vUv.x), g = pow(1.-r, 2.)*.34 + pow(max(0., 1.-r*2.6), 2.)*1.1, core = smoothstep(.17,.04,r);
+      fragmentShader: /* glsl */ `varying vec2 vUv; varying vec4 vC; varying float vHalf;
+        void main(){ float r = min(1., length(vec2(vUv.x, max(0., abs(vUv.y) - vHalf)))), // round ends
+             g = pow(1.-r, 2.)*.34 + pow(max(0., 1.-r*2.6), 2.)*1.1, core = smoothstep(.17,.04,r);
           gl_FragColor = vec4((vC.rgb*g*1.3 + vec3(1.)*core*.8)*vC.a, 0.);
           #include <colorspace_fragment>
         }`,

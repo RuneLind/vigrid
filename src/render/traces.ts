@@ -9,6 +9,8 @@ import type * as THREE from "three";
 const BURN = 22;
 /** From one link of a belt to the next. */
 const LINK = 0.95;
+/** The farthest a belt is seen to roll in one frame. From half a link on, it would look like standing still or going backwards. */
+const STEP = LINK * 0.35;
 
 /** What moving and fighting leave behind: tracks and footprints, dust, burnt ground and burning wrecks. Also how far a unit's belts have rolled. */
 export class Traces {
@@ -68,7 +70,8 @@ export class Traces {
   roll(u: Unit, x: number, z: number, h: number): number {
     const b = this.belts.get(u);
     if (!b) { this.belts.set(u, { x, z, run: 0 }); return 0; }
-    b.run = (((b.run + (x - b.x) * Math.sin(h) + (z - b.z) * Math.cos(h)) % LINK) + LINK) % LINK;
+    const far = (x - b.x) * Math.sin(h) + (z - b.z) * Math.cos(h);
+    b.run = (b.run + Math.max(-STEP, Math.min(STEP, far)) + LINK) % LINK;
     b.x = x; b.z = z;
     return b.run;
   }

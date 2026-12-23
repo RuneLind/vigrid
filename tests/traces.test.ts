@@ -13,10 +13,13 @@ function show(speed = 1, fps = 60) {
   const wear = (t.marks as unknown as { wear: THREE.Mesh }).wear;
   const gl = { autoClear: true, setRenderTarget() {}, setClearColor() {}, clear() {}, render() { if (wear.visible) n.wear++; } } as unknown as THREE.WebGLRenderer;
   let acc = 0, time = 0;
+  const steps: number[] = [];
   const show = {
     s, t, fx, n, tanks, b,
     /** how far the belts have rolled since the last frame: they are shown within one link */
     rolled: new Map<Unit, number>(),
+    /** and in each frame, as the eye sees it: more than half a link forwards looks like going backwards */
+    steps,
     /** @param on does the match go on? @returns what was made meanwhile */
     run(seconds: number, on = true) {
       const was = { ...n };
@@ -25,7 +28,7 @@ function show(speed = 1, fps = 60) {
         if (on) for (acc += dt * speed; acc >= 0.1; acc -= 0.1) s.step();
         time += dt;
         t.frame(acc / 0.1, dt, 0);
-        for (const u of tanks) { const last = at.get(u) ?? 0, k = Math.min(1, acc / 0.1), now = t.roll(u, u.px + (u.x - u.px) * k, u.pz + (u.z - u.pz) * k, u.heading); at.set(u, now); show.rolled.set(u, (show.rolled.get(u) ?? 0) + ((now - last + 1.425) % 0.95) - 0.475); t.dust(u, u.x, u.y, u.z, u.heading); }
+        for (const u of tanks) { const last = at.get(u) ?? 0, k = Math.min(1, acc / 0.1), now = t.roll(u, u.px + (u.x - u.px) * k, u.pz + (u.z - u.pz) * k, u.heading); at.set(u, now); const step = ((now - last + 1.425) % 0.95) - 0.475; show.rolled.set(u, (show.rolled.get(u) ?? 0) + step); if (on && u.speed > 6) steps.push(step); t.dust(u, u.x, u.y, u.z, u.heading); }
         for (const w of s.wrecks.values()) t.fire(w, 0);
         t.paint(gl);
         fx.update(time);
@@ -56,6 +59,15 @@ describe("what driving and fighting leave behind", () => {
       const m = show(speed, 1200), from = m.tanks.map((u) => ({ x: u.x, z: u.z })), length = m.tanks.map(() => 0);
       for (let i = 0; i < 40; i++) { m.run(0.1 / speed); m.tanks.forEach((u, k) => { length[k]! += Math.hypot(u.x - from[k]!.x, u.z - from[k]!.z); from[k] = { x: u.x, z: u.z }; }); }
       m.tanks.forEach((u, k) => { expect(length[k]!).toBeGreaterThan(80); expect(Math.abs(m.rolled.get(u)! / length[k]! - 1)).toBeLessThan(0.05); });
+    }
+  });
+
+  test("belts never seem to stand still or run backwards", () => {
+    for (const speed of [0.5, 1, 2, 4]) {
+      const m = show(speed); // at 60 frames a second a tank drives more than half a link in each
+      m.run(2 / speed); m.steps.length = 0; m.run(3 / speed);
+      expect(m.steps.length).toBeGreaterThan(100);
+      expect([speed, Math.min(...m.steps) > 0.03, Math.max(...m.steps) < 0.4]).toEqual([speed, true, true]);
     }
   });
 
