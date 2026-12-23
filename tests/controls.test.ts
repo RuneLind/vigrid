@@ -13,13 +13,15 @@ afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Rec
 
 /** The player's hands on a map seen from straight above, where one pixel is one unit of ground. */
 async function hands(s: Sim, sel: Unit[]) {
-  const { Controls } = await import("../src/input/controls.ts"), canvas = target();
+  const { Controls } = await import("../src/input/controls.ts"), canvas = target(), heard: string[] = [];
   const cam = { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false }) };
-  const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, 0, {} as never, { speed() {}, pause() {}, help() {}, changed() {} });
+  const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, 0, {} as never, { speed() {}, pause() {}, help() {}, changed() {}, sound: (id) => heard.push(id) });
   c.select(sel.map((u) => u.id));
   const at = (p: { x: number; z: number }, more = {}) => ({ clientX: p.x, clientY: p.z, shiftKey: true, altKey: false, target: canvas, pointerId: 1, ...more });
   return {
     c,
+    /** the sounds since the last time somebody asked */
+    heard: () => heard.splice(0),
     /** what the preview shows with Shift held and the cursor there */
     over(p: { x: number; z: number }) { win.emit("pointermove", at(p)); c.update(0); return c.overlay.next; },
     /** a line drawn with two fingers, not let go of yet */
@@ -28,6 +30,8 @@ async function hands(s: Sim, sel: Unit[]) {
     drop(p: { x: number; z: number }, more = {}) { win.emit("pointerup", at(p, { button: 2, ...more })); },
     /** a button that is down and stays down */
     hold(p: { x: number; z: number }, button: number) { canvas.emit("pointerdown", at(p, { button })); c.update(0); },
+    /** a plain click, as a mode waits for */
+    tap(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 0, shiftKey: false, ...more })); win.emit("pointerup", at(p, { button: 0, shiftKey: false, ...more })); },
     /** a click with two fingers */
     click(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 2, ...more })); win.emit("pointerup", at(p, { button: 2, ...more })); },
   };
@@ -262,5 +266,47 @@ describe("an order the match refuses", () => {
     expect(h.over(foe)).toEqual([{ t: "attack", target: foe.id }]);
     h.click(foe, { shiftKey: false });
     expect(e.orders).toEqual(before);
+  });
+});
+
+describe("what one hears", () => {
+  test("one answer to each click, whatever it turned into", async () => {
+    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e, b]), me = s.players[0]!, g = Nav.center(s.nav.nearestFree(b.x + 80, b.z + 90)), plant = s.spawn("land_factory", 0, b.x - 120, b.z, 1);
+    expect(h.heard()).toEqual(["select"]);
+    h.click(g);
+    expect(h.heard()).toEqual(["order"]);
+    // an extractor the match takes, and one it refuses because of something out of sight: the units go and look instead
+    const free = s.map.spots.filter((q) => !s.players.some((_, i) => s.sees(i, { owner: -1, x: q.x, z: q.z }))), [good, taken] = [free[0]!, free[1]!];
+    me.explored.fill(1);
+    mex(s, 1, taken);
+    h.click(good);
+    expect(h.heard()).toEqual(["place"]);
+    h.click(taken);
+    expect([e.orders.at(-1)!.t, h.heard()]).toEqual(["move", ["order"]]);
+    // a line, and what a mode finds and does not find
+    h.draw([0, 1, 2, 3].map((i) => ({ x: g.x + i * 20, z: g.z })), {});
+    h.drop({ x: g.x + 60, z: g.z });
+    expect(h.heard()).toEqual(["order"]);
+    for (const [at, id] of [[g, "refused"], [b, "order"]] as const) {
+      h.c.select([e.id]);
+      h.c.setMode("guard");
+      h.heard();
+      h.tap(at);
+      expect(h.heard()).toEqual([id]);
+    }
+    h.c.stop();
+    expect(h.heard()).toEqual(["order"]);
+    // a factory answers for its rally point and its queue
+    h.c.select([plant.id]);
+    h.heard();
+    h.click(g);
+    h.c.queueUnit("tank", 1);
+    expect(h.heard()).toEqual(["order", "select"]);
+    // once the match is over, nothing is taken any more
+    s.over = { winner: 0 } as never;
+    h.c.select([e.id]);
+    h.heard();
+    h.click(g);
+    expect(h.heard()).toEqual(["refused"]);
   });
 });

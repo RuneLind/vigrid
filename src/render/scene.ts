@@ -7,6 +7,7 @@ import { Beams, Particles } from "./fx.ts";
 import { ICON_BLIP, ICON_SPOT, ICON_WRECK, Sprites, iconIndex, iconSize } from "./icons.ts";
 import { model } from "./models.ts";
 import { Routes, type Plan } from "./routes.ts";
+import { inSight } from "./sight.ts";
 import { Terrain, shared } from "./terrain.ts";
 
 export const TEAM = ["#3fa9dc", "#ee6234"];
@@ -366,7 +367,7 @@ export class Scene3D {
   }
 
   private consumeFx(viewer: number): void {
-    const vis = (x: number, z: number, owner = -1) => viewer < 0 || this.sim.sees(viewer, { owner, x, z });
+    const vis = (x: number, z: number, owner = -1) => inSight(this.sim, viewer, x, z, owner);
     for (const f of this.sim.fx) {
       if (f.k === "beam") { if (vis(f.x0, f.z0, f.owner) || vis(f.x1, f.z1)) this.beams.flash([f.x0, f.y0, f.z0, f.x1, f.y1, f.z1], 0.5 + f.big * 0.8, teamBeam[f.owner]!, this.time, 0.1 + f.big * 0.05); if (vis(f.x1, f.z1)) this.fx.add(f.x1, f.y1, f.z1, 0, 6, 0, 0.2, 2 + f.big * 2.4, 0.5, 0, 1.4, 1, 0.6, 1); }
       else if (f.k === "muzzle") { if (vis(f.x, f.z)) this.fx.add(f.x, f.y, f.z, 0, 0, 0, 0.09, 2 + f.big * 2.6, 1, 0, 1.6, 1.1, 0.5, 1); }
