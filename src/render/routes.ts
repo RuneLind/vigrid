@@ -102,7 +102,7 @@ export class Routes {
       const share = sim.share(viewer, mobile, o, true, []); // no slots: the band leads to the middle of the group
       if (typeof share === "string") continue;
       const dot = "target" in o && this.dot(viewer, o.target); // what it is decides if they can hit it, and the player does not know that
-      for (const { u, orders, more } of share) { const c = chains.get(u)!; if (more || c.length < MAX_ORDERS || o.t === "patrol") c.push(...(dot ? orders.map((q) => (q.t === "attackMove" ? o : q)) : o.t === "patrol" && !more && orders.length > 1 ? [this.start(u), ...orders.slice(1)] : orders)); }
+      for (const { u, orders, more } of share) { const c = chains.get(u)!; if (c.length < MAX_ORDERS || o.t === "patrol") c.push(...(dot ? orders.map((q) => (q.t === "attackMove" ? o : q)) : o.t === "patrol" && !more && orders.length > 1 ? [this.start(u), ...orders.slice(1)] : orders)); }
     }
 
     /** One leg from a place to a stop, unless another group already drew the same. Returns where it ends. */

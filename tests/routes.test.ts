@@ -147,7 +147,11 @@ describe("route preview", () => {
   test("aircraft fly straight, a patrol closes its loop, and a place without a way there says so", () => {
     const s = duel(), r = routes(s), [a, b] = shores(s), h = s.spawn("fighter", 0, a.x, a.z, 1);
     order(s, [h], { t: "move", ...b });
-    expect(length(r.plan(0, [h], [], true).legs[0]!)).toBeCloseTo(Math.hypot(a.x - b.x, a.z - b.z), 3);
+    order(s, [h], { t: "move", ...a }, true);
+    h.y = 90;
+    const fly = r.plan(0, [h], [], true).legs;
+    expect(length(fly[0]!)).toBeCloseTo(Math.hypot(a.x - b.x, a.z - b.z), 3);
+    expect(fly.map((l) => l.lift)).toEqual([90, 0]); // the band comes down from where it is
     const t = s.spawn("scout", 0, a.x, a.z, 1), p = s.map.spots[8]!;
     order(s, [t], { t: "patrol", ...b });
     order(s, [t], { t: "patrol", x: p.x, z: p.z }, true);
@@ -273,8 +277,9 @@ describe("route preview", () => {
   test("when there is too much to draw, everybody still gets the way to their first stop", () => {
     const s = duel(), r = routes(s), at = s.map.spots.slice(0, 20), us = at.map((p) => { const q = free(s, p.x + 30, p.z + 30); return s.spawn("tank", 0, q.x, q.z, 1); });
     us.forEach((u, i) => { u.orders = Array.from({ length: 12 }, (_, k) => ({ t: "move", x: at[(i + k + 1) % at.length]!.x + i * 3, z: at[(i + k + 1) % at.length]!.z + k * 3 })); });
-    const { legs } = r.plan(0, us, [], true);
+    const { legs, stops } = r.plan(0, us, [], true);
     expect(legs.length).toBe(160);
+    expect(stops.length).toBeLessThan(170); // it stops looking, too
     for (const u of us) expect(legs.some((l) => l.pts[0] === u.x && l.pts[1] === u.z)).toBe(true);
   });
 
@@ -288,6 +293,9 @@ describe("route preview", () => {
     // the enemy's own, another kind and a ruin in the same place do not count
     for (const [def, owner, dead] of [["solar", 1, false], ["radar", 0, false], ["solar", 0, true]] as const) { const v = s.spawn(def, owner, at.x, at.z, 1); v.dead = dead; expect(begun()).toBe(false); v.dead = true; }
     s.units = s.units.filter((u) => !u.dead);
+    const next = s.findPlacement("solar", at.x + 60, at.z)!, other = s.spawn("solar", 0, next.x, next.z, 1); // nor does one beside it
+    expect(begun()).toBe(false);
+    s.units = s.units.filter((u) => u !== other);
     for (let i = 0; i < 600 && !s.units.some((u) => u.def.id === "solar"); i++) s.step();
     expect(b.orders[0]).toMatchObject({ site: expect.any(Number) });
     e.orders = [{ t: "move", x: p.x + 20, z: p.z }, { ...o }];
@@ -449,5 +457,33 @@ describe("route preview", () => {
       expect(way).toMatchObject([{ t: "move", next: false }]);
       expect(stops.filter((q) => !q.next)).toMatchObject([{ t: "move", n: 1, ok: true }]);
     }
+  });
+
+  test("what there is no time to work out is shown as it was, or a little later", () => {
+    const s = duel(), r = routes(s), at = [8, 9, 10].map((i) => free(s, s.map.spots[i]!.x + 40, s.map.spots[i]!.z)), [a, b, c] = at.map((p) => s.spawn("tank", 0, p.x, p.z, 1)) as [Unit, Unit, Unit], to = free(s, 1024, 1024);
+    expect(new Routes(s).budget).toBe(3);
+    order(s, [a, b, c], { t: "move", ...to });
+    const from = (l: Leg) => spots(l)[0]!, was = r.plan(0, [a, b], [], true).legs.map((l) => l.pts), old = { x: b.x, z: b.z };
+    expect(was.length).toBe(2);
+    for (let i = 0; i < 20; i++) s.step();
+    expect(Math.hypot(b.x - old.x, b.z - old.z)).toBeGreaterThan(5);
+    r.budget = -1;
+    const now = r.plan(0, [a, b, c], [], true).legs;
+    expect(now.length).toBe(2); // one new way in every call, however little time there is
+    expect(from(now[0]!)).toEqual({ x: a.x, z: a.z });
+    expect(now[1]!.pts).toEqual(was[1]!);
+    r.budget = Infinity;
+    expect(r.plan(0, [a, b, c], [], true).legs.map(from)).toEqual([a, b, c].map((u) => ({ x: u.x, z: u.z })));
+  });
+
+  test("a unit that stands on blocked ground first gets off it", () => {
+    const s = duel(), r = routes(s), p = free(s, 1024, 1024), to = free(s, 1024, 700), at = s.findPlacement("solar", p.x, p.z)!, t = s.spawn("tank", 0, at.x, at.z, 1), v = s.spawn("solar", 0, at.x, at.z, 1);
+    s.nav.setOccupied((v.cells = s["footprint"]("solar", at.x, at.z)!), v.id);
+    order(s, [t], { t: "move", ...to });
+    const [leg] = r.plan(0, [t], [], true).legs, [from, off, ...rest] = spots(leg!);
+    expect(leg!.ok).toBe(true);
+    expect(from).toEqual({ x: t.x, z: t.z });
+    expect(Math.hypot(off!.x - t.x, off!.z - t.z)).toBeLessThan(48);
+    along({ ...leg!, pts: [off!, ...rest].flatMap((q) => [q.x, q.z]) }, (x, z) => { if (s.nav.blockedAt(x, z)) throw new Error(`blocked at ${x},${z}`); });
   });
 });

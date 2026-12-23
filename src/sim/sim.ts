@@ -276,7 +276,7 @@ export class Sim {
       }
       return null;
     }
-    const us = cmd.units.map((id) => this.get(id)).filter((u): u is Unit => !!u && u.owner === player && u.def.cls !== "building" && u.progress >= 1);
+    const us = [...new Set(cmd.units)].map((id) => this.get(id)).filter((u): u is Unit => !!u && u.owner === player && u.def.cls !== "building" && u.progress >= 1);
     if (!us.length) return "no such units";
     if (cmd.c === "stop") {
       for (const u of us) { u.orders = []; u.target = 0; u.job = null; this.rest(u); }

@@ -71,9 +71,12 @@ describe("a line drawn with two fingers", () => {
     }
     // one unit and a building make no line
     e.orders = [];
-    h.c.select([e.id, solar.id]);
-    expect(h.draw(path, {})).toEqual([]);
-    h.drop(path.at(-1)!);
+    const foe = s.spawn("tank", 1, b.x + 30, b.z + 30, 1);
+    for (const more of [solar, foe]) {
+      h.c.select([e.id, more.id]);
+      expect(h.draw(path, {})).toEqual([]);
+      h.drop(path.at(-1)!);
+    }
     expect(e.orders).toEqual([]);
   });
 });
