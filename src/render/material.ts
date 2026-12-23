@@ -190,8 +190,8 @@ export function unitMaterial(): { paint: THREE.MeshStandardMaterial; depth: THRE
       // the way across the face comes from how its place changes from pixel to pixel
       .replace("#include <normal_fragment_maps>", /* glsl */ `
         {
-          vec2 ux = dFdx(vFace.xy), uy = dFdy(vFace.xy); float det = ux.x*uy.y - ux.y*uy.x;
-          if (abs(det) > 1e-9 && dot(slope, slope) > 0.) { vec3 dx = dFdx(vViewPosition), dy = dFdy(vViewPosition); normal = normalize(normal + (normalize(dx*uy.y - dy*ux.y)*slope.x + normalize(dy*ux.x - dx*uy.x)*slope.y)*sign(det)); }
+          vec2 ux = dFdx(vFace.xy), uy = dFdy(vFace.xy); vec3 dx = dFdx(vViewPosition), dy = dFdy(vViewPosition); float det = ux.x*uy.y - ux.y*uy.x;
+          if (abs(det) > 1e-9 && dot(slope, slope) > 0.) normal = normalize(normal + (normalize(dx*uy.y - dy*ux.y)*slope.x + normalize(dy*ux.x - dx*uy.x)*slope.y)*sign(det));
         }`)
       .replace("#include <emissivemap_fragment>", /* glsl */ `
         totalEmissiveRadiance += (vInfo.x > .5 ? vTeam.rgb : vTint.rgb*vTint.rgb)*vInfo.y*.01*skinLit*(vInst.w > 1.5 ? 0. : vInst.w > .5 || vInst.x < ${DONE} ? .1 : 1.4);

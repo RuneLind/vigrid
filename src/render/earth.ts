@@ -75,7 +75,7 @@ const PAINT: string[] = [
     float moss = smoothstep(.55, .72, fb(u, 7., 31.) + (fine - .5)*.3); o.rgb = mix(o.rgb, vec3(.62, .78, .40)*(.6 + .7*fine), moss*.55);`,
   // sand: ripples from the wind, coarse grains, shells
   /* glsl */ `vec2 q = u + (vec2(fb(u, 4., 1.), fb(u, 4., 2.)) - .5)*.16; float amp = smoothstep(.34, .66, fb(u, 5., 3.)), w = sin((q.y*17. + q.x*3.)*6.2832), grain = fb(u, 120., 5.), fine = vn(u, vec2(420.), 6.);
-    float r = pow(.5 + .5*w, 1.5)*amp; vec4 o = vec4(vec3(1., .98, .94)*(.70 + .26*grain + .16*fine + .17*r), .26 + .34*r + .16*grain + .1*fb(u, 9., 8.));
+    float r = pow(max(0., .5 + .5*w), 1.5)*amp; vec4 o = vec4(vec3(1., .98, .94)*(.70 + .26*grain + .16*fine + .17*r), .26 + .34*r + .16*grain + .1*fb(u, 9., 8.));
     o.rgb = mix(o.rgb, o.rgb*vec3(.80, .76, .72), smoothstep(.55, .75, fb(u, 8., 14.))*.6);
     stones(o, u, 52., 7., .10, .66, vec3(.7, .7, .72), vec3(1.5, 1.46, 1.4)); stones(o, u, 24., 8., .07, .86, vec3(.62, .62, .66), vec3(1.35, 1.3, 1.24));`,
   // under trees: needles, twigs, cones and cushions of moss

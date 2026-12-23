@@ -12,7 +12,7 @@ void over(inout vec4 o, vec3 c, float k){ o = vec4(mix(o.rgb, c, k), o.a + k*(1.
 /** A leaf from a in direction d. wide: how far it reaches to each side. blunt: below 1 it is broadest near its foot */
 void leaf(inout vec4 o, vec2 p, vec2 a, vec2 d, float L, float wide, float blunt, vec3 c){
   vec2 q = p - a; float t = dot(q, d)/L; if (t <= 0. || t >= 1.) return;
-  float s = dot(q, vec2(d.y, -d.x)), w = wide*pow(sin(3.1416*pow(t, blunt)), .8), k = clamp((w - abs(s))*${SIZE.toFixed(1)} + .5, 0., 1.);
+  float s = dot(q, vec2(d.y, -d.x)), w = wide*pow(max(0., sin(3.1416*pow(t, blunt))), .8), k = clamp((w - abs(s))*${SIZE.toFixed(1)} + .5, 0., 1.);
   if (k > 0.) over(o, c*(.72 + .42*t)*(s > 0. ? 1.08 : .92)*(1. - .25*(1. - smoothstep(0., wide*.22, abs(s)))), k);
 }
 /** A blade that stands at x and bends over. */

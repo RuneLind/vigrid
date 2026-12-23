@@ -246,9 +246,9 @@ function stoneMaterial(): THREE.Material {
         vec4 t = textureGrad(uTops, at, gx*S, gy*S), b = textureGrad(uBumps, at, gx*S, gy*S); slant = b.rg*2. - 1.;
         vec3 c = vec3(.158, .150, .144)*t.rgb*2.*(.78 + .5*vOwn.x)*mix(vec3(.94, .98, 1.04), vec3(1.12, 1.02, .88), vOwn.y)*mix(1., b.b, .3); float g = texture2D(uSoil, vW.xz/17.).r;
         // metal runs through dark rock in thin bright veins, and rust has run down from them. metal: 1 on a crystal
-        float metal = 1. - vTint.g, vein = 0.;
+        vec2 q = vW.xz + vW.y*vec2(.7, -.4); float metal = 1. - vTint.g, vein = 0., w = .013 + length(fwidth(q))*.11;
         if (vTint.r > .02) {
-          vec2 q = vW.xz + vW.y*vec2(.7, -.4); float a = vnoise(q*.34 + 3.) + (vnoise(q*1.3) - .5)*.34, b = vnoise(q.yx*.27 + 31.) + (vnoise(q*1.7 + 9.) - .5)*.30, w = .013 + length(fwidth(q))*.11;
+          float a = vnoise(q*.34 + 3.) + (vnoise(q*1.3) - .5)*.34, b = vnoise(q.yx*.27 + 31.) + (vnoise(q*1.7 + 9.) - .5)*.30;
           vein = vTint.r*(1. - metal)*max(1. - smoothstep(w*.4, w, abs(a - .5)), 1. - smoothstep(w*.4, w, abs(b - .52)));
           c = mix(c*mix(vec3(1.), vec3(.50, .53, .62), vTint.r), vec3(.140, .062, .028)*(.5 + t.g), vTint.r*(1. - metal)*(1. - smoothstep(.02, .30, abs(a - .5)))*smoothstep(.45, .75, g)*.75);
           c = mix(c, vec3(.27, .28, .29)*(.70 + .6*t.g), max(vein, metal));
