@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Scene3D } from "../src/render/scene.ts";
-import { DEFS } from "../src/sim/defs.ts";
+import { DEFS, type DefId } from "../src/sim/defs.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 
@@ -113,22 +113,31 @@ describe("what the cursor gives away", () => {
     expect(h.over(spot)).toEqual([{ t: "move", ...spot }]);
   });
 
-  test("a remembered extractor that has been destroyed out of sight", async () => {
-    const { s, e } = setup(), h = await hands(s, [e]), p = s.map.spots.filter((q) => !s.players[0]!.explored[Nav.cell(q.x, q.z)]).at(-1)!, spot = { x: p.x, z: p.z }, me = s.players[0]!;
-    const m = mex(s, 1, p);
-    me.explored.fill(1);
-    me.ghosts.set(m.id, { id: m.id, def: m.def, owner: 1, x: m.x, z: m.z });
-    const alive = h.over(spot);
-    s["kill"](m, 0);
-    expect([...s.wrecks.values()].some((w) => w.x === m.x && w.z === m.z)).toBe(true);
-    expect(h.over(spot)).toEqual(alive);
-    h.c.setMode("reclaim");
-    expect(h.over(spot)).toEqual([]);
-    h.c.setMode(null);
-    // once somebody has been there, the wreck is there to take, whatever else one remembers
-    me.ghosts.delete(m.id);
-    for (const [id, x, z] of [[1, m.x + 200, m.z], [2, m.x, m.z + 200]] as const) me.ghosts.set(id, { id, def: m.def, owner: 1, x, z });
-    expect(h.over(spot)).toMatchObject([{ t: "reclaim" }]);
+  test("a remembered building that has been destroyed out of sight", async () => {
+    const kinds = (Object.keys(DEFS) as DefId[]).filter((id) => DEFS[id].cls === "building");
+    expect(kinds.length).toBe(12);
+    for (const id of kinds) for (const older of [false, true]) {
+      const { s, e } = setup(), h = await hands(s, [e]), me = s.players[0]!, p = s.map.spots.filter((q) => !me.explored[Nav.cell(q.x, q.z)]).at(-1)!, at = id === "mex" ? p : s.findPlacement(id, p.x + 90, p.z)!, spot = { x: at.x, z: at.z };
+      const wreck = (x: number, z: number) => { const n = s["nextId"]++; s.wrecks.set(n, { id: n, def: DEFS.tank, x, z, heading: 0, metal: 50, full: 50 }); return n; }, hover = () => { const plain = h.over(spot); h.c.setMode("reclaim"); const reclaim = h.over(spot); h.c.setMode(null); return { plain, reclaim }; };
+      const old = older ? wreck(at.x, at.z) : 0, m = id === "mex" ? mex(s, 1, p) : s.spawn(id, 1, at.x, at.z, 1);
+      me.explored.fill(1);
+      me.ghosts.set(m.id, { id: m.id, def: m.def, owner: 1, x: m.x, z: m.z });
+      const alive = hover();
+      // what was there before the building is no secret, and still there to take
+      expect(alive.reclaim).toEqual(older ? [{ t: "reclaim", target: old }] : []);
+      s["kill"](m, 0);
+      const own = [...s.wrecks.values()].find((w) => w.id !== old && w.x === m.x && w.z === m.z)!.id;
+      expect(hover()).toEqual(alive);
+      // another wreck beside it is offered, also when the search comes to it after the hidden one
+      const beside = wreck(at.x + 30, at.z);
+      expect(h.over({ x: at.x + 30, z: at.z })).toEqual([{ t: "reclaim", target: beside }]);
+      s.wrecks.delete(beside);
+      // once somebody has been there, the wreck is there to take, whatever else one remembers
+      me.ghosts.delete(m.id);
+      for (const [n, x, z] of [[1, m.x + 200, m.z], [2, m.x, m.z + 200]] as const) me.ghosts.set(n, { id: n, def: m.def, owner: 1, x, z });
+      s.wrecks.delete(old);
+      expect(hover()).toEqual({ plain: [{ t: "reclaim", target: own }], reclaim: [{ t: "reclaim", target: own }] });
+    }
   });
 
   test("your own extractor is no place for another", async () => {
@@ -145,6 +154,13 @@ describe("an order the match refuses", () => {
     // taken as it is
     h.click(p, { shiftKey: false });
     expect(e.orders).toMatchObject([{ t: "build", def: "mex", x: p.x, z: p.z }]);
+    // and put after the others only with Shift
+    const [v, w] = [60, 90].map((dz) => Nav.center(s.nav.nearestFree(e.x + 40, e.z + dz))) as [{ x: number; z: number }, { x: number; z: number }];
+    h.click(v);
+    expect(e.orders.map((o) => o.t)).toEqual(["build", "move"]);
+    h.click(w, { shiftKey: false });
+    expect(e.orders).toMatchObject([{ t: "move", fx: w.x, fz: w.z }]);
+    h.click(p, { shiftKey: false });
     // refused, and put after what is already queued
     mex(s, 1, q);
     h.click(q);
