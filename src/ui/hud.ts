@@ -242,8 +242,7 @@ export class Hud {
     cmds.forEach((c, i) => buttons[i]!.classList.toggle("on", ctl.mode === c.mode));
 
     const options = maker?.def.build!.options ?? [];
-    const again = !!fac?.repeat; // Repeat is a new button when it says something else, so that a click never does the opposite
-    const items = this.fill("build", `${options.join()} ${again}`, () => [
+    const items = this.fill("build", options.join(), () => [
       ...options.map((id, i) => {
         const d = DEFS[id];
         return el("button", {
@@ -252,7 +251,7 @@ export class Hud {
           oncontextmenu: (e: MouseEvent) => { e.preventDefault(); if (fac) ctl.queueUnit(id, e.shiftKey ? -5 : -1); },
         }, el("kbd", { textContent: GRID_KEYS[i]!.toUpperCase() }), el("img", { src: iconUrl(id, color), alt: "" }), d.name, el("small", { textContent: `${num(d.metal)} · ${num(d.energy)}` }), el("span", { className: "q" }));
       }),
-      ...(fac ? [el("button", { className: again ? "rep on" : "rep", textContent: again ? "Repeating the queue" : "Repeat the queue", onclick: () => { for (const s of ctl.selection) sim.issue(ctl.me, { c: "repeat", factory: s.id, on: !again }); } })] : []),
+      ...(fac ? [el("button")] : []),
     ]);
     options.forEach((id, i) => {
       const b = items[i]!, n = fac ? q(id) : 0;
@@ -260,6 +259,9 @@ export class Hud {
       b.classList.toggle("poor", pl!.metal < DEFS[id].metal * 0.25);
       b.lastElementChild!.textContent = n ? String(n) : "";
     });
+    // Repeat alone is a new button when it says something else, so that a slow click never does the opposite
+    const again = !!fac?.repeat, says = again ? "Repeating the queue" : "Repeat the queue", rep = items[options.length];
+    if (rep && rep.textContent !== says) rep.replaceWith(el("button", { className: again ? "rep on" : "rep", textContent: says, onclick: () => { for (const s of ctl.selection) sim.issue(ctl.me, { c: "repeat", factory: s.id, on: !again }); } }));
   }
 
   /**

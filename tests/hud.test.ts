@@ -16,6 +16,7 @@ class El {
   classList = { toggle: (c: string, on: boolean) => { const has = new Set(this.className.split(/\s+/).filter(Boolean)); if (on) has.add(c); else has.delete(c); this.className = [...has].join(" "); } };
   append(...k: (El | string)[]) { for (const e of k) if (e instanceof El) e.up = this; this.kids.push(...k); }
   replaceChildren(...k: (El | string)[]) { for (const e of this.children) e.up = null; this.kids = []; this.append(...k); }
+  replaceWith(e: El) { const up = this.up!; up.kids[up.kids.indexOf(this)] = e; e.up = up; this.up = null; }
   get children(): El[] { return this.kids.filter((e): e is El => e instanceof El); }
   get lastElementChild(): El | null { return this.children.at(-1) ?? null; }
   get textContent(): string { return this.kids.map((e) => (e instanceof El ? e.textContent : e)).join(""); }
@@ -68,6 +69,7 @@ test("a slow click on a factory at work is heard", async () => {
   expect(h.click(tank, () => { f.queue = [{ def: "tank", n: 1 }]; })).toEqual(["queue tank 1"]);
   expect(h.click(tank, () => { s.players[0]!.metal = 0; })).toEqual(["queue tank 1"]);
   expect(h.click(tank, () => { f.hp -= 100; })).toEqual(["queue tank 1"]);
+  expect($("info").textContent).toContain(`${f.def.hp - 100} of ${f.def.hp} hit points`);
   h.click("Repeat", () => { f.making!.progress = 0.3; });
   expect(f.repeat).toBe(true);
   h.draw();
@@ -106,14 +108,55 @@ test("a slow click on something only a dead unit could do does nothing", async (
   }
 });
 
+test("whatever changes during a slow click, a button does what it said, or nothing", async () => {
+  const { s, b, f } = setup(), at = (d: DefId, i: number) => s.spawn(d, 0, b.x + 60, b.z + 30 * i, 1), f2 = s.spawn("land_factory", 0, f.x, f.z + 200, 1), army = [at("tank", 0), at("tank", 1), at("engineer", 2)], h = await panel(s, army);
+  const { ctl } = h, { solar, tank } = DEFS, repeats = () => [f.repeat, f2.repeat];
+  const start = (sel: Unit[], on = [false, false], built = 1) => { Object.assign(ctl, { selection: sel, mode: null, buildKeys: false }); ctl.overlay.place = null; s.players[0]!.metal = 900; for (const u of [...army, f, f2]) Object.assign(u, { hp: u.def.hp, orders: [], queue: [], making: null, progress: 1 }); f.progress = built; [f.repeat, f2.repeat] = on as [boolean, boolean]; h.draw(); };
+  // what changes only numbers, text or colours: every button is heard
+  const all: Record<string, () => void> = {
+    "hit points": () => { for (const u of ctl.selection) u.hp -= 10; }, "a new order": () => { for (const u of ctl.selection) u.orders = [{ t: "move", x: 0, z: 0 }]; }, metal: () => { s.players[0]!.metal = 0; },
+    mode: () => { ctl.mode = "patrol"; }, placing: () => { ctl.overlay.place = { def: "solar" }; }, "build keys": () => { ctl.buildKeys = true; }, "order of selection": () => { ctl.selection = [...ctl.selection].reverse(); },
+    queue: () => { f.queue = [{ def: "tank", n: 2 }]; }, percentage: () => { f.making = { def: "tank", progress: 0.5 }; },
+  };
+  for (const [what, change] of Object.entries(all)) {
+    for (const [name, asks] of [[`Only ${tank.name}`, `select ${army[0]!.id},${army[1]!.id}`], ["Patrol", "mode patrol"], ["Stop", "stop"], ["Repair", "mode repair"], [solar.name, "place solar"]] as const) {
+      start(army);
+      expect([what, name, ...h.click(name, change).map((a) => a.split(/[ ,]/).sort().join())]).toEqual([what, name, asks.split(/[ ,]/).sort().join()]);
+    }
+    for (const on of [false, true]) {
+      start([f, f2], [on, on]);
+      expect([what, on, h.click(tank.name, change)]).toEqual([what, on, ["queue tank 1"]]);
+      start([f, f2], [on, on]); h.click("Repeat", change);
+      expect([what, repeats()]).toEqual([what, [!on, !on]]);
+    }
+  }
+  // one of two tanks dies: the chip is for the one that is left
+  start(army);
+  expect(h.click(`Only ${tank.name}`, () => { ctl.selection = army.slice(1); })).toEqual([`select ${army[1]!.id}`]);
+  // what can change the meaning of Repeat, which goes by the first factory that is finished: Repeat is heard if it says the same, the units always
+  const gone = () => { ctl.selection = [f2]; }, done = () => { f.progress = 1; }, flip = () => { f.repeat = !f.repeat; };
+  for (const a of [false, true]) for (const c of [false, true]) for (const [what, change, built, was, now] of [["gone", gone, 1, a, c], ["done", done, 0.5, c, a], ["flip", flip, 1, a, !a]] as const) {
+    start([f, f2], [a, c], built);
+    expect([what, a, c, h.click(tank.name, change)]).toEqual([what, a, c, ["queue tank 1"]]);
+    start([f, f2], [a, c], built); change(); const before = repeats();
+    start([f, f2], [a, c], built); h.click(was ? "Repeating" : "Repeat the", change);
+    expect([what, a, c, repeats()]).toEqual([what, a, c, was !== now ? before : what === "gone" ? [a, !was] : [!was, !was]]);
+  }
+  // Repeat does what it said also when the panel has not caught up yet
+  start([f, f2]); const b2 = h.button("Repeat the"); f.repeat = true; b2.onclick!({});
+  expect(repeats()).toEqual([true, true]);
+});
+
 test("another selection gets its own buttons", async () => {
   const { s, b, f } = setup(), at = (d: DefId, o: 0 | 1, i: number) => s.spawn(d, o, b.x + 60, b.z + 30 * i, 1), h = await panel(s, [at("tank", 0, 1), at("raider", 0, 2)]);
   const chips = () => h.all().filter((c) => c.title.startsWith("Only")).map((c) => c.title.slice(5)), color = () => h.all()[0]!.children[0]!.src, mine = color();
   expect(chips()).toEqual([DEFS.raider.name, DEFS.tank.name]);
   h.ctl.selection = [at("tank", 1, 3), at("tank", 1, 7), at("raider", 1, 4)]; h.draw();
   expect([chips(), color() === mine]).toEqual([[DEFS.raider.name, DEFS.tank.name], false]);
-  h.ctl.selection = [at("tank", 0, 8), at("raider", 0, 9)]; h.draw();
-  expect(chips()).toEqual([DEFS.raider.name, DEFS.tank.name]);
+  for (const [a, c] of [["raider", "tank"], ["raider", "flak"], ["engineer", "flak"]] as const) {
+    h.ctl.selection = [at(a, 0, 8), at(c, 0, 9)]; h.draw();
+    expect(chips().sort()).toEqual([DEFS[a].name, DEFS[c].name].sort());
+  }
   h.ctl.selection = [at("scout", 0, 5), at("engineer", 0, 6)]; h.draw();
   expect(chips()).toEqual([DEFS.engineer.name, DEFS.scout.name]);
   // the queue: two fingers take one away, Shift takes five, and Repeat is for the factory that is selected now
@@ -141,13 +184,11 @@ test("the panel follows the match and the selection", async () => {
   f.queue = [{ def: "tank", n: 3 }]; s.players[0]!.metal = 0; h.draw();
   expect([badge(), h.button(tank).className, h.button("Repeat").className]).toEqual(["3", "poor", "rep"]);
   const before = h.all();
-  f.making = { def: "tank", progress: 0.5 }; s.players[0]!.metal = 900; h.draw();
-  expect([badge(), h.button(tank).className.trim()]).toEqual(["4", ""]);
-  expect(h.all().every((e, i) => e === before[i])).toBe(true); // the same buttons, so the tooltip and the keyboard focus stay
+  f.making = { def: "tank", progress: 0.5 }; f.repeat = true; s.players[0]!.metal = 900; h.draw();
+  expect([badge(), h.button(tank).className.trim(), h.button("Repeating").className]).toEqual(["4", "", "rep on"]);
+  expect(h.all().filter((e, i) => e !== before[i]).map((e) => e.textContent)).toEqual(["Repeating the queue"]); // the others are the same, so the tooltip and the keyboard focus stay
   f.queue = []; f.making = null; h.draw();
   expect(badge()).toBe("");
-  f.repeat = true; h.draw();
-  expect(h.button("Repeating").className).toBe("rep on");
   // to the commander: other buttons, and the mode and the building that are on show
   h.ctl.selection = [b]; h.ctl.mode = "patrol"; h.ctl.overlay.place = { def: "solar" }; h.draw();
   expect(h.all().filter((e) => /\bon\b/.test(e.className)).map((e) => e.textContent.replace(/\d.*$/, ""))).toEqual(["PPatrol", `W${DEFS.solar.name}`]);
