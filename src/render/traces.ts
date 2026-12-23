@@ -80,16 +80,25 @@ export class Traces {
   dust(u: Unit, x: number, y: number, z: number, h: number): void {
     if (!(this.dt > 0 && u.speed > 6 && Math.random() < this.dt * u.speed * 0.13)) return;
     const a = Math.random() - 0.5, r = u.def.radius, back = r * 0.8, k = 0.8 + Math.random() * 0.4;
-    this.fx.extra(x - Math.sin(h + a) * back, y + 1, z - Math.cos(h + a) * back, -Math.sin(h) * 3, 3 + Math.random() * 3, -Math.cos(h) * 3, 0.9 + Math.random() * 0.8, r * 0.4, r * (1.2 + Math.random() * 0.8), -0.4, 0.10 * k, 0.088 * k, 0.066 * k, 0, 3);
+    this.fx.extra(x - Math.sin(h + a) * back, y + 1, z - Math.cos(h + a) * back, -Math.sin(h) * 3, 3 + Math.random() * 3, -Math.cos(h) * 3, 0.9 + Math.random() * 0.8, r * 0.4, r * (1.2 + Math.random() * 0.8), -0.4, 0.17 * k, 0.15 * k, 0.112 * k, 0, 3);
+  }
+
+  /** How hot a wreck still is: 1 when it has just been hit, 0 when it has burnt out. Also 0 where the viewer does not see it now, or it would tell of a fight that nobody saw. */
+  heat(w: Wreck, viewer = -1): number {
+    if (viewer >= 0 && !this.sim.sees(viewer, { owner: -1, x: w.x, z: w.z })) return 0;
+    return Math.max(0, 1 - (this.sim.tick - (this.burning.get(w.id) ?? -1e9)) / (BURN * 10));
   }
 
   /** Flames and smoke from a wreck that lies at height `y`. */
   fire(w: Wreck, y: number): void {
-    const { dt } = this, left = 1 - (this.sim.tick - (this.burning.get(w.id) ?? -1e9)) / (BURN * 10), r = w.def.radius, R = Math.random;
+    const { dt } = this, left = this.heat(w), r = w.def.radius, R = Math.random;
     if (left <= 0 || dt <= 0) return;
-    const x = w.x + (R() - 0.5) * r, z = w.z + (R() - 0.5) * r, top = y + w.def.height * 0.4;
-    if (R() < dt * 16 * left) this.fx.extra(x, top, z, 0, 7 + R() * 6, 0, 0.35 + R() * 0.3, r * 0.34, r * 0.1, -2, 1.2, 0.42 + R() * 0.2, 0.08, 1);
-    if (R() < dt * 5 * Math.sqrt(left)) { const g = 0.03 + R() * 0.03; this.fx.extra(x, top + 2, z, 3, 11 + R() * 5, 1, 2.2 + R(), r * 0.3, r * 1.5, -0.6, g, g, g, 0); }
+    const way = R() * 6.28, far = R(), x = w.x + Math.sin(way) * r * 0.75 * far, z = w.z + Math.cos(way) * r * 0.75 * far, top = y + w.def.height * 0.35;
+    if (R() < dt * 16 * left) {
+      const s = r * 0.42 * (0.5 + 0.5 * left) * (1.15 - far * 0.75) * (0.7 + R() * 0.6); // one fire, highest in the middle, and lower as it burns out
+      this.fx.extra(x, top, z, 0, 2 + R() * 4, 0, 0.35 + R() * 0.4, s, s * 1.1, -2, 0.85, 0.76 + R() * 0.16, 0.75, 1, 6);
+    }
+    if (R() < dt * 5 * Math.sqrt(left)) { const g = 0.05 + R() * 0.05; this.fx.extra(x, top + 2, z, 3, 11 + R() * 5, 1, 2.2 + R(), r * 0.35, r * 1.6, -0.6, g, g * 0.97, g * 0.94, 0); }
     if (R() < dt * 3 * left) this.fx.extra(w.x, y + 1.5, w.z, 0, 0, 0, 0.5, r * 2.6, r * 2.2, 0, 0.30, 0.13, 0.03, 1, 2);
   }
 

@@ -1,4 +1,7 @@
 import * as THREE from "three";
+import { behind } from "./frame.ts";
+import { grain } from "./grain.ts";
+import { SUN } from "./sky.ts";
 
 const QUAD = () => {
   const g = new THREE.InstancedBufferGeometry();
@@ -34,38 +37,86 @@ export class Particles {
     this.a = inst(g, "aPos", MAXP, 4); // xyz, born
     this.b = inst(g, "aVel", MAXP, 4); // xyz, life
     this.c = inst(g, "aCol", MAXP, 4); // rgb, additive share
-    this.d = inst(g, "aSiz", MAXP, 4); // start, end, gravity, shape (0 soft, 1 ring on the ground, 2 glow on the ground, 3 thin dust)
+    this.d = inst(g, "aSiz", MAXP, 4); // start, end, gravity, shape (0 fire or smoke, 1 ring on the ground, 2 light on what is near, 3 thin dust, 4 spark, 5 flash, 6 tongue of fire)
     (this.a.array as Float32Array).fill(-1e6);
     const m = new THREE.ShaderMaterial({
-      ...PREMUL, uniforms: { uTime: this.uTime },
+      ...PREMUL, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, depthTest: false, // alpha counts how much of the world still shows
+      uniforms: { ...behind, uTime: this.uTime, uPuff: { value: null }, uSun: { value: new THREE.Vector3(0, 1, 0) } },
       vertexShader: /* glsl */ `
-        attribute vec4 aPos, aVel, aCol, aSiz; uniform float uTime; varying vec2 vUv; varying vec4 vCol; varying float vK, vShape;
+        attribute vec4 aPos, aVel, aCol, aSiz; uniform float uTime; varying vec2 vUv, vSeed; varying vec4 vCol; varying float vK, vShape, vZ, vSize; varying vec3 vMid;
         void main(){
           float t = uTime - aPos.w, k = t / aVel.w; vUv = position.xy; vCol = aCol; vK = k; vShape = aSiz.w;
           if (k < 0. || k > 1.) { gl_Position = vec4(2.,2.,2.,1.); return; }
-          float drag = (1. - exp(-2.2*t)) / 2.2;
+          float slow = exp(-2.2*t), drag = (1. - slow) / 2.2;
           vec3 p = aPos.xyz + aVel.xyz*drag; p.y -= aSiz.z*t*t;
-          float s = mix(aSiz.x, aSiz.y, sqrt(k));
-          if (vShape > .5 && vShape < 2.5) { vec4 v = viewMatrix*vec4(p + vec3(position.x, 0., position.y)*s, 1.); gl_Position = projectionMatrix*v; vec4 q = projectionMatrix*vec4(v.xy, v.z + 3. + s*.12, 1.); gl_Position.z = q.z/q.w*gl_Position.w; return; }
-          vec4 v = viewMatrix*vec4(p,1.); v.xy += position.xy*s; gl_Position = projectionMatrix*v;
-          // depth as if nearer by its own size, so the flat quad is not cut off where it dips into the ground
-          vec4 q = projectionMatrix*vec4(v.xy, v.z + s, 1.); gl_Position.z = q.z/q.w*gl_Position.w;
+          float s = mix(aSiz.x, aSiz.y, sqrt(k)); vSize = s;
+          vSeed = fract(sin(aPos.xz*vec2(12.99, 78.23) + aPos.yw*vec2(37.7, 9.13) + aVel.xz)*4375.85); // each puff its own piece of the picture
+          vec4 v = viewMatrix*vec4(p, 1.);
+          if (vShape > .5 && vShape < 1.5) v = viewMatrix*vec4(p + vec3(position.x, 0., position.y)*s, 1.);
+          else if (vShape > 1.5 && vShape < 2.5) { v = viewMatrix*vec4(p + vec3(0., s*.22, 0.), 1.); vMid = v.xyz; v.xy += position.xy*s*1.08; }
+          else if (vShape > 3.5 && vShape < 4.5) {
+            // a spark is as long as the way it flies while the eye blinks
+            vec3 fly = mat3(viewMatrix)*(aVel.xyz*slow - vec3(0., 2.*aSiz.z*t, 0.)); float l = length(fly.xy);
+            vec2 d = l > .01 ? fly.xy/l : vec2(0., 1.); float w = max(s*.5, -v.z*.0009);
+            v.xy += vec2(-d.y, d.x)*position.x*w + d*position.y*(w + l*.022);
+          } else if (vShape > 5.5) {
+            // a flame stands up, and licks from side to side
+            vec2 up = (viewMatrix*vec4(0., 1., 0., 0.)).xy; float l = length(up); up = l > .01 ? up/l : vec2(0., 1.);
+            v.xy += vec2(-up.y, up.x)*(position.x*s + sin(uTime*9. + vSeed.x*40.)*s*.25*max(0., position.y)) + up*(position.y + .6)*s*(1. + .75*l);
+          } else { float a = vSeed.x*6.283 + (vSeed.y - .5)*k*1.6; v.xy += mat2(cos(a), sin(a), -sin(a), cos(a))*position.xy*s; vUv = mat2(cos(a), sin(a), -sin(a), cos(a))*position.xy; }
+          vZ = -v.z; gl_Position = projectionMatrix*v;
         }`,
       fragmentShader: /* glsl */ `
-        varying vec2 vUv; varying vec4 vCol; varying float vK, vShape;
+        varying vec2 vUv, vSeed; varying vec4 vCol; varying float vK, vShape, vZ, vSize; varying vec3 vMid;
+        uniform sampler2D uZ, uWorld, uPuff; uniform vec2 uView, uTan; uniform vec3 uSun;
+        // from dark red where it goes out, through orange, to nearly white
+        vec3 fire(float hot){ return mix(mix(vec3(.30, .035, .008), vec3(2.6, .72, .10), smoothstep(.05, .55, hot)), vec3(6., 3.7, 1.7), smoothstep(.5, 1., hot)); }
         void main(){
-          float r = length(vUv); if (r > 1.) discard;
-          float a = vShape > .5 && vShape < 1.5 ? smoothstep(.8,.95,r)*(1.-smoothstep(.95,1.,r)) : pow(1.-r, vCol.a > .5 ? 2.7 : 1.4);
-          if (vShape > 2.5) a *= .24;
-          a *= (1.-vK)*(vCol.a > .5 ? 1. : .62*smoothstep(0., .3, vK)); // smoke comes after the fire
-          vec3 c = vCol.rgb*a;
-          gl_FragColor = vec4(c, a*(1.-vCol.a));
-          #include <colorspace_fragment>
+          vec2 at = gl_FragCoord.xy/uView; float z = texture2D(uZ, at).r, r = length(vUv);
+          if (vShape > 1.5 && vShape < 2.5) {
+            // light thrown on the ground and on units
+            vec3 p = vec3((at*2. - 1.)*uTan*z, -z), l = vMid - p; float far = length(l)/vSize; if (far > 1.) discard;
+            float face = max(0., dot(normalize(cross(dFdx(p), dFdy(p))), l/max(far*vSize, 1e-3))), a = (1. - far*far); a *= a*(.3 + .7*face)*(1. - vK);
+            gl_FragColor = vec4((texture2D(uWorld, at).rgb*7. + .012)*vCol.rgb*a, 0.); return;
+          }
+          if (r > 1.) discard;
+          // nothing is cut off where it meets the ground: it fades out within its own size
+          float round = vShape < .5 || vShape > 4.5 ? vSize*.8 : vShape > 2.5 && vShape < 3.5 ? vSize*.7 : 1.5, soft = clamp((z - vZ + round)/round, 0., 1.), a; vec3 c;
+          if (vShape > .5 && vShape < 1.5) { a = smoothstep(.72, .96, r)*(1.-smoothstep(.96, 1., r))*(1.-vK)*(1.-vK); c = vCol.rgb*a*(1. + 5.*smoothstep(450., 900., vZ)); } // on the map it shows where the fight is
+          else if (vShape > 5.5) {
+            float n = texture2D(uPuff, vec2(vUv.x*.17, vUv.y*.13 - vK*.30) + vSeed).r, y = vUv.y*.5 + .5, wide = mix(1., .25, y);
+            float left = (1. - abs(vUv.x)/wide)*smoothstep(0., .35, y)*(1.15 - y*.5) + (n - .55)*(.7 + y*1.3) - vK*.5, hot = clamp(left, 0., 1.);
+            a = smoothstep(.0, .4, left)*smoothstep(0., .15, vK)*(1. - smoothstep(.70, 1., y)); c = vCol.rgb*fire(hot*(.66 - vK*.25))*a; a *= .4;
+          }
+          else if (vShape > 4.5) { a = pow(1.-r, 2.2)*(1.-vK); c = vCol.rgb*a; a = 0.; }
+          else if (vShape > 3.5) { a = (1.-abs(vUv.x))*smoothstep(-1., .8, vUv.y)*(1.-smoothstep(.8, 1., vUv.y))*(1.-vK*vK); c = vCol.rgb*a; a = 0.; }
+          else {
+            vec4 n = texture2D(uPuff, vUv*(vCol.a > .5 ? .15 : .19) + vSeed + vec2(0., vK*.05));
+            float rim = 1. - smoothstep(.7, 1., r);
+            if (vCol.a > .5) {
+              // fire: a ball at first, which burns away from the outside and between its billows
+              float left = 1.2 - r*(.95 + vK*.3) + (n.r - .5)*(.7 + vK*1.1) - vK*.95, hot = clamp(left, 0., 1.);
+              a = smoothstep(.0, .40, left)*rim; c = vCol.rgb*fire(hot*(1. - vK*.55))*a; a *= .45;
+            } else {
+              float left = 1.05 - r + (n.r - .5)*2. - vK*.3, thin = vShape > 2.5 ? .30 : .62; // frayed, not a ball
+              a = smoothstep(.05, .75, left)*rim*thin*(1.-vK)*smoothstep(0., .22, vK); // smoke comes after the fire
+              vec3 way = normalize(vec3(vUv*.9 - (n.gb - .5)*2., .35 + sqrt(max(0., 1. - r*r)))); // round, with the light of the sun on one side
+              c = vCol.rgb*(.75 + 2.1*max(0., dot(way, uSun)))*a;
+            }
+          }
+          gl_FragColor = vec4(c, vCol.a > .5 && vShape > .5 && vShape < 1.5 ? 0. : a)*soft;
         }`,
     });
     this.mesh = new THREE.Mesh(g, m);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 6;
+  }
+
+  /** The picture the puffs are cut from takes a moment to make, so only a real scene asks for it. */
+  light(cam: THREE.Camera): void {
+    const u = (this.mesh.material as THREE.ShaderMaterial).uniforms;
+    u.uPuff!.value ??= grain().puff;
+    (u.uSun!.value as THREE.Vector3).copy(SUN).transformDirection(cam.matrixWorldInverse);
   }
 
   add(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape = 0): void {
@@ -95,7 +146,7 @@ export class Particles {
   /** `ground` is how high the land is there. */
   muzzle(x: number, y: number, z: number, big: number, ground: number): void {
     const s = 2 + big * 2.6;
-    this.add(x, y, z, 0, 0, 0, 0.09, s, s * 0.4, 0, 1.6, 1.1, 0.5, 1);
+    this.add(x, y, z, 0, 0, 0, 0.09, s * 0.9, s * 0.4, 0, 9, 5.2, 1.9, 1, 5);
     if (y - ground < 30) this.add(x, ground + 1, z, 0, 0, 0, 0.14, s * 3.6, s * 3.6, 0, 0.40, 0.24, 0.09, 1, 2);
     if (big > 0.7) for (let i = 0; i < 2; i++) this.add(x, y, z, (Math.random() - 0.5) * 9, 3 + i * 2, (Math.random() - 0.5) * 9, 0.7 + Math.random() * 0.5, s * 0.3, s * 1.1, -0.8, 0.17, 0.165, 0.16, 0, 3);
   }
@@ -103,20 +154,20 @@ export class Particles {
   /** `ground` is how high the land is there. */
   boom(x: number, y: number, z: number, big: number, ground: number): void {
     const R = Math.random, s = big * 9;
-    this.add(x, y + s * 0.3, z, 0, 0, 0, 0.16 + big * 0.05, s * 0.8, s * 1.9, 0, 1.15, 0.62, 0.24, 1);
+    this.add(x, y + s * 0.3, z, 0, 0, 0, 0.12 + big * 0.03, s * 1.1, s * 1.5, 0, 7, 4, 1.5, 1, 5);
     if (y - ground < s * 3) this.add(x, ground + 1, z, 0, 0, 0, 0.3 + big * 0.08, s * 3, s * 4, 0, 0.42, 0.21, 0.07, 1, 2); // lights up the ground
-    if (big > 1) this.add(x, y + 1.5, z, 0, 0, 0, 0.35 + big * 0.1, s * 0.4, s * 4.2, 0, 0.17, 0.11, 0.06, 1, 1);
+    if (big > 1) this.add(x, y + 1.5, z, 0, 0, 0, 0.35 + big * 0.1, s * 0.4, s * 4.2, 0, 0.10, 0.075, 0.05, 1, 1);
     for (let i = 0, n = 3 + big * 5; i < n; i++) {
       const a = R() * 6.28, v = (0.4 + R()) * s * 2;
-      this.add(x, y + 1, z, Math.sin(a) * v, (0.4 + R()) * s * 2, Math.cos(a) * v, 0.35 + R() * 0.35 * Math.sqrt(big), s * 0.75, s * 0.12, 6, 1.3, 0.4 + R() * 0.25, 0.07, 1);
+      this.add(x, y + 1, z, Math.sin(a) * v, (0.4 + R()) * s * 2, Math.cos(a) * v, 0.35 + R() * 0.35 * Math.sqrt(big), s * 0.5, s * (0.8 + R() * 0.5), 6, 1, 0.92 + R() * 0.16, 1, 1);
     }
     for (let i = 0, n = 3 + big * 7; i < n; i++) {
       const a = R() * 6.28, v = (1 + R() * 2) * s * 2.2;
-      this.add(x, y + 1, z, Math.sin(a) * v, (0.8 + R() * 1.6) * s * 2.4, Math.cos(a) * v, 0.5 + R() * 0.7, 0.9 + big * 0.25, 0.2, 38, 1.7, 0.95, 0.35, 1);
+      this.add(x, y + 1, z, Math.sin(a) * v, (0.8 + R() * 1.6) * s * 2.4, Math.cos(a) * v, 0.5 + R() * 0.7, 0.5 + big * 0.14, 0.2, 38, 7, 3, 0.8, 1, 4);
     }
     for (let i = 0, n = 2 + big * 3.5; i < n; i++) {
-      const a = R() * 6.28, v = R() * s, g = 0.035 + R() * 0.05;
-      this.add(x + Math.sin(a) * s * 0.3, y + 2, z + Math.cos(a) * s * 0.3, Math.sin(a) * v, s * (0.7 + R()), Math.cos(a) * v, 0.9 + R() * big * 0.9, s * 0.5, s * (1.4 + R()), -2, g, g, g * 1.05, 0);
+      const a = R() * 6.28, v = R() * s, g = 0.05 + R() * 0.08;
+      this.add(x + Math.sin(a) * s * 0.3, y + 2, z + Math.cos(a) * s * 0.3, Math.sin(a) * v, s * (0.7 + R()), Math.cos(a) * v, 0.9 + R() * big * 0.9, s * 0.5, s * (1.4 + R()), -2, g, g * 0.95, g * 0.9, 0);
     }
   }
 
@@ -179,9 +230,8 @@ export class Beams {
           p.xy += vec2(-d.y, d.x)*position.x*w + d*position.y*w; gl_Position = projectionMatrix*p; }`,
       fragmentShader: /* glsl */ `varying vec2 vUv; varying vec4 vC; varying float vHalf;
         void main(){ float r = min(1., length(vec2(vUv.x, max(0., abs(vUv.y) - vHalf)))), // round ends
-             g = pow(1.-r, 2.)*.34 + pow(max(0., 1.-r*2.6), 2.)*1.1, core = 1.-smoothstep(.04, .17, r);
-          gl_FragColor = vec4((vC.rgb*g*1.3 + vec3(1.)*core*.8)*vC.a, 0.);
-          #include <colorspace_fragment>
+             g = pow(1.-r, 2.)*.30 + pow(max(0., 1.-r*2.2), 2.)*2.6, core = 1.-smoothstep(.06, .24, r);
+          gl_FragColor = vec4((vC.rgb*g + mix(vC.rgb, vec3(1.), .45)*core*5.)*vC.a, 0.); // the glow around it comes from the frame
         }`,
     });
     this.mesh = new THREE.Mesh(this.g, m);

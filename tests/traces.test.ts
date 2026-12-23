@@ -80,6 +80,17 @@ describe("what driving and fighting leave behind", () => {
     }
   });
 
+  test("a wreck glows less and less, and not at all where the player does not see it", () => {
+    const m = show(), v = m.s.spawn("tank", 1, m.b.x + 60, m.b.z, 1);
+    (m.s as unknown as { hurt(v: Unit, dmg: number, by: number): void }).hurt(v, 1e6, 0);
+    m.run(0.2);
+    const w = [...m.s.wrecks.values()][0]!, see = (on: boolean) => { m.s.players[0]!.visible.fill(on ? 1 : 0); };
+    see(true); expect(m.t.heat(w, 0)).toBeGreaterThan(0.97);
+    see(false); expect([m.t.heat(w, 0), m.t.heat(w, -1) > 0.97]).toEqual([0, true]); // whoever watches both sides sees all of it
+    m.run(11); see(true); expect(Math.abs(m.t.heat(w, 0) - 0.5)).toBeLessThan(0.03);
+    m.run(12); see(true); expect(m.t.heat(w, 0)).toBe(0);
+  });
+
   test("a burning wreck has flames, smoke and a glow on the ground", () => {
     const m = show(), wreck = m.s.spawn("tank", 0, m.b.x + 60, m.b.z, 1), made = { flame: 0, smoke: 0, glow: 0 };
     (m.s as unknown as { hurt(v: Unit, dmg: number, by: number): void }).hurt(wreck, 1e6, 1);

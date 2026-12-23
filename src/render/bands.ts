@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { behind } from "./frame.ts";
 import type { Leg } from "./routes.ts";
 
 /** Routes as wide bands lying on the ground, with arrows running the way the units will go. */
@@ -20,37 +21,35 @@ export class Bands {
 
   constructor(private height: (x: number, z: number) => number) {
     this.grow(16384);
-    // the second pass shows faintly where a hill, a tree or a tank is in front
-    for (const [depthFunc, strength] of [[THREE.LessEqualDepth, 1], [THREE.GreaterDepth, 0.3]] as const) {
-      const m = new THREE.Mesh(this.g, new THREE.ShaderMaterial({
-        transparent: true, depthWrite: false, depthFunc, side: THREE.DoubleSide, uniforms: { ...this.u, uStrength: { value: strength } },
-        // aUv = side (-1 to 1), distance left to the end; aCol.a = opacity, +2 for not ordered yet, +4 for a plain line
-        vertexShader: /* glsl */ `attribute vec2 aUv; attribute vec4 aCol; uniform float uLift; varying vec2 vUv; varying vec4 vCol;
-          void main(){ vUv = aUv; vCol = aCol; vec4 v = viewMatrix*vec4(position,1.); gl_Position = projectionMatrix*v;
-            vec4 q = projectionMatrix*vec4(v.xy, v.z + uLift, 1.); gl_Position.z = q.z/q.w*gl_Position.w; }`,
-        fragmentShader: /* glsl */ `uniform float uTime, uW, uStrength; varying vec2 vUv; varying vec4 vCol;
-          void main(){
-            float side = abs(vUv.x), px = max(1e-4, fwidth(vUv.x)), P = uW*7., s = vUv.y;
-            bool line = vCol.a > 3.5, plan = !line && vCol.a > 1.5; float a = line ? vCol.a - 4. : plan ? vCol.a - 2. : vCol.a;
-            if (line) { gl_FragColor = vec4(vCol.rgb, (1.-smoothstep(1.-px*1.5, 1., side))*a*uStrength); 
-              #include <colorspace_fragment>
-              return; }
-            float edge = 1.-smoothstep(1.-px*1.5, 1., side), rim = smoothstep(.62, .62+px*1.5, side);
-            float q = fract((s - side*uW)/P + uTime*.55), aa = max(1e-4, fwidth((s - side*uW)/P)*1.2);
-            float arrow = smoothstep(0., aa, q)*(1.-smoothstep(.26, .26+aa, q))*(1.-rim);
-            if (plan) { float d = fract((s - side*uW)/(P*.5) + uTime*.55); edge *= smoothstep(0., aa*2., d)*(1.-smoothstep(.56, .56+aa*2., d)); arrow = 0.; }
-            vec3 c = mix(vCol.rgb*.62, vCol.rgb*1.15 + .28, arrow);
-            c = mix(c, vec3(.012,.02,.026), rim*(plan ? .6 : .9));
-            float o = mix(mix(.55, .72, plan ? 1. : 0.), 1., arrow)*mix(1., .75, rim);
-            gl_FragColor = vec4(c, o*edge*a*uStrength);
-            if (gl_FragColor.a < .004) discard;
+    const m = new THREE.Mesh(this.g, new THREE.ShaderMaterial({
+      transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, uniforms: { ...this.u, uZ: behind.uZ, uScreen: behind.uScreen },
+      // aUv = side (-1 to 1), distance left to the end; aCol.a = opacity, +2 for not ordered yet, +4 for a plain line
+      vertexShader: /* glsl */ `attribute vec2 aUv; attribute vec4 aCol; varying vec2 vUv; varying vec4 vCol; varying float vFar;
+        void main(){ vUv = aUv; vCol = aCol; vec4 v = viewMatrix*vec4(position,1.); vFar = -v.z; gl_Position = projectionMatrix*v; }`,
+      fragmentShader: /* glsl */ `uniform float uTime, uW, uLift; uniform sampler2D uZ; uniform vec2 uScreen; varying vec2 vUv; varying vec4 vCol; varying float vFar;
+        void main(){
+          // only faint where a hill, a tree or a tank is in front
+          float strength = mix(.3, 1., smoothstep(-.6, .6, texture2D(uZ, gl_FragCoord.xy/uScreen).r + uLift - vFar));
+          float side = abs(vUv.x), px = max(1e-4, fwidth(vUv.x)), P = uW*7., s = vUv.y;
+          bool line = vCol.a > 3.5, plan = !line && vCol.a > 1.5; float a = line ? vCol.a - 4. : plan ? vCol.a - 2. : vCol.a;
+          if (line) { gl_FragColor = vec4(vCol.rgb, (1.-smoothstep(1.-px*1.5, 1., side))*a*strength);
             #include <colorspace_fragment>
-          }`,
-      }));
-      m.frustumCulled = false;
-      m.renderOrder = 3;
-      this.group.add(m);
-    }
+            return; }
+          float edge = 1.-smoothstep(1.-px*1.5, 1., side), rim = smoothstep(.62, .62+px*1.5, side);
+          float q = fract((s - side*uW)/P + uTime*.55), aa = max(1e-4, fwidth((s - side*uW)/P)*1.2);
+          float arrow = smoothstep(0., aa, q)*(1.-smoothstep(.26, .26+aa, q))*(1.-rim);
+          if (plan) { float d = fract((s - side*uW)/(P*.5) + uTime*.55); edge *= smoothstep(0., aa*2., d)*(1.-smoothstep(.56, .56+aa*2., d)); arrow = 0.; }
+          vec3 c = mix(vCol.rgb*.62, vCol.rgb*1.15 + .28, arrow);
+          c = mix(c, vec3(.012,.02,.026), rim*(plan ? .6 : .9));
+          float o = mix(mix(.55, .72, plan ? 1. : 0.), 1., arrow)*mix(1., .75, rim);
+          gl_FragColor = vec4(c, o*edge*a*strength);
+          if (gl_FragColor.a < .004) discard;
+          #include <colorspace_fragment>
+        }`,
+    }));
+    m.frustumCulled = false;
+    m.renderOrder = 3;
+    this.group.add(m);
   }
 
   private grow(room: number): void {

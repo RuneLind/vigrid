@@ -1,12 +1,11 @@
 import * as THREE from "three";
-import { FOG, NOISE, SOIL, shared } from "./terrain.ts";
+import { BARE, LAND, NOISE } from "./soil.ts";
+import { FOG, shared } from "./terrain.ts";
 
 /** Side of the square that follows the camera. What leaves on one side comes back on the other. */
 const TILE = 360, TUFTS = 24000, STONES = 2600;
 /** Grass and stones are there below the first camera distance, and gone at the second. */
 const FULL = 170, GONE = 330;
-/** Radius of the ground that is kept bare around a place. */
-const BARE = 11;
 
 /** Grass and small stones around the place the camera looks at. The shader puts them on the ground where the soil suits them. */
 export class Cover {
@@ -36,24 +35,23 @@ export class Cover {
     g.instanceCount = n;
     if (!grass) { g.computeVertexNormals(); }
     else g.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(shape.length).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
-    const m = new THREE.MeshStandardMaterial({ roughness: 0.95, metalness: 0, side: grass ? THREE.DoubleSide : THREE.FrontSide });
+    const m = new THREE.MeshLambertMaterial({ side: grass ? THREE.DoubleSide : THREE.FrontSide, depthWrite: !grass });
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, shared, { uEye: this.eye, uSize: this.size, uBare: { value: this.bare.map((p) => new THREE.Vector2(p.x, p.z)) } });
       s.vertexShader = s.vertexShader
-        .replace("#include <common>", `#include <common>\nattribute vec4 aAt; uniform vec2 uEye; uniform float uSize, uTime; uniform vec2 uBare[${this.bare.length}]; uniform sampler2D uHeight, uMarks; varying vec3 vC2; varying vec2 vXZ; ${NOISE}${SOIL}
+        .replace("#include <common>", `#include <common>\nattribute vec4 aAt; uniform vec2 uEye; uniform float uSize, uTime; uniform vec2 uBare[${this.bare.length}]; uniform sampler2D uMarks; varying vec3 vC2; varying vec2 vXZ; ${NOISE}${LAND}
           float ground(vec2 p){ return texture2D(uHeight, heightUv(p)).r; }`)
         .replace("#include <beginnormal_vertex>", grass ? "vec3 objectNormal = vec3(0., 1., 0.);" : "float a0 = aAt.z*6.283; vec3 objectNormal = vec3(normal.x*cos(a0) + normal.z*sin(a0), normal.y, normal.z*cos(a0) - normal.x*sin(a0));")
         .replace("#include <begin_vertex>", /* glsl */ `
           vec2 tile = aAt.xy*${TILE.toFixed(1)}, at = uEye + mod(tile - uEye + ${(TILE / 2).toFixed(1)}, ${TILE.toFixed(1)}) - ${(TILE / 2).toFixed(1)};
-          float h = ground(at), slope = 1. - normalize(vec3(ground(at - vec2(4., 0.)) - ground(at + vec2(4., 0.)), 8., ground(at - vec2(0., 4.)) - ground(at + vec2(0., 4.)))).y;
-          float green, rocky; vec3 c = soil(at, h, slope, green, rocky);
+          vec4 base = texture2D(uColor, at/WORLD); vec3 c = base.rgb*base.rgb; float h = ground(at);
           vec2 pressed = texture2D(uMarks, at/WORLD).rg;
           float s = (.55 + aAt.w*.9)*uSize*(1. - smoothstep(.40, .5, length(at - uEye)/${TILE.toFixed(1)}));
           s *= step(1.5, min(min(at.x, at.y), WORLD - max(at.x, at.y))); // the map ends there
-          for (int i = 0; i < ${this.bare.length}; i++) s *= smoothstep(${BARE.toFixed(1)}, ${(BARE + 3).toFixed(1)}, distance(at, uBare[i]));
           ${grass
-            ? "s *= smoothstep(.15, .7, green + (vnoise(at*.16 + 3.) - .5)*1.1)*(1. - pressed.r*.85)*(1. - pressed.g); vC2 = c*mix(.62, 1.75, position.y)*mix(vec3(.92, 1.06, .85), vec3(1.16, 1.02, .78), aAt.z);"
-            : "s *= step(.35, vnoise(at*.09 + 11.) + rocky*.4)*step(2.5, h)*(.3 + aAt.w*aAt.w*aAt.w*1.2); vC2 = mix(vec3(.13, .125, .12), c*1.25, .4)*(.75 + .6*aAt.z);"}
+            ? "s *= smoothstep(.15, .7, texture2D(uLand, at/WORLD).r + (vnoise(at*.16 + 3.) - .5)*1.1)*(1. - pressed.r*.85)*(1. - pressed.g); vC2 = c*mix(.66, 2.0, position.y)*mix(vec3(.92, 1.06, .85), vec3(1.16, 1.02, .78), aAt.z);"
+            : `for (int i = 0; i < ${this.bare.length}; i++) s *= smoothstep(${BARE.toFixed(1)}, ${(BARE + 3).toFixed(1)}, distance(at, uBare[i]));
+          s *= step(.35, vnoise(at*.09 + 11.) + base.a*.4)*step(2.5, h)*(.3 + aAt.w*aAt.w*aAt.w*1.2); vC2 = mix(vec3(.13, .125, .12), c*1.25, .4)*(.75 + .6*aAt.z);`}
           float a = aAt.z*6.283; vec3 v = position*s; v.y *= ${grass ? "1.9" : "1."};
           vec3 transformed = vec3(v.x*cos(a) + v.z*sin(a), v.y - .06, v.z*cos(a) - v.x*sin(a));
           ${grass ? "transformed.xz += vec2(sin(uTime*1.5 + at.x*.09 + at.y*.05), cos(uTime*1.1 + at.y*.08))*.10*v.y;" : ""}
@@ -67,6 +65,7 @@ export class Cover {
     const mesh = new THREE.Mesh(g, m);
     mesh.frustumCulled = false;
     mesh.receiveShadow = true;
+    if (grass) mesh.renderOrder = 0.6; // after the ground, and unknown to what looks for corners: each blade would get a dark spot round it
     return mesh;
   }
 
