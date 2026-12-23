@@ -43,12 +43,12 @@ async function panel(s: Sim, sel: Unit[]) {
   const all = () => ["info", "cmds", "build"].flatMap((id) => { const out: El[] = [], dig = (e: El) => { for (const k of e.children) { if (k.tag === "button") out.push(k); dig(k); } }; dig($(id)); return out; });
   const button = (text: string) => all().find((b) => `${b.title} ${b.textContent}`.includes(text))!;
   /** A slow click: the finger goes down, the match goes on, the finger lifts. A button that is gone by then hears nothing. */
-  const click = (text: string, meanwhile: () => void) => {
+  const click = (text: string, meanwhile: () => void, shiftKey = false) => {
     const b = button(text);
     meanwhile(); draw();
     let top: El = b;
     while (top.up) top = top.up;
-    if ([...page.values()].includes(top)) b.onclick!({ shiftKey: false });
+    if ([...page.values()].includes(top)) b.onclick!({ shiftKey });
     draw();
     return asked.splice(0);
   };
@@ -112,16 +112,24 @@ test("another selection gets its own buttons", async () => {
   expect(chips()).toEqual([DEFS.raider.name, DEFS.tank.name]);
   h.ctl.selection = [at("tank", 1, 3), at("tank", 1, 7), at("raider", 1, 4)]; h.draw();
   expect([chips(), color() === mine]).toEqual([[DEFS.raider.name, DEFS.tank.name], false]);
+  h.ctl.selection = [at("tank", 0, 8), at("raider", 0, 9)]; h.draw();
+  expect(chips()).toEqual([DEFS.raider.name, DEFS.tank.name]);
   h.ctl.selection = [at("scout", 0, 5), at("engineer", 0, 6)]; h.draw();
   expect(chips()).toEqual([DEFS.engineer.name, DEFS.scout.name]);
   // the queue: two fingers take one away, Shift takes five, and Repeat is for the factory that is selected now
   h.ctl.selection = [f]; h.draw();
   const tank = h.button(DEFS.tank.name), other = s.spawn("land_factory", 0, f.x, f.z + 200, 1);
-  for (const shiftKey of [false, true]) tank.oncontextmenu!({ shiftKey, preventDefault() {} });
-  expect(h.asked.splice(0)).toEqual(["queue tank -1", "queue tank -5"]);
+  let menus = 2;
+  for (const shiftKey of [false, true]) tank.oncontextmenu!({ shiftKey, preventDefault() { menus--; } });
+  expect([h.asked.splice(0), menus]).toEqual([["queue tank -1", "queue tank -5"], 0]);
+  expect(h.click(DEFS.tank.name, () => {}, true)).toEqual(["queue tank 5"]);
   h.ctl.selection = [other]; h.draw();
   h.click("Repeat", () => {});
   expect([f.repeat, other.repeat]).toEqual([false, true]);
+  // the factory it spoke for is gone, and the other one repeats already: that is not switched off
+  h.ctl.selection = [f, other]; h.draw();
+  h.click("Repeat the queue", () => { h.ctl.selection = [other]; });
+  expect(other.repeat).toBe(true);
   // an unfinished one has nothing to repeat yet
   other.progress = 0.5; h.draw();
   expect(h.button("Repeat")).toBeUndefined();
@@ -133,11 +141,13 @@ test("the panel follows the match and the selection", async () => {
   f.queue = [{ def: "tank", n: 3 }]; s.players[0]!.metal = 0; h.draw();
   expect([badge(), h.button(tank).className, h.button("Repeat").className]).toEqual(["3", "poor", "rep"]);
   const before = h.all();
-  f.making = { def: "tank", progress: 0.5 }; f.repeat = true; s.players[0]!.metal = 900; h.draw();
-  expect([badge(), h.button(tank).className.trim(), h.button("Repeating").className]).toEqual(["4", "", "rep on"]);
+  f.making = { def: "tank", progress: 0.5 }; s.players[0]!.metal = 900; h.draw();
+  expect([badge(), h.button(tank).className.trim()]).toEqual(["4", ""]);
   expect(h.all().every((e, i) => e === before[i])).toBe(true); // the same buttons, so the tooltip and the keyboard focus stay
   f.queue = []; f.making = null; h.draw();
   expect(badge()).toBe("");
+  f.repeat = true; h.draw();
+  expect(h.button("Repeating").className).toBe("rep on");
   // to the commander: other buttons, and the mode and the building that are on show
   h.ctl.selection = [b]; h.ctl.mode = "patrol"; h.ctl.overlay.place = { def: "solar" }; h.draw();
   expect(h.all().filter((e) => /\bon\b/.test(e.className)).map((e) => e.textContent.replace(/\d.*$/, ""))).toEqual(["PPatrol", `W${DEFS.solar.name}`]);

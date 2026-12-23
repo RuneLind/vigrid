@@ -242,7 +242,8 @@ export class Hud {
     cmds.forEach((c, i) => buttons[i]!.classList.toggle("on", ctl.mode === c.mode));
 
     const options = maker?.def.build!.options ?? [];
-    const items = this.fill("build", options.join(), () => [
+    const again = !!fac?.repeat; // Repeat is a new button when it says something else, so that a click never does the opposite
+    const items = this.fill("build", `${options.join()} ${again}`, () => [
       ...options.map((id, i) => {
         const d = DEFS[id];
         return el("button", {
@@ -251,7 +252,7 @@ export class Hud {
           oncontextmenu: (e: MouseEvent) => { e.preventDefault(); if (fac) ctl.queueUnit(id, e.shiftKey ? -5 : -1); },
         }, el("kbd", { textContent: GRID_KEYS[i]!.toUpperCase() }), el("img", { src: iconUrl(id, color), alt: "" }), d.name, el("small", { textContent: `${num(d.metal)} · ${num(d.energy)}` }), el("span", { className: "q" }));
       }),
-      ...(fac ? [el("button", { className: "rep", onclick: () => { const all = ctl.selection, on = !factory(all)?.repeat; for (const s of all) sim.issue(ctl.me, { c: "repeat", factory: s.id, on }); } })] : []),
+      ...(fac ? [el("button", { className: again ? "rep on" : "rep", textContent: again ? "Repeating the queue" : "Repeat the queue", onclick: () => { for (const s of ctl.selection) sim.issue(ctl.me, { c: "repeat", factory: s.id, on: !again }); } })] : []),
     ]);
     options.forEach((id, i) => {
       const b = items[i]!, n = fac ? q(id) : 0;
@@ -259,7 +260,6 @@ export class Hud {
       b.classList.toggle("poor", pl!.metal < DEFS[id].metal * 0.25);
       b.lastElementChild!.textContent = n ? String(n) : "";
     });
-    if (fac) { const rep = items[options.length]!; rep.classList.toggle("on", fac.repeat); rep.textContent = fac.repeat ? "Repeating the queue" : "Repeat the queue"; }
   }
 
   /**

@@ -26,7 +26,7 @@ export interface Unit {
   ax: number; az: number; pass: number;
   hasGoal: boolean; gx: number; gz: number; fx: number; fz: number; stop: number; arrived: boolean;
   wx: number; wz: number; hasWay: boolean; stuck: number; lastD: number;
-  /** how far it still is around what is in the way, 0 while the unit heads straight for its goal */
+  /** how far it still is around what is in the way, 0 when the goal or the last cell before it is in sight */
   way: number; lastWay: number;
   job: { kind: "site" | "repair" | "factory" | "reclaim"; id: number } | null;
   queue: { def: DefId; n: number }[]; repeat: boolean; making: { def: DefId; progress: number } | null; rally: { x: number; z: number } | null;
@@ -941,7 +941,7 @@ export class Sim {
     const ahead = w ? dist(w.x - u.x, w.z - u.z) : 0;
     if (w && ahead > 3) {
       u.wx = w.x; u.wz = w.z;
-      if (w.left) u.way = ahead + w.left; // in the last cell the distance counts again: a goal in a lake lies beyond it
+      if (w.left) u.way = ahead + w.left; // with the last cell in sight the distance counts again: a goal in a lake lies beyond it
     }
     else if (w || nav.blockedAt(u.x, u.z)) { u.wx = u.gx; u.wz = u.gz; }
     else u.arrived = true; // no way there
