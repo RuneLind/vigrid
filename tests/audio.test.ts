@@ -85,22 +85,23 @@ describe("what is heard", () => {
     expect(hear(s, here, [beam(left, b)], -1)[0]!.pan).toBeCloseTo(there!.pan);
   });
 
-  test("work is heard for as long as it is drawn: a builder's always, a factory's not while there is nothing to pay with", () => {
+  test("work is heard: a builder's always, a factory's not while its owner has nothing to pay with", () => {
     const plant = s.spawn("land_factory", 0, b.x - 90, b.z, 1), at = (more: object = {}) => workshop(s, 0, { ...here, ...more });
-    for (const eff of [1, 0]) {
-      s.players[0]!.eff = s.players[1]!.eff = eff;
+    for (const [eff, works] of [[1, true], [0.03, true], [0.01, false], [0, false]] as const) {
+      s.players[0]!.eff = eff; s.players[1]!.eff = 1 - eff;
       expect(at().gain).toBe(0);
       b.job = { kind: "reclaim", id: 1 };
       const one = at();
       expect([eff, one.gain > 0.05, one.pan, one.far > 0 && one.far < 0.1]).toEqual([eff, true, 0, true]);
       b.job = null;
       plant.making = { def: "tank", progress: 0 };
-      expect(at().gain > 0.05).toBe(eff > 0);
-      if (eff) expect([at().pan < -0.2, at({ dist: 700 }).far > at().far + 0.2]).toEqual([true, true]); // on the left, and duller from further up
+      expect(at().gain > 0.05).toBe(works);
+      if (works) expect([at().pan < -0.2, at({ dist: 700 }).far > at().far + 0.2]).toEqual([true, true]); // on the left, and duller from further up
       b.job = { kind: "reclaim", id: 1 };
-      expect(at().gain > one.gain).toBe(eff > 0);
+      expect(at().gain > one.gain).toBe(works);
       b.job = plant.making = null;
     }
+    s.players[0]!.eff = s.players[1]!.eff = 1;
     plant.dead = true;
   });
 
