@@ -214,6 +214,7 @@ export class Hud {
     if (!hint.hidden) hint.textContent = ctl.mode ? HINTS[ctl.mode] : p ? `Place ${DEFS[p.def].name}. ${p.def === "mex" ? "It snaps to metal spots." : "Drag for a row."} Shift places more` : "Press the letter of a structure";
     $("panel").hidden = !sel.length;
     if (!sel.length) { this.sig = ""; return; }
+    if ($("panel").querySelector(":active")) return; // a button is held down: nothing may move or go until it has been heard
     const one = sel.length === 1 ? sel[0]! : null, mine = sel[0]!.owner === ctl.me, u = one;
     const kinds = new Map<DefId, number>();
     for (const s of sel) kinds.set(s.def.id, (kinds.get(s.def.id) ?? 0) + 1);
@@ -242,7 +243,7 @@ export class Hud {
     cmds.forEach((c, i) => buttons[i]!.classList.toggle("on", ctl.mode === c.mode));
 
     const options = maker?.def.build!.options ?? [];
-    const items = this.fill("build", `${fac ? "make" : "place"} ${options.join()} ${color}`, () => [
+    const items = this.fill("build", options.join(), () => [
       ...options.map((id, i) => {
         const d = DEFS[id];
         return el("button", {
@@ -263,8 +264,8 @@ export class Hud {
   }
 
   /**
-   * The elements in a part of the panel. They are made anew only when the part gets other things to show: a click
-   * on a button that is replaced before the finger lifts is lost. What changes in a match is filled in afterwards.
+   * The elements in a part of the panel. They are made anew only when the part gets other things to show.
+   * What changes in a match is filled in afterwards.
    */
   private fill(id: string, what: string, make: () => HTMLElement[]): Element[] {
     if (this.filled.get(id) !== what) { this.filled.set(id, what); $(id).replaceChildren(...make()); }
