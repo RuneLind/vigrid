@@ -1,4 +1,4 @@
-import { DEFS, WORLD, type DefId } from "../sim/defs.ts";
+import { DEF_IDS, DEFS, WORLD, type DefId } from "../sim/defs.ts";
 import { heightAt, type GameMap } from "../sim/map.ts";
 import type { Sim, Unit } from "../sim/sim.ts";
 import { GRID_KEYS, type Controls, type Mode } from "../input/controls.ts";
@@ -214,10 +214,9 @@ export class Hud {
     if (!hint.hidden) hint.textContent = ctl.mode ? HINTS[ctl.mode] : p ? `Place ${DEFS[p.def].name}. ${p.def === "mex" ? "It snaps to metal spots." : "Drag for a row."} Shift places more` : "Press the letter of a structure";
     $("panel").hidden = !sel.length;
     if (!sel.length) { this.sig = ""; return; }
-    if ($("panel").querySelector(":active")) return; // a button is held down: nothing may move or go until it has been heard
     const one = sel.length === 1 ? sel[0]! : null, mine = sel[0]!.owner === ctl.me, u = one;
     const kinds = new Map<DefId, number>();
-    for (const s of sel) kinds.set(s.def.id, (kinds.get(s.def.id) ?? 0) + 1);
+    for (const id of DEF_IDS) { const n = sel.filter((s) => s.def.id === id).length; if (n) kinds.set(id, n); } // in a fixed order, so that they do not change places when a unit dies
     const builder = mine ? sel.find((s) => s.def.build && s.def.cls !== "building") : undefined, fac = mine && !builder ? factory(sel) : undefined;
     const maker = builder ?? fac, pl = mine ? sim.players[ctl.me]! : null;
     const q = (id: DefId) => sel.reduce((n, f) => n + f.queue.reduce((m, e) => m + (e.def === id ? e.n : 0), 0) + (f.making?.def === id ? 1 : 0), 0);
@@ -264,8 +263,8 @@ export class Hud {
   }
 
   /**
-   * The elements in a part of the panel. They are made anew only when the part gets other things to show.
-   * What changes in a match is filled in afterwards.
+   * The elements in a part of the panel. They are made anew only when the part gets other things to show: a click
+   * on a button that is replaced before the finger lifts is lost. What changes in a match is filled in afterwards.
    */
   private fill(id: string, what: string, make: () => HTMLElement[]): Element[] {
     if (this.filled.get(id) !== what) { this.filled.set(id, what); $(id).replaceChildren(...make()); }

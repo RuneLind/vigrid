@@ -59,13 +59,14 @@ b, #speed, .n { font-variant-numeric: tabular-nums; }
 #clock b { min-width: 46px; font-size: 19px; } #clock button { padding: 1px 9px; } #speed { min-width: 28px; color: var(--mute); }
 #clock button.on { background: var(--volt); color: #1a1505; }
 #mini { left: 10px; bottom: 10px; width: 210px; height: 210px; border: 1px solid var(--line2); border-radius: 3px; background: var(--ink); cursor: crosshair; }
+/* The panel grows upwards when a unit has more to say. The buttons lie at the bottom, so they do not move under the finger. */
 #panel { left: 232px; bottom: 10px; max-width: calc(100vw - 252px); display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; min-height: 118px; }
 #panel > div { padding: 10px 12px; } #panel > div + div { border-left: 1px solid var(--line); } #panel > div:empty { display: none; }
 #info { width: 236px; } #info h3 { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.1; } #info p { margin: 3px 0 0; color: var(--mute); line-height: 1.15; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; } .chips button { display: flex; align-items: center; gap: 3px; padding: 1px 7px 1px 2px; } .chips img { width: 24px; }
-#cmds { display: grid; min-width: 186px; grid-template-columns: repeat(2, auto); gap: 4px; align-content: start; } #cmds button { text-align: left; padding: 2px 9px; } #cmds button.on, #build button.on { border-color: var(--volt); color: var(--volt); }
+#cmds { display: grid; min-width: 186px; grid-template-columns: repeat(2, auto); gap: 4px; align-content: end; } #cmds button { text-align: left; padding: 2px 9px; } #cmds button.on, #build button.on { border-color: var(--volt); color: var(--volt); }
 kbd { font: inherit; color: var(--volt); margin-right: 5px; }
-#build { display: grid; grid-template-columns: repeat(auto-fill, 84px); gap: 4px; align-content: start; width: 553px; }
+#build { display: grid; grid-template-columns: repeat(auto-fill, 84px); gap: 4px; align-content: safe end; width: 553px; }
 #build button { position: relative; display: grid; justify-items: center; padding: 3px 2px 2px; line-height: 1.05; font-size: 14px; height: 74px; align-content: start; } #build img { width: 34px; height: 34px; }
 #build small { color: var(--mute); font-size: 13px; } #build kbd { position: absolute; left: 5px; top: 2px; margin: 0; font-size: 14px; } #build .q { position: absolute; right: 5px; top: 1px; font-size: 17px; font-weight: 600; color: var(--ok); }
 #build button.poor small { color: var(--bad); } #build .rep { grid-column: 1 / -1; height: auto; display: block; padding: 3px; }
