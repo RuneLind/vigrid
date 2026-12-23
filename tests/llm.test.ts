@@ -6,9 +6,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import { buildBrief } from "../src/llm/brief.ts";
 import { LlmCommander } from "../src/llm/commander.ts";
 import { parsePlace, sectorCenter, sectorOf } from "../src/llm/places.ts";
-import { parseReply } from "../src/llm/schema.ts";
+import { type LlmReply, parseReply } from "../src/llm/schema.ts";
 import { CELL, DEFS } from "../src/sim/defs.ts";
-import { Sim } from "../src/sim/sim.ts";
+import { Sim, type Unit } from "../src/sim/sim.ts";
 import { apiProvider, cliProvider } from "../server/providers.ts";
 
 const duel = () => new Sim(7, [{ name: "A" }, { name: "B" }]);
@@ -158,33 +158,73 @@ describe("orders", () => {
     }
   });
 
-  test("only orders that really go give their places away, and only when there is no other", () => {
-    const start = () => {
-      const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, e = s.spawn("engineer", 0, b.x + 40, b.z + 40, 1), order = (u: { id: number }, what: string, queue = false) => ({ do: "build" as const, who: `#${u.id}`, what, where: "home", queue });
-      const xs = (u: { orders: unknown[] }) => u.orders.map((o) => (o as { x: number }).x);
-      return { c, b, e, order, xs };
-    };
-    // the commander goes on with its extractors, and then does something else
-    const a = start();
-    a.c.execute({ plan: "", orders: [1, 2, 3].map(() => a.order(a.b, "mex")) });
-    a.c.execute({ plan: "", orders: [a.order(a.e, "mex"), a.order(a.b, "land_factory", true), a.order(a.b, "radar")] });
-    expect([a.e.orders.length, a.b.orders.length, a.c.failed.length]).toEqual([0, 5, 1]);
-    // it leaves one, but there are others
-    const d = start();
-    d.c.execute({ plan: "", orders: [d.order(d.b, "mex")] });
-    d.c.execute({ plan: "", orders: [d.order(d.e, "mex"), { ...d.order(d.b, "mex"), what: "castle" }] });
-    expect([d.c.failed.length, d.e.orders.length, d.xs(d.e)[0] === d.xs(d.b)[0]]).toEqual([1, 1, false]);
+  /** The commander has the three metal spots near home on order, and two engineers have nothing to do. */
+  const handOver = () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, [e, g] = [40, 70].map((d) => s.spawn("engineer", 0, b.x + d, b.z + d, 1)) as [Unit, Unit];
+    const by = (u: Unit | string, what: string, more: object = {}) => ({ do: "build" as const, who: typeof u === "string" ? u : `#${u.id}`, what, where: "home", ...more });
+    const say = (...orders: LlmReply["orders"]) => { c.report(); c.execute({ plan: "", orders }); return [...c.failed]; };
+    const work = (u: Unit) => u.orders.map((o) => (o.t === "build" ? o.def : o.t));
+    expect(say(by(b, "mex"), by(b, "mex"), by(b, "mex"))).toEqual([]);
+    const spots = b.orders.map((o) => (o as { x: number }).x);
+    return { s, c, b, e, g, by, say, work, spots };
+  };
+  const none = (u: Unit | string) => `build mex by ${typeof u === "string" ? u : `#${u.id}`} at home: no room for mex near home beside what is on order`;
+
+  test("a builder's work comes in the order of the reply, also when its place came from another", () => {
+    const { s, b, e, by, say, work } = handOver(), at = s.findPlacement("land_factory", b.x + 90, b.z)!, f = s.spawn("land_factory", 0, at.x, at.z, 1);
+    expect(say(by(e, "mex"), by(e, "solar"), { do: "assist", who: `#${e.id}`, what: `#${f.id}` }, by(b, "radar"))).toEqual([]);
+    expect([work(e), work(b)]).toEqual([["mex", "solar", "repair"], ["radar"]]);
   });
 
-  test("a refused order keeps its reason, and only a lack of room is worth a second try", () => {
-    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, bare = [..."ABCDEFGHIJKLMNOP"].flatMap((l) => Array.from({ length: 16 }, (_, i) => `${l}${i + 1}`)).find((q) => { const m = sectorCenter(q)!; return !s.findPlacement("mex", m.x, m.z, 260); })!;
-    // the second line takes the only idle builder
-    c.execute({ plan: "", orders: [{ do: "build", who: "idle", what: "mex", where: bare }, { do: "build", who: "idle", what: "solar", where: "home" }] });
-    expect(c.failed).toEqual([`build mex by idle at ${bare}: no room for mex near ${bare}`]);
-    // nobody was idle when it was asked
-    c.report();
-    c.execute({ plan: "", orders: [{ do: "build", who: "idle", what: "radar", where: "home" }, { do: "stop", who: "commander" }] });
-    expect([b.orders, c.failed]).toEqual([[], [`build radar by idle at home: nobody matches "idle"`]]);
+  test("who is told to stop stops, and gets no work that was meant for another", () => {
+    const x = handOver();
+    expect(x.say(x.by(x.e, "mex"), x.by(x.b, "radar"), { do: "stop", who: `#${x.e.id}` })).toEqual([]);
+    expect([x.work(x.e), x.work(x.b)]).toEqual([[], ["radar"]]);
+    const y = handOver();
+    expect(y.say(y.by("idle", "mex"), { do: "stop", who: "commander" })).toEqual([]);
+    expect([y.work(y.e), y.work(y.g), y.work(y.b)]).toEqual([["mex"], ["mex"], []]);
+  });
+
+  test("places go from one builder to the next through a whole reply", () => {
+    const { s, b, e, g, by, say, work } = handOver(), far = s.map.spots.map((p) => sectorOf(p.x, p.z)).find((q) => { const m = sectorCenter(q)!; return Math.hypot(m.x - b.x, m.z - b.z) > 700; })!;
+    const near = s.map.spots.filter((p) => { const m = sectorCenter(far)!; return Math.hypot(p.x - m.x, p.z - m.z) <= 260; }).length;
+    expect(say(...Array.from({ length: near }, () => by(g, "mex", { where: far })))).toEqual([]);
+    expect(say(by(e, "mex"), by(b, "mex", { where: far }), by(g, "radar", { where: far }))).toEqual([]);
+    expect([work(e), work(b), work(g)]).toEqual([["mex"], ["mex"], ["radar"]]);
+  });
+
+  test("only builders that get other work give their places away, and only when there is no other place", () => {
+    // it goes on with its extractors, and then does something else
+    const a = handOver();
+    expect(a.say(a.by(a.e, "mex"), a.by(a.b, "land_factory", { queue: true }), a.by(a.b, "radar"))).toEqual([none(a.e)]);
+    expect([a.work(a.e), a.work(a.b)]).toEqual([[], ["mex", "mex", "mex", "land_factory", "radar"]]);
+    // it got other work before this line
+    const d = handOver();
+    expect(d.say(d.by(d.b, "mex"), d.by(d.b, "mex"), d.by(d.b, "mex"), d.by(d.e, "mex"))).toEqual([none(d.e)]);
+    // it leaves one spot, but there are others
+    const f = handOver();
+    f.say({ do: "stop", who: "commander" }, f.by(f.b, "mex"));
+    expect(f.say(f.by(f.e, "mex"), f.by(f.b, "castle")).length).toBe(1);
+    expect([f.work(f.b), (f.e.orders[0] as { x: number }).x === (f.b.orders[0] as { x: number }).x]).toEqual([["mex"], false]);
+  });
+
+  test("a builder whose places went to others does not keep them when its own order fails", () => {
+    const stopped = (u: Unit) => `#${u.id}: stopped, because its places went to others and its new order failed`;
+    const a = handOver();
+    expect(a.say(a.by(a.e, "mex"), a.by(a.b, "castle"))).toEqual([`build castle by #${a.b.id} at home: no structure called "castle"`, stopped(a.b)]);
+    expect([a.work(a.e), a.work(a.b), a.spots.includes((a.e.orders[0] as { x: number }).x)]).toEqual([["mex"], [], true]);
+    // others whose new order fails keep what they had
+    const f = handOver();
+    f.say(f.by(f.g, "solar"));
+    expect(f.say(f.by(f.e, "mex"), f.by(f.g, "castle"), f.by(f.b, "radar"))).toEqual([`build castle by #${f.g.id} at home: no structure called "castle"`]);
+    expect([f.work(f.e), f.work(f.g), f.work(f.b)]).toEqual([["mex"], ["solar"], ["radar"]]);
+    // nor when it goes on with something else afterwards
+    const d = handOver();
+    expect(d.say(d.by(d.e, "mex"), d.by(d.b, "castle"), d.by(d.b, "radar", { queue: true })).length).toBe(1);
+    expect([d.work(d.e), d.work(d.b)]).toEqual([["mex"], ["radar"]]);
+    // and the next reply starts afresh
+    expect(d.say(d.by(d.e, "solar", { queue: true }))).toEqual([]);
+    expect([d.work(d.e), d.work(d.b)]).toEqual([["mex", "solar"], ["radar"]]);
   });
 
   test("a metal spot is not ordered twice by mistake, and the model hears why", () => {
