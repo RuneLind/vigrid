@@ -309,3 +309,102 @@ describe("orders", () => {
     expect(fresh()).toBe(5);
   });
 });
+
+describe("the way around", () => {
+  /** Open ground with a wall across the middle, from one z to another. */
+  const wall = (z0: number, z1: number) => {
+    const s = duel(), t = s.nav.terrain;
+    t.fill(0);
+    for (let r = Math.floor(z0 / CELL); r < z1 / CELL; r++) t[r * COLS + 64] = 1;
+    for (const p of s.players) Object.assign(p, { metal: 1000, energy: 1000 });
+    return s;
+  };
+  const x = 64.5 * CELL, z = 1024; // the middle of the wall
+
+  test("a move goes on while the way gets shorter, also when the goal gets farther off", () => {
+    // the goal is right behind the wall; then a slow one with so far to go that it walks away from its goal for more than 25 seconds
+    for (const [id, off, half] of [["tank", 40, 200], ["scout", 40, 400], ["jotun", 200, 900]] as const) {
+      const s = wall(z - half, z + half), u = s.spawn(id, 0, x - off, z, 1), to = { x: x + off, z };
+      s.issue(0, { c: "order", units: [u.id], order: { t: "move", ...to } });
+      expect([id, until(s, () => !u.orders.length)]).toEqual([id, true]);
+      expect(Math.hypot(u.x - to.x, u.z - to.z)).toBeLessThan(6);
+    }
+  });
+
+  test("a builder walks around to its site instead of stopping out of reach", () => {
+    const s = wall(z - 200, z + 200), e = s.spawn("engineer", 0, x - 70, z, 1), at = s.snap("solar", x + 80, z), solar = () => s.units.some((u) => u.def.id === "solar" && u.progress >= 1);
+    expect(s.issue(0, { c: "order", units: [e.id], order: { t: "build", def: "solar", ...at } })).toBeNull();
+    expect(until(s, solar)).toBe(true);
+    // and through a crowd that stands in the way
+    const t = wall(0, 0), b = t.spawn("engineer", 0, x - 300, z, 1);
+    for (let i = 0; i < 60; i++) { const a = (i / 30) * Math.PI * 2, r = i < 30 ? 105 : 122; t.spawn("tank", 0, at.x + Math.cos(a) * r, at.z + Math.sin(a) * r, 1); }
+    t.issue(0, { c: "order", units: [b.id], order: { t: "build", def: "solar", ...at } });
+    expect(until(t, () => t.units.some((u) => u.def.id === "solar"))).toBe(true);
+  });
+
+  test("a builder that cannot get to a site goes on to the next order, and is idle after the last", () => {
+    const s = wall(0, WORLD), e = s.spawn("engineer", 0, x - 200, z, 1), far = s.snap("solar", x + 200, z), near = s.snap("solar", x - 200, z + 160);
+    s.issue(0, { c: "order", units: [e.id], order: { t: "build", def: "solar", ...far } });
+    s.issue(0, { c: "order", units: [e.id], order: { t: "build", def: "solar", ...near }, queue: true });
+    expect(until(s, () => !e.orders.length)).toBe(true);
+    expect(s.units.filter((u) => u.def.id === "solar").map((u) => [u.x, u.z, u.progress])).toEqual([[near.x, near.z, 1]]);
+  });
+
+  test("a move to a point in a lake ends at the shore, and the next order starts", () => {
+    for (const [seed, id, from, to] of [[8, "flak", [545, 1522], [936, 953]], [39, "engineer", [1175, 835], [1679, 115]], [44, "engineer", [643, 1964], [1121, 122]]] as const) {
+      const s = new Sim(seed, [{ name: "A" }, { name: "B" }]), u = s.spawn(id, 0, from[0], from[1], 1);
+      s.commander(1)!.hp = s.commander(1)!.reload = 1e9; // it only looks on
+      expect(s.nav.blockedAt(to[0], to[1])).toBe(true);
+      s.issue(0, { c: "order", units: [u.id], order: { t: "move", x: to[0], z: to[1] } });
+      s.issue(0, { c: "order", units: [u.id], order: { t: "move", x: from[0], z: from[1] }, queue: true });
+      expect([seed, id, until(s, () => !u.orders.length)]).toEqual([seed, id, true]);
+      expect(Math.hypot(u.x - from[0], u.z - from[1])).toBeLessThan(10);
+    }
+  });
+
+  test("a new goal does not count as going nowhere because the last one was nearer", () => {
+    const s = wall(z - 200, z + 200), u = s.spawn("jotun", 0, x - 40, z, 1), go = (dx: number, dz: number) => s.issue(0, { c: "order", units: [u.id], order: { t: "move", x: x + dx, z: z + dz } });
+    go(40, 0);
+    run(s, 1);
+    expect(Math.abs(u.way - 500)).toBeLessThan(80); // about 200 along the wall, 80 across and 200 back
+    expect(until(s, () => u.lastWay > 0 && u.lastWay < 300)).toBe(true);
+    go(40, -150); // farther along behind the wall
+    let most = 0;
+    for (let i = 0; i < 11; i++) { s.step(); most = Math.max(most, u.stuck); }
+    expect([u.lastWay > 0, most]).toEqual([true, 0]);
+  });
+
+  test("a crowd still settles around a full goal", () => {
+    // 60 tanks sent one by one to the very same place, in the open and behind a wall
+    for (const half of [0, 200]) {
+      const s = wall(z - half, z + half), us = Array.from({ length: 60 }, (_, i) => s.spawn("tank", 0, x - 90 - (i % 10) * 18, z + (Math.floor(i / 10) - 3) * 18, 1)), to = { x: x + 120, z };
+      for (const u of us) s.issue(0, { c: "order", units: [u.id], order: { t: "move", ...to } });
+      expect([half, until(s, () => us.every((u) => !u.orders.length), 350)]).toEqual([half, true]);
+      for (const u of us) expect(Math.hypot(u.x - to.x, u.z - to.z)).toBeLessThan(130);
+    }
+  });
+});
+
+describe("the script's builders", () => {
+  test("a builder that helps a factory gets other work in time", () => {
+    const s = duel(), b = boss(s), ai = new SkirmishAI(s, 0, "normal"), at = s.findPlacement("land_factory", b.x + 90, b.z)!, f = s.spawn("land_factory", 0, at.x, at.z, 1), rich = () => Object.assign(s.players[0]!, { metal: 900, energy: 900 });
+    s.nav.setOccupied((f.cells = s["footprint"]("land_factory", at.x, at.z)!), f.id);
+    s.issue(0, { c: "produce", factory: f.id, def: "tank", count: 50 });
+    s.issue(0, { c: "order", units: [b.id], order: { t: "repair", target: f.id } });
+    expect(until(s, () => { rich(); ai.tick(); return b.orders[0]?.t === "build"; }, 700)).toBe(true);
+  });
+
+  test("no builder stays with a factory for the rest of the match", () => {
+    // a little longer than the script's own limit, because nobody is sent anywhere while metal or energy is short
+    for (const [level, most] of [["normal", 1200], ["hard", 2700]] as const) {
+      const s = duel(3), ai = [0, 1].map((p) => new SkirmishAI(s, p, level)), since = new Map<Order, number>();
+      let longest = 0, helped = 0;
+      while (!s.over && s.tick < 6000) {
+        ai.forEach((a) => a.tick()); s.step(); s.fx.length = 0;
+        for (const u of s.units) { const o = u.orders[0]; if (o?.t !== "repair") continue; if (!since.has(o)) { since.set(o, s.tick); helped++; } longest = Math.max(longest, s.tick - since.get(o)!); }
+      }
+      expect(helped).toBeGreaterThan(5);
+      expect([level, longest <= most, longest >= 600]).toEqual([level, true, true]); // nor is it called away at once
+    }
+  }, 30000);
+});

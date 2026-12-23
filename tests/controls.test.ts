@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Scene3D } from "../src/render/scene.ts";
-import { DEFS, type DefId } from "../src/sim/defs.ts";
+import { CELL, DEFS, type DefId } from "../src/sim/defs.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { MAX_ORDERS, Sim, type Unit } from "../src/sim/sim.ts";
 
@@ -404,5 +404,27 @@ describe("what one hears", () => {
     expect(says(1)).toEqual([["refused"], []]);
     h.click({ x: b.x, z: b.z + 100 });
     expect(h.heard()).toEqual(["refused"]);
+  });
+});
+
+describe("placing a row", () => {
+  test("letting go orders every building the preview shows", async () => {
+    const { s, e } = setup(), step = (DEFS.solar.size + 1) * CELL, room = (x: number, z: number, i: number, k: number) => { const p = s.snap("solar", x + i * step, z + k * step); return s.canPlace("solar", p.x, p.z) ? p : null; };
+    // a place near the builder with room for four to the east and to the south
+    const from = [...Array(900).keys()].map((n) => ({ x: e.x - 240 + (n % 30) * 16, z: e.z - 240 + Math.floor(n / 30) * 16 })).find((p) => [0, 1, 2, 3].every((i) => room(p.x, p.z, i, 0) && room(p.x, p.z, 0, i)))!;
+    for (const [i, k] of [[1, 0], [0, 1]] as const) for (const shiftKey of [false, true]) {
+      const h = await hands(s, [e]), row = [0, 1, 2, 3].map((n) => room(from.x, from.z, n * i, n * k)!);
+      e.orders = [{ t: "move", x: 500, z: 500 }];
+      h.c.startPlace("solar");
+      h.hold(from, 0);
+      h.pull([{ x: from.x + i * step * 1.5, z: from.z + k * step * 1.5 }, { x: from.x + i * step * 3.2, z: from.z + k * step * 3.2 }]);
+      h.c.update(0);
+      expect(h.c.overlay.place!.at).toEqual(row);
+      h.drop(row[3]!, { button: 0, shiftKey });
+      // the row replaces what the builder was doing, unless Shift is held
+      expect(e.orders).toEqual([...(shiftKey ? [{ t: "move", x: 500, z: 500 } as const] : []), ...row.map((p) => ({ t: "build", def: "solar", ...p }) as const)]);
+      expect([h.heard(), h.c.overlay.place === null]).toEqual([["select", "place"], !shiftKey]);
+      h.c.dispose();
+    }
   });
 });

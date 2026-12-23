@@ -1,11 +1,15 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import { buildBrief } from "../src/llm/brief.ts";
 import { LlmCommander } from "../src/llm/commander.ts";
 import { parsePlace, sectorCenter, sectorOf } from "../src/llm/places.ts";
-import { parseReply } from "../src/llm/schema.ts";
-import { Sim } from "../src/sim/sim.ts";
-import { apiProvider } from "../server/providers.ts";
+import { type LlmReply, parseReply } from "../src/llm/schema.ts";
+import { CELL, DEFS } from "../src/sim/defs.ts";
+import { Sim, type Unit } from "../src/sim/sim.ts";
+import { apiProvider, cliProvider } from "../server/providers.ts";
 
 const duel = () => new Sim(7, [{ name: "A" }, { name: "B" }]);
 
@@ -20,6 +24,22 @@ describe("places", () => {
     expect(parsePlace(s, 0, "nowhere")).toBeNull();
     expect(parsePlace(s, 0, `#${s.commander(0)!.id}`)).not.toBeNull();
     expect(parsePlace(s, 0, `#${s.commander(1)!.id}`)).toBeNull(); // hidden in the fog
+  });
+
+  test("a capital M is a sector, a small m a metal spot, as in the report", () => {
+    const s = duel(), spots = s.map.spots.length;
+    expect(spots).toBeGreaterThan(16);
+    for (let n = 1; n <= 16; n++) {
+      expect(parsePlace(s, 0, `M${n}`)).toEqual(sectorCenter(`M${n}`));
+      expect(parsePlace(s, 0, `m${n}`)).toEqual({ x: s.map.spots[n - 1]!.x, z: s.map.spots[n - 1]!.z });
+    }
+    // no row 17, so this can only be the spot
+    expect(parsePlace(s, 0, "M17")).toEqual({ x: s.map.spots[16]!.x, z: s.map.spots[16]!.z });
+    expect(parsePlace(s, 0, `m${spots + 1}`)).toBeNull();
+    const c = new LlmCommander(s, 0), b = s.commander(0)!, m7 = sectorCenter("M7")!;
+    c.execute({ plan: "", orders: [{ do: "move", who: `#${b.id}`, where: "M7" }] });
+    expect(b.orders).toMatchObject([{ t: "move", ...m7 }]);
+    expect(buildBrief(s, 0, "")).toContain("M7 is a sector, m7 a metal spot");
   });
 });
 
@@ -88,6 +108,191 @@ describe("orders", () => {
     expect(t.orders.length).toBe(1);
   });
 
+  test("every building gets a place of its own", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, put = (dx: number) => { const p = s.findPlacement("radar", b.x + dx, b.z + 90)!; return s.spawn("engineer", 0, p.x, p.z, 1); }, [e, f] = [put(0), put(40)];
+    const build = (who: string, what: string, count?: number, queue?: boolean, where = "home") => ({ do: "build" as const, who, what, where, count, queue }), id = (u: { id: number }) => `#${u.id}`;
+    const places = () => [...new Set([b, e, f].flatMap((u) => u.orders.flatMap((o) => (o.t === "build" ? [`${o.def} ${o.x},${o.z}`] : []))))];
+    s.players[0]!.metal = s.players[0]!.energy = 1000;
+    // three from one order, one from another builder in the same reply, and one in the next reply
+    c.execute({ plan: "", orders: [build(id(b), "solar", 3), build(id(e), "solar")] });
+    c.execute({ plan: "", orders: [build(id(f), "land_factory")] });
+    expect([places().length, c.failed]).toEqual([5, []]);
+    // with room to walk between them
+    const solar = places().filter((p) => p.startsWith("solar")).map((p) => p.slice(6).split(",").map(Number) as [number, number]);
+    for (const p of solar) for (const q of solar) if (p !== q) expect(Math.max(Math.abs(p[0] - q[0]), Math.abs(p[1] - q[1]))).toBeGreaterThanOrEqual((DEFS.solar.size + 1) * CELL);
+    // a new order for the same builder replaces the old one, so its place is free again
+    const was = places().at(-1);
+    c.execute({ plan: "", orders: [build(id(f), "land_factory")] });
+    expect(places().at(-1)).toBe(was!);
+    c.execute({ plan: "", orders: [build(id(f), "land_factory", 1, true)] });
+    expect(places().length).toBe(6);
+    // builders named in one order share the work
+    c.execute({ plan: "", orders: [build(`${id(e)},${id(f)}`, "silo")] });
+    expect([e.orders.length, f.orders.length, places().filter((p) => p.startsWith("silo")).length]).toEqual([1, 1, 1]);
+    // and they all get built
+    c.execute({ plan: "", orders: [build(id(e), "solar"), build(id(f), "radar")] });
+    expect(places().length).toBe(5);
+    for (let i = 0; i < 1500 && places().length; i++) { s.players[0]!.metal = s.players[0]!.energy = 1000; s.step(); }
+    expect(["solar", "radar", "silo"].map((d) => s.units.filter((u) => u.owner === 0 && u.def.id === d && u.progress >= 1).length)).toEqual([4, 1, 0]);
+  });
+
+  test("two extractors near one place go to two metal spots", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, e = s.spawn("engineer", 0, b.x + 40, b.z + 40, 1), at = (u: { orders: object[] }) => u.orders.map((o) => (o as { x: number }).x);
+    c.execute({ plan: "", orders: [b, e].map((u) => ({ do: "build" as const, who: `#${u.id}`, what: "mex", where: "home" })) });
+    expect([at(b).length, at(e).length, at(b)[0] !== at(e)[0]]).toEqual([1, 1, true]);
+    // a spot asked for by name is that spot, also for two
+    c.execute({ plan: "", orders: [b, e].map((u) => ({ do: "build" as const, who: `#${u.id}`, what: "mex", where: "m2" })) });
+    expect([at(b), at(e)]).toEqual([[s.map.spots[1]!.x], [s.map.spots[1]!.x]]);
+  });
+
+  /** The commander has the three metal spots near home on order, and two engineers have nothing to do. */
+  const handOver = () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, [e, g] = [40, 70].map((d) => s.spawn("engineer", 0, b.x + d, b.z + d, 1)) as [Unit, Unit];
+    const by = (u: Unit | string, what: string, more: object = {}) => ({ do: "build" as const, who: typeof u === "string" ? u : `#${u.id}`, what, where: "home", ...more });
+    const say = (...orders: LlmReply["orders"]) => { c.report(); c.execute({ plan: "", orders }); return [...c.failed]; };
+    const work = (u: Unit) => u.orders.map((o) => (o.t === "build" ? o.def : o.t));
+    expect(say(by(b, "mex"), by(b, "mex"), by(b, "mex"))).toEqual([]);
+    const spots = b.orders.map((o) => (o as { x: number }).x);
+    return { s, c, b, e, g, by, say, work, spots };
+  };
+
+  test("places on order go to another builder once theirs has something else to do", () => {
+    const { b, e, by, say, work, spots } = handOver(), extractors = [1, 2, 3].map(() => by(e, "mex"));
+    // the engineer first: the commander still has them, and the model hears why
+    expect(say(...extractors, by(b, "radar"))).toEqual(Array(3).fill(`build mex by #${e.id} at home: no room for mex near home beside what is on order`));
+    expect([work(e), work(b)]).toEqual([[], ["radar"]]);
+    // they are free now
+    expect(say(...extractors)).toEqual([]);
+    expect(e.orders.map((o) => (o as { x: number }).x).sort()).toEqual(spots.sort());
+    // the right way round it takes one reply
+    expect(say(by(e, "solar"), ...[1, 2, 3].map(() => by(b, "mex")))).toEqual([]);
+    expect([work(e), work(b)]).toEqual([["solar"], ["mex", "mex", "mex"]]);
+    // more work for the same builder does not free them
+    expect(say(by(b, "land_factory", { queue: true }), by(e, "mex")).length).toBe(1);
+  });
+
+  test("a metal spot is not ordered twice by mistake, and the model hears why", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, e = s.spawn("engineer", 0, b.x + 40, b.z + 40, 1), mex = (u: { id: number }, where: string, queue = false) => ({ do: "build" as const, who: `#${u.id}`, what: "mex", where, queue });
+    // the nearest spot, and then the same one by name
+    c.execute({ plan: "", orders: [mex(b, "home")] });
+    const at = b.orders[0] as { x: number; z: number }, id = s.spotAt(at.x, at.z, 1)!.id;
+    c.execute({ plan: "", orders: [mex(b, "home"), mex(b, id)] });
+    expect([b.orders.length, c.failed]).toEqual([1, [`build mex by #${b.id} at ${id}: ${id} is already on order`]]);
+    // but it may be told the same again
+    c.report();
+    c.execute({ plan: "", orders: [mex(b, id)] });
+    expect([b.orders.length, c.failed]).toEqual([1, []]);
+    // all spots near home are on order: that is not the same as no spots
+    c.report();
+    c.execute({ plan: "", orders: Array.from({ length: 12 }, () => mex(b, "home")) });
+    expect(b.orders.length).toBeGreaterThan(1);
+    c.report();
+    c.execute({ plan: "", orders: [mex(e, "home")] });
+    expect(c.failed).toEqual([`build mex by #${e.id} at home: no room for mex near home beside what is on order`]);
+    c.report();
+    const bare = [..."ABCDEFGHIJKLMNOP"].flatMap((l) => Array.from({ length: 16 }, (_, i) => `${l}${i + 1}`)).find((q) => { const m = sectorCenter(q)!; return !s.findPlacement("mex", m.x, m.z, 260); })!;
+    c.execute({ plan: "", orders: [mex(e, bare)] });
+    expect(c.failed).toEqual([`build mex by #${e.id} at ${bare}: no room for mex near ${bare}`]);
+  });
+
+  test("a metal spot asked for by name goes to each builder once", () => {
+    const { s, b, e, say, by, work } = handOver(), id = s.spotAt(...(({ x, z }) => [x, z] as const)(b.orders[0] as { x: number; z: number }), 1)!.id, both = `#${b.id},#${e.id}`;
+    // the commander has it, the engineer does not
+    expect(say(by(both, "mex", { where: id, queue: true }))).toEqual([]);
+    expect([work(b), work(e)]).toEqual([["mex", "mex", "mex"], ["mex"]]);
+    expect(say(by(both, "mex", { where: id, queue: true }))).toEqual([`build mex by ${both} at ${id}: ${id} is already on order`]);
+    // the same within one reply
+    expect(say(by(b, "mex", { where: id }), by(both, "mex", { where: id }))).toEqual([]);
+    expect([work(b), work(e)]).toEqual([["mex"], ["mex"]]);
+    // one builder, several spots by name
+    const names = s.map.spots.slice(0, 4).map((p) => p.id);
+    expect(say(...names.map((where) => by(e, "mex", { where })))).toEqual([]);
+    expect(e.orders.map((o) => s.spotAt((o as { x: number }).x, (o as { z: number }).z, 1)!.id)).toEqual(names);
+  });
+
+  test("two lines for extractors, in every combination, against the rules written out", () => {
+    const { s, c, b, e } = handOver(), home = s.map.starts[0]!, near = s.map.spots.filter((p) => Math.hypot(p.x - home.x, p.z - home.z) <= 260).sort((p, q) => Math.hypot(p.x - home.x, p.z - home.z) - Math.hypot(q.x - home.x, q.z - home.z)).map((p) => p.id);
+    const list = (u: Unit) => u.orders.map((o) => s.spotAt((o as { x: number }).x, (o as { z: number }).z, 1)!.id), put = (u: Unit, ids: string[]) => { u.orders = ids.map((id) => { const p = s.map.spots.find((q) => q.id === id)!; return { t: "build", def: "mex", x: p.x, z: p.z }; }); };
+    const lines = [[b], [e], [b, e]].flatMap((us) => ["home", near[0]!, near[1]!].flatMap((where) => [false, true].map((queue) => ({ us, where, queue }))));
+    expect([near.length, lines.length]).toEqual([3, 18]);
+    let refused = 0;
+    for (const had of [[], near.slice(0, 1), near.slice(0, 2), near]) for (const one of lines) for (const two of lines) {
+      put(b, had); put(e, []);
+      const want = new Map([[b, [...had]], [e, [] as string[]]]), counted = new Set<Unit>(), told: string[] = [];
+      for (const { us, where, queue } of [one, two]) {
+        const drops = (u: Unit) => !queue && !counted.has(u), what = `build mex by ${us.map((u) => `#${u.id}`).join()} at ${where}: `;
+        // a near one keeps clear of all that stays on order; one by name goes to those who do not have it
+        const stays = [...want].flatMap(([u, ids]) => (us.includes(u) && drops(u) ? [] : ids)), spot = where === "home" ? near.find((id) => !stays.includes(id)) : where;
+        const get = us.filter((u) => spot && (drops(u) || !want.get(u)!.includes(spot)));
+        if (!spot) told.push(`${what}no room for mex near home beside what is on order`); else if (!get.length) told.push(`${what}${spot} is already on order`);
+        for (const u of get) want.set(u, [...(drops(u) ? [] : want.get(u)!), spot!]);
+        if (spot) for (const u of us) counted.add(u);
+      }
+      c.report();
+      c.execute({ plan: "", orders: [one, two].map(({ us, where, queue }) => ({ do: "build" as const, who: us.map((u) => `#${u.id}`).join(), what: "mex", where, queue })) });
+      expect([had, one.where, one.queue, two.where, two.queue, list(b), list(e), c.failed]).toEqual([had, one.where, one.queue, two.where, two.queue, want.get(b)!, want.get(e)!, told]);
+      refused += told.length;
+    }
+    expect(refused).toBeGreaterThan(100);
+  });
+
+  test("another side's orders do not show in a refusal", () => {
+    const { s, e, by, say, work } = handOver(), foe = s.commander(1)!;
+    foe.orders = s.map.spots.map((p) => ({ t: "build", def: "mex", x: p.x, z: p.z }));
+    s.commander(0)!.orders = [];
+    expect(say(by(e, "mex"), by(e, "mex", { where: s.map.spots[0]!.id }))).toEqual([]);
+    expect(work(e)).toEqual(["mex", "mex"]);
+  });
+
+  test("a spot that already has your extractor is not left for another", () => {
+    const s = new Sim(2, [{ name: "A" }, { name: "B" }]), c = new LlmCommander(s, 0), b = s.commander(0)!, mid = sectorCenter("F7")!, spot = s.spotAt(mid.x, mid.z, 24)!, e = s.spawn("engineer", 0, spot.x + 60, spot.z, 1);
+    const say = (where: string) => { c.report(); c.execute({ plan: "", orders: [{ do: "build", who: `#${e.id}`, what: "mex", where }] }); return [...c.failed]; };
+    expect(say("F7")).toEqual([]);
+    for (let i = 0; i < 600 && s.spotOwner(spot.id) !== 0; i++) s.step();
+    expect([s.spotOwner(spot.id), e.orders.length]).toEqual([0, 1]);
+    for (const where of ["F7", spot.id]) expect(say(where)).toEqual([`build mex by #${e.id} at ${where}: ${spot.id} already has your extractor`]);
+    expect([e.orders.length, b.orders.length]).toEqual([1, 0]);
+  });
+
+  test("a reply cannot ask for more than six buildings, or one extractor, in a line", () => {
+    const { b, e, by, say } = handOver();
+    say({ do: "stop", who: `#${b.id}` }, by(e, "solar", { count: 9 }), by(b, "mex", { count: 9 }));
+    expect([e.orders.length, b.orders.length]).toEqual([6, 1]);
+  });
+
+  test("a big order hears how many fit beside what is on order", () => {
+    const s = new Sim(1, [{ name: "A" }, { name: "B" }]), c = new LlmCommander(s, 0), b = s.commander(0)!, e = s.spawn("engineer", 0, b.x + 40, b.z + 40, 1), order = (u: Unit, what: string, count = 1) => ({ do: "build" as const, who: `#${u.id}`, what, where: "home", count });
+    c.execute({ plan: "", orders: [order(b, "land_factory", 4)] });
+    expect([b.orders.length, c.failed]).toEqual([4, []]);
+    c.execute({ plan: "", orders: [order(e, "land_factory", 6)] });
+    expect([e.orders.length, c.failed]).toEqual([3, [`build 6 land_factory by #${e.id} at home: room for only 3 of 6 beside what is on order`]]);
+    c.report();
+    c.execute({ plan: "", orders: [order(b, "radar"), order(e, "land_factory", 6)] });
+    expect([e.orders.length, c.failed]).toEqual([6, []]);
+  });
+
+  test("a reply has at most 24 orders, and the log lists the accepted ones", () => {
+    const { b, c, by } = handOver();
+    expect(c.execute({ plan: "", orders: [by(b, "castle"), ...Array.from({ length: 30 }, () => ({ do: "stop" as const, who: "commander" }))] })).toEqual(Array(23).fill("stop by commander"));
+  });
+
+  test("a sector with a metal spot in the middle is still a sector", () => {
+    const s = new Sim(2, [{ name: "A" }, { name: "B" }]), c = new LlmCommander(s, 0), b = s.commander(0)!, mid = sectorCenter("F7")!, spot = s.spotAt(mid.x, mid.z, 24)!, us = [40, 70].map((d) => s.spawn("engineer", 0, b.x + d, b.z + d, 1));
+    const put = (where: string) => { c.execute({ plan: "", orders: us.map((u) => ({ do: "build" as const, who: `#${u.id}`, what: "mex", where })) }); return us.map((u) => s.spotAt((u.orders[0] as { x: number }).x, (u.orders[0] as { z: number }).z, 1)!.id); };
+    const [one, two] = put("F7");
+    expect([one, two !== spot.id]).toEqual([spot.id, true]);
+    expect(put(spot.id)).toEqual([spot.id, spot.id]);
+  });
+
+  test("the model hears when there is not room for all", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, find = s.findPlacement.bind(s);
+    let left = 2;
+    s.findPlacement = (...a) => (left-- > 0 ? find(...a) : null);
+    c.execute({ plan: "", orders: [{ do: "build", who: `#${b.id}`, what: "solar", where: "home", count: 3 }] });
+    expect(b.orders.length).toBe(2);
+    expect(c.report()).toContain("ORDERS THAT FAILED build 3 solar by #1 at home: room for only 2 of 3");
+  });
+
   test("replies are read out of loose text, and one bad order does not sink the rest", () => {
     const r = parseReply('Sure:\n```json\n{"plan":"go","say":null,"orders":[{"do":"attack","who":["#4","#5"],"where":"F7"},{"do":"dance"},{"do":"build","who":3,"what":"mex","where":"m1","count":null}]}\n```');
     expect(r.orders).toEqual([{ do: "attack", who: "#4,#5", where: "F7" }, { do: "build", who: "3", what: "mex", where: "m1" }]);
@@ -111,5 +316,22 @@ describe("Anthropic API provider", () => {
     expect(seen[1].messages.length).toBe(3);
     expect(seen[1].messages[0]).toEqual(seen[0].messages[0]);
     expect(seen[1].messages[2].content).toBe("two");
+  });
+});
+
+describe("Claude Code login", () => {
+  test("no API key reaches the claude command, so a match counts against the plan", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vigrid-test-")), names = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"], was = { ...process.env };
+    // a stand-in that answers with what it was given
+    writeFileSync(join(dir, "claude"), `#!/bin/sh\nwhile read -r line; do echo '{"type":"result","result":"{\\"plan\\":\\"'${names.map((n) => `"\${${n}-none}"`).join("' '")}'\\",\\"orders\\":[]}"}'; done\n`);
+    chmodSync(join(dir, "claude"), 0o755);
+    Object.assign(process.env, { PATH: `${dir}:${was.PATH}` }, Object.fromEntries(names.map((n) => [n, "secret"])));
+    const session = cliProvider.open({ model: "claude-haiku-5-5", effort: "low", system: "" });
+    try { expect((await session.turn("hello")).reply.plan).toBe("none none secret"); } // the last is the login of a plan
+    finally {
+      session.close();
+      for (const n of ["PATH", ...names]) if (was[n] === undefined) delete process.env[n]; else process.env[n] = was[n];
+      rmSync(dir, { recursive: true });
+    }
   });
 });

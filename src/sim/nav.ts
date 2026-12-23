@@ -178,8 +178,8 @@ export class Nav {
     return next;
   }
 
-  /** Point to steer at: the farthest cell down the field that is in plain sight. */
-  waypoint(f: FlowField, x: number, z: number): { x: number; z: number } | null {
+  /** Point to steer at: the farthest cell down the field that is in plain sight. `left`: how far it is from there to the goal, a little more along walls. */
+  waypoint(f: FlowField, x: number, z: number): { x: number; z: number; left: number } | null {
     let i = Nav.cell(x, z);
     if (f.dist[i]! >= INF) return null;
     let best = i;
@@ -191,6 +191,6 @@ export class Nav {
       if (step > 0 && !this.clear(x, z, p.x, p.z)) break;
       best = i;
     }
-    return Nav.center(best);
+    return { ...Nav.center(best), left: (f.dist[best]! / COST[0]!) * CELL };
   }
 }

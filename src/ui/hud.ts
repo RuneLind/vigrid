@@ -1,4 +1,4 @@
-import { DEFS, WORLD, type DefId } from "../sim/defs.ts";
+import { DEF_IDS, DEFS, WORLD, type DefId } from "../sim/defs.ts";
 import { heightAt, type GameMap } from "../sim/map.ts";
 import type { Sim, Unit } from "../sim/sim.ts";
 import { GRID_KEYS, type Controls, type Mode } from "../input/controls.ts";
@@ -38,6 +38,8 @@ const CMDS: { mode: Mode | "stop"; key: string; label: string; ok: (us: Unit[]) 
   { mode: "reclaim", key: "E", label: "Reclaim", ok: (us) => us.some((u) => u.def.build) },
   { mode: "overcharge", key: "D", label: "Overcharge", ok: (us) => us.some((u) => u.def.id === "commander") },
 ];
+/** The factory whose queue the panel shows. */
+const factory = (sel: Unit[]) => sel.find((s) => s.def.build && s.def.cls === "building" && s.progress >= 1);
 const HINTS: Record<Mode, string> = {
   attackMove: "Click where to attack", patrol: "Click patrol points, Shift for several", guard: "Click a friendly unit to guard", repair: "Click a friendly unit, site or factory",
   reclaim: "Click a wreck to turn it into metal", overcharge: "Click an enemy near the commander (500 energy)", move: "Click where to go",
@@ -75,6 +77,7 @@ export class Hud {
   private over = $<HTMLCanvasElement>("over");
   private o2 = this.over.getContext("2d")!;
   private sig = "";
+  private filled = new Map<string, string>();
   private newsAt = 0;
   private slowT = 0;
   private cards: { d: LlmDriver; st: HTMLElement; meta: HTMLElement; talk: HTMLElement; reveal: HTMLInputElement; n: number; shown: boolean }[] = [];
@@ -213,8 +216,8 @@ export class Hud {
     if (!sel.length) { this.sig = ""; return; }
     const one = sel.length === 1 ? sel[0]! : null, mine = sel[0]!.owner === ctl.me, u = one;
     const kinds = new Map<DefId, number>();
-    for (const s of sel) kinds.set(s.def.id, (kinds.get(s.def.id) ?? 0) + 1);
-    const builder = mine ? sel.find((s) => s.def.build && s.def.cls !== "building") : undefined, fac = mine && !builder ? sel.find((s) => s.def.build && s.def.cls === "building" && s.progress >= 1) : undefined;
+    for (const id of DEF_IDS) { const n = sel.filter((s) => s.def.id === id).length; if (n) kinds.set(id, n); } // in a fixed order, so that they do not change places when a unit dies
+    const builder = mine ? sel.find((s) => s.def.build && s.def.cls !== "building") : undefined, fac = mine && !builder ? factory(sel) : undefined;
     const maker = builder ?? fac, pl = mine ? sim.players[ctl.me]! : null;
     const q = (id: DefId) => sel.reduce((n, f) => n + f.queue.reduce((m, e) => m + (e.def === id ? e.n : 0), 0) + (f.making?.def === id ? 1 : 0), 0);
     const live = u ? `${Math.ceil(u.hp)}/${u.def.hp}/${Math.round(u.progress * 100)}/${u.orders[0]?.t ?? ""}${u.orders.length}/${u.making ? Math.round(u.making.progress * 100) : ""}` : "";
@@ -222,30 +225,52 @@ export class Hud {
     if (sig === this.sig) return;
     this.sig = sig;
 
-    const color = TEAM[sel[0]!.owner]!, info = $("info");
+    const color = TEAM[sel[0]!.owner]!;
     if (u) {
       const now = u.progress < 1 ? `Under construction, ${Math.round(u.progress * 100)}%` : u.making ? `Building ${DEFS[u.making.def].name}, ${Math.round(u.making.progress * 100)}%` : u.orders.length ? { move: "Moving", attackMove: "Attacking", patrol: "On patrol", attack: "Attacking", guard: "Guarding", repair: "Repairing or assisting", overcharge: "Overcharging", reclaim: "Reclaiming", build: "Building" }[u.orders[0]!.t] + (u.orders.length > 1 ? `, ${u.orders.length - 1} more queued` : "") : mine && u.def.build ? "Idle" : "";
-      info.replaceChildren(el("h3", { textContent: u.def.name }), el("p", { textContent: u.def.role }), el("p", { textContent: `${Math.ceil(u.hp)} of ${u.def.hp} hit points` }), el("p", { textContent: now }));
+      const [, , hp, does] = this.fill("info", `one ${u.def.id}`, () => [el("h3", { textContent: u.def.name }), el("p", { textContent: u.def.role }), el("p"), el("p")]);
+      hp!.textContent = `${Math.ceil(u.hp)} of ${u.def.hp} hit points`;
+      does!.textContent = now;
     } else {
-      info.replaceChildren(el("h3", { textContent: `${sel.length} selected` }), el("div", { className: "chips" }, ...[...kinds].map(([id, n]) => el("button", { title: `Only ${DEFS[id].name}`, onclick: () => ctl.select(sel.filter((s) => s.def.id === id).map((s) => s.id)) }, el("img", { src: iconUrl(id, color), alt: DEFS[id].name }), String(n)))));
+      const [title, chips] = this.fill("info", `${[...kinds.keys()].join()} ${color}`, () => [el("h3"), el("div", { className: "chips" }, ...[...kinds.keys()].map((id) => el("button", { title: `Only ${DEFS[id].name}`, onclick: () => ctl.select(ctl.selection.filter((s) => s.def.id === id).map((s) => s.id)) }, el("img", { src: iconUrl(id, color), alt: DEFS[id].name }), el("span"))))]);
+      title!.textContent = `${sel.length} selected`;
+      [...kinds.values()].forEach((n, i) => { chips!.children[i]!.lastElementChild!.textContent = String(n); });
     }
-    const mobile = mine ? sel.filter((s) => s.def.cls !== "building") : [];
-    $("cmds").replaceChildren(...(mobile.length ? CMDS.filter((c) => c.ok(mobile)).map((c) => el("button", { className: ctl.mode === c.mode ? "on" : "", onclick: () => (c.mode === "stop" ? ctl.stop() : ctl.setMode(c.mode)) }, el("kbd", { textContent: c.key }), c.label)) : []));
-    const box = $("build");
-    if (!maker) { box.replaceChildren(); return; }
-    const items = maker.def.build!.options.map((id, i) => {
-      const d = DEFS[id], n = fac ? q(id) : 0;
-      const b = el("button", {
-        className: `${p?.def === id ? "on " : ""}${pl!.metal < d.metal * 0.25 ? "poor" : ""}`,
-        title: `${d.name}: ${d.role}\n${d.metal} metal, ${d.energy} energy, ${d.hp} hit points${d.weapon ? `, range ${d.weapon.range}` : ""}${fac ? "\nClick to add, Shift for five, two-finger click to remove" : ""}`,
-        onclick: (e: MouseEvent) => (fac ? ctl.queueUnit(id, e.shiftKey ? 5 : 1) : ctl.startPlace(id)),
-        oncontextmenu: (e: MouseEvent) => { e.preventDefault(); if (fac) ctl.queueUnit(id, e.shiftKey ? -5 : -1); },
-      }, el("kbd", { textContent: GRID_KEYS[i]!.toUpperCase() }), el("img", { src: iconUrl(id, color), alt: "" }), d.name, el("small", { textContent: `${num(d.metal)} · ${num(d.energy)}` }));
-      if (n) b.append(el("span", { className: "q", textContent: String(n) }));
-      return b;
+
+    const mobile = mine ? sel.filter((s) => s.def.cls !== "building") : [], cmds = mobile.length ? CMDS.filter((c) => c.ok(mobile)) : [];
+    const buttons = this.fill("cmds", cmds.map((c) => c.mode).join(), () => cmds.map((c) => el("button", { onclick: () => (c.mode === "stop" ? ctl.stop() : ctl.setMode(c.mode)) }, el("kbd", { textContent: c.key }), c.label)));
+    cmds.forEach((c, i) => buttons[i]!.classList.toggle("on", ctl.mode === c.mode));
+
+    const options = maker?.def.build!.options ?? [];
+    const items = this.fill("build", options.join(), () => [
+      ...options.map((id, i) => {
+        const d = DEFS[id];
+        return el("button", {
+          title: `${d.name}: ${d.role}\n${d.metal} metal, ${d.energy} energy, ${d.hp} hit points${d.weapon ? `, range ${d.weapon.range}` : ""}${fac ? "\nClick to add, Shift for five, two-finger click to remove" : ""}`,
+          onclick: (e: MouseEvent) => (fac ? ctl.queueUnit(id, e.shiftKey ? 5 : 1) : ctl.startPlace(id)),
+          oncontextmenu: (e: MouseEvent) => { e.preventDefault(); if (fac) ctl.queueUnit(id, e.shiftKey ? -5 : -1); },
+        }, el("kbd", { textContent: GRID_KEYS[i]!.toUpperCase() }), el("img", { src: iconUrl(id, color), alt: "" }), d.name, el("small", { textContent: `${num(d.metal)} · ${num(d.energy)}` }), el("span", { className: "q" }));
+      }),
+      ...(fac ? [el("button")] : []),
+    ]);
+    options.forEach((id, i) => {
+      const b = items[i]!, n = fac ? q(id) : 0;
+      b.classList.toggle("on", p?.def === id);
+      b.classList.toggle("poor", pl!.metal < DEFS[id].metal * 0.25);
+      b.lastElementChild!.textContent = n ? String(n) : "";
     });
-    if (fac) items.push(el("button", { className: `rep${fac.repeat ? " on" : ""}`, textContent: fac.repeat ? "Repeating the queue" : "Repeat the queue", onclick: () => { const on = !fac.repeat; for (const s of sel) sim.issue(ctl.me, { c: "repeat", factory: s.id, on }); this.sig = ""; } }));
-    box.replaceChildren(...items);
+    // Repeat alone is a new button when it says something else, so that a slow click never does the opposite
+    const again = !!fac?.repeat, says = again ? "Repeating the queue" : "Repeat the queue", rep = items[options.length];
+    if (rep && rep.textContent !== says) rep.replaceWith(el("button", { className: again ? "rep on" : "rep", textContent: says, onclick: () => { for (const s of ctl.selection) sim.issue(ctl.me, { c: "repeat", factory: s.id, on: !again }); } }));
+  }
+
+  /**
+   * The elements in a part of the panel. They are made anew only when the part gets other things to show: a click
+   * on a button that is replaced before the finger lifts is lost. What changes in a match is filled in afterwards.
+   */
+  private fill(id: string, what: string, make: () => HTMLElement[]): Element[] {
+    if (this.filled.get(id) !== what) { this.filled.set(id, what); $(id).replaceChildren(...make()); }
+    return [...$(id).children];
   }
 
   private news(): void {
