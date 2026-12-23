@@ -7,7 +7,7 @@ import { Sim, type Fx } from "../src/sim/sim.ts";
 const duel = () => { const s = new Sim(7, [{ name: "a" }, { name: "b" }]); s.step(); s.fx.length = 0; return s; };
 const ear = (x: number, z: number, dist = 260): Ear => ({ x, z, dist, wide: dist * 0.7 });
 const hear = (s: Sim, e: Ear, fx: Fx[], viewer = 0): Cue[] => { s.fx = fx; return listen(s, viewer, e, new Rng(1).next.bind(new Rng(1))); };
-const shot = (x: number, z: number, kind: "laser" | "shell" | "arty" | "missile" | "bomb" = "shell", big = 0.72): Fx => ({ k: "muzzle", kind, x, y: 0, z, big });
+const shot = (x: number, z: number, kind: "laser" | "shell" | "arty" | "missile" | "bomb" = "shell", big = 0.72): Fx => ({ k: "muzzle", by: 0, kind, x, y: 0, z, big });
 const boom = (x: number, z: number, big: number): Fx => ({ k: "boom", x, y: 0, z, big });
 
 describe("what is heard", () => {
@@ -22,7 +22,7 @@ describe("what is heard", () => {
     expect(id(shot(b.x, b.z, "missile"))).toEqual(["rocket"]);
     expect(id(shot(b.x, b.z, "bomb"))).toEqual(["bombs"]);
     expect([0.5, 1.3, 2.6, 7].flatMap((big) => id(boom(b.x, b.z, big)))).toEqual(["hit", "blast", "collapse", "doom"]);
-    const beam = (big: number): Fx => ({ k: "beam", owner: 0, x0: b.x, y0: 0, z0: b.z, x1: b.x + 50, y1: 0, z1: b.z, big });
+    const beam = (big: number): Fx => ({ k: "beam", by: 0, owner: 0, x0: b.x, y0: 0, z0: b.z, x1: b.x + 50, y1: 0, z1: b.z, big });
     expect(id(beam(4))).toEqual(["overcharge"]);
     expect(id(beam(0.5))).toEqual([]); // its muzzle is heard already
   });
@@ -64,7 +64,7 @@ describe("what is heard", () => {
 
   test("what the fog hides is not heard, not even close to it", () => {
     expect(s.sees(0, foe)).toBe(false);
-    const there = ear(foe.x, foe.z), fx = () => [shot(foe.x, foe.z), boom(foe.x, foe.z, 7), { k: "beam", owner: 1, x0: foe.x, y0: 0, z0: foe.z, x1: foe.x, y1: 0, z1: foe.z, big: 4 } as Fx];
+    const there = ear(foe.x, foe.z), fx = () => [shot(foe.x, foe.z), boom(foe.x, foe.z, 7), { k: "beam", by: 0, owner: 1, x0: foe.x, y0: 0, z0: foe.z, x1: foe.x, y1: 0, z1: foe.z, big: 4 } as Fx];
     expect(hear(s, there, fx())).toEqual([]);
     expect(hear(s, there, fx(), -1).map((c) => c.id)).toEqual(["cannon", "doom", "overcharge"]); // a spectator hears all
     foe.job = b.job = { id: foe.id } as never;
@@ -75,7 +75,7 @@ describe("what is heard", () => {
   });
 
   test("an overcharge that crosses the edge of the fog is heard at the end one can see", () => {
-    const beam = (from: { x: number; z: number }, to: { x: number; z: number }): Fx => ({ k: "beam", owner: 1, x0: from.x, y0: 0, z0: from.z, x1: to.x, y1: 0, z1: to.z, big: 4 }), out = { x: b.x + 700, z: b.z + 500 }, left = { x: b.x - 90, z: b.z };
+    const beam = (from: { x: number; z: number }, to: { x: number; z: number }): Fx => ({ k: "beam", by: 0, owner: 1, x0: from.x, y0: 0, z0: from.z, x1: to.x, y1: 0, z1: to.z, big: 4 }), out = { x: b.x + 700, z: b.z + 500 }, left = { x: b.x - 90, z: b.z };
     expect([out, left].map((p) => s.sees(0, { owner: -1, ...p }))).toEqual([false, true]);
     const [there] = hear(s, here, [beam(left, left)]);
     expect(there).toMatchObject({ id: "overcharge" });

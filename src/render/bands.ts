@@ -30,13 +30,13 @@ export class Bands {
             vec4 q = projectionMatrix*vec4(v.xy, v.z + uLift, 1.); gl_Position.z = q.z/q.w*gl_Position.w; }`,
         fragmentShader: /* glsl */ `uniform float uTime, uW, uStrength; varying vec2 vUv; varying vec4 vCol;
           void main(){
-            float side = abs(vUv.x), px = fwidth(vUv.x), P = uW*7., s = vUv.y;
+            float side = abs(vUv.x), px = max(1e-4, fwidth(vUv.x)), P = uW*7., s = vUv.y;
             bool line = vCol.a > 3.5, plan = !line && vCol.a > 1.5; float a = line ? vCol.a - 4. : plan ? vCol.a - 2. : vCol.a;
             if (line) { gl_FragColor = vec4(vCol.rgb, (1.-smoothstep(1.-px*1.5, 1., side))*a*uStrength); 
               #include <colorspace_fragment>
               return; }
             float edge = 1.-smoothstep(1.-px*1.5, 1., side), rim = smoothstep(.62, .62+px*1.5, side);
-            float q = fract((s - side*uW)/P + uTime*.55), aa = fwidth((s - side*uW)/P)*1.2;
+            float q = fract((s - side*uW)/P + uTime*.55), aa = max(1e-4, fwidth((s - side*uW)/P)*1.2);
             float arrow = smoothstep(0., aa, q)*(1.-smoothstep(.26, .26+aa, q))*(1.-rim);
             if (plan) { float d = fract((s - side*uW)/(P*.5) + uTime*.55); edge *= smoothstep(0., aa*2., d)*(1.-smoothstep(.56, .56+aa*2., d)); arrow = 0.; }
             vec3 c = mix(vCol.rgb*.62, vCol.rgb*1.15 + .28, arrow);

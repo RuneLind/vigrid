@@ -1,21 +1,29 @@
 import * as THREE from "three";
-import { DEFS, WORLD, type DefId } from "../sim/defs.ts";
-import type { Order, Sim, Unit } from "../sim/sim.ts";
+import { CELL, DEFS, WORLD, type DefId, type UnitDef } from "../sim/defs.ts";
+import type { Order, Sim, Unit, Wreck } from "../sim/sim.ts";
 import { Bands } from "./bands.ts";
 import { StrategicCamera, FOV } from "./camera.ts";
-import { Beams, Particles } from "./fx.ts";
+import { Cover } from "./cover.ts";
+import { Beams, Particles, Shade } from "./fx.ts";
+import { showFight } from "./fight.ts";
+import { Guns } from "./guns.ts";
 import { ICON_BLIP, ICON_SPOT, ICON_WRECK, Sprites, iconIndex, iconSize } from "./icons.ts";
-import { model } from "./models.ts";
+import { unitMaterial } from "./material.ts";
+import { model, solid } from "./models.ts";
 import { Routes, type Plan } from "./routes.ts";
-import { building, inSight } from "./sight.ts";
+import { building, inSight, partInSight } from "./sight.ts";
 import { Terrain, shared } from "./terrain.ts";
+import { Traces } from "./traces.ts";
 
 export const TEAM = ["#3fa9dc", "#ee6234"];
 const teamColor = TEAM.map((c) => new THREE.Color(c));
-const teamBeam = [new THREE.Color("#57c4ff"), new THREE.Color("#ff7a3d")];
 const NANO = new THREE.Color("#7dffb0"), TRACER = new THREE.Color("#ffc46b"), MISSILE = new THREE.Color("#ffe2b0");
 const GREY = new THREE.Color("#8a949b"), SPOT = new THREE.Color("#e7d08c"), WRECK = new THREE.Color("#98a2a8");
 const HP = [new THREE.Color("#e2483a"), new THREE.Color("#e6b13c"), new THREE.Color("#62c466")], PROG = new THREE.Color("#7dffb0");
+
+/** Small parts are drawn when the camera is nearer than this. Icons begin to take over a little further out. */
+const FINE = 560;
+const UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1);
 
 /** What the player interface wants drawn on top of the world this frame. */
 export interface Overlay {
@@ -31,36 +39,19 @@ export interface Overlay {
   next: Order[];
 }
 
-function unitMaterial(): THREE.Material {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0.28 });
-  m.onBeforeCompile = (s) => {
-    s.uniforms.uTime = shared.uTime;
-    s.vertexShader = s.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute vec2 info; attribute vec3 iTeam; attribute vec4 iInfo; varying vec2 vInfo; varying vec3 vTeam; varying vec4 vInst; varying float vY;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvInfo = info; vTeam = iTeam; vInst = iInfo; vY = position.y;");
-    s.fragmentShader = s.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform float uTime; varying vec2 vInfo; varying vec3 vTeam; varying vec4 vInst; varying float vY;")
-      .replace("#include <color_fragment>", /* glsl */ `#include <color_fragment>
-        diffuseColor.rgb = mix(diffuseColor.rgb, vTeam*.8, vInfo.x);
-        float cut = vInst.x*vInst.z*1.08, over = vY - cut; bool holo = vInst.x < 1. && over > 0.;
-        if (holo && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y)*2., 4.) > .5) discard;
-        if (vInst.w > .5) { float g = dot(diffuseColor.rgb, vec3(.33)); diffuseColor.rgb = mix(vec3(g), diffuseColor.rgb, .35)*.55; }`)
-      .replace("#include <emissivemap_fragment>", /* glsl */ `
-        totalEmissiveRadiance += (vInfo.x > .5 ? vTeam : diffuseColor.rgb)*vInfo.y*(vInst.w > .5 || vInst.x < 1. ? .1 : 1.);
-        totalEmissiveRadiance += vec3(1.,.75,.55)*vInst.y*.55;
-        if (holo) { diffuseColor.rgb *= .15; totalEmissiveRadiance = vec3(.05,.26,.15)*(.65+.35*sin(vY*1.4-uTime*7.)); }
-        else if (vInst.x < 1.) totalEmissiveRadiance += vec3(.12,.5,.3)*smoothstep(1.2,0.,-over)*step(.06, vInst.x);`);
-  };
-  return m;
-}
-
 /** Every instance of one model part, drawn in a single call. */
-class Batch {
+export class Batch {
   mesh: THREE.InstancedMesh;
   private team!: THREE.InstancedBufferAttribute;
   private info!: THREE.InstancedBufferAttribute;
   n = 0;
-  constructor(private geo: THREE.BufferGeometry, private mat: THREE.Material, private scene: THREE.Scene, private shadow: boolean, private cap = 32) { this.mesh = this.alloc(); }
+  /** The lowest and the highest point of the model. */
+  private low: number; private top: number;
+  constructor(private geo: THREE.BufferGeometry, private mat: THREE.Material, private scene: THREE.Scene, private shadow: boolean, private cap = 32) {
+    geo.computeBoundingBox();
+    this.low = geo.boundingBox!.min.y; this.top = geo.boundingBox!.max.y;
+    this.mesh = this.alloc();
+  }
   private alloc(): THREE.InstancedMesh {
     const g = this.geo.clone();
     this.team = new THREE.InstancedBufferAttribute(new Float32Array(this.cap * 3), 3);
@@ -75,7 +66,7 @@ class Batch {
     this.scene.add(m);
     return m;
   }
-  put(mat: THREE.Matrix4, team: THREE.Color, progress: number, flash: number, height: number, dim: number): void {
+  put(mat: THREE.Matrix4, team: THREE.Color, progress: number, flash: number, dim: number, share = progress): void {
     if (this.n >= this.cap) {
       const old = this.mesh, t = this.team.array, i = this.info.array;
       this.cap *= 2;
@@ -87,10 +78,12 @@ class Batch {
     }
     mat.toArray(this.mesh.instanceMatrix.array, this.n * 16);
     this.team.setXYZ(this.n, team.r, team.g, team.b);
-    this.info.setXYZW(this.n, progress, flash, height, dim);
+    this.info.setXYZW(this.n, progress, flash, share > 0 ? share * this.top : this.low, dim);
     this.n++;
   }
-  end(): void {
+  /** @param fine also draw the small parts, which come last in the model */
+  end(fine: boolean): void {
+    this.mesh.geometry.setDrawRange(0, fine ? Infinity : this.mesh.geometry.userData.far);
     this.mesh.count = this.n;
     this.mesh.visible = this.n > 0;
     if (this.n) this.mesh.instanceMatrix.needsUpdate = this.team.needsUpdate = this.info.needsUpdate = true;
@@ -119,6 +112,10 @@ export class Scene3D {
   private mat = unitMaterial();
   private fx = new Particles();
   private beams = new Beams();
+  private shade = new Shade();
+  private traces: Traces;
+  private guns: Guns;
+  private cover: Cover;
   private icons = new Sprites("icons", 2600);
   private bars = new Sprites("bars", 900);
   private rings: THREE.InstancedMesh;
@@ -134,8 +131,11 @@ export class Scene3D {
   private shake = 0;
   private o = new THREE.Object3D();
   private m2 = new THREE.Matrix4();
+  private m3 = new THREE.Matrix4();
   private q = new THREE.Quaternion();
+  private q2 = new THREE.Quaternion();
   private up = new THREE.Vector3();
+  private v = new THREE.Vector3();
   private c = new THREE.Color();
 
   constructor(private canvas: HTMLCanvasElement, private sim: Sim) {
@@ -146,6 +146,9 @@ export class Scene3D {
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFShadowMap;
     this.scene.background = new THREE.Color("#0c1115");
+    this.mat.envMap = sky(this.gl);
+    canvas.addEventListener("webglcontextrestored", this.repaint);
+    this.mat.envMapIntensity = 0.42;
     this.scene.add(new THREE.HemisphereLight(0xb8d0e6, 0x4c4a40, 1.7), this.sun, this.sun.target);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -154,7 +157,10 @@ export class Scene3D {
     this.terrain = new Terrain(sim.map);
     this.routes = new Routes(sim);
     this.bands = new Bands((x, z) => sim.height(x, z));
-    this.scene.add(this.terrain.group, this.bands.group, this.fx.mesh, this.beams.mesh, this.icons.mesh, this.bars.mesh);
+    this.cover = new Cover(sim.map.spots);
+    this.traces = new Traces(sim, this.fx);
+    this.guns = new Guns(sim);
+    this.scene.add(this.terrain.group, this.cover.group, this.shade.mesh, this.bands.group, this.fx.mesh, this.beams.mesh, this.icons.mesh, this.bars.mesh);
     const ring = new THREE.RingGeometry(0.93, 1.06, 40).rotateX(-Math.PI / 2);
     this.rings = new THREE.InstancedMesh(ring, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false, depthTest: false }), 700);
     this.rings.setColorAt(0, this.c);
@@ -182,7 +188,9 @@ export class Scene3D {
     this.bars.uView.value.set(w, h);
   }
 
-  dispose(): void { this.gl.dispose(); }
+  /** The browser took the graphics card away for a while, and with it the sky that was painted there. three.js brings back the rest, but for the marks on the ground: they start afresh. */
+  private repaint = (): void => { this.mat.envMap = sky(this.gl); };
+  dispose(): void { this.canvas.removeEventListener("webglcontextrestored", this.repaint); this.traces.dispose(); this.gl.dispose(); }
 
   /** @param sketch a see-through model, which throws no shadow */
   private part(id: DefId, which: "body" | "turret", sketch = false): Batch | null {
@@ -211,7 +219,7 @@ export class Scene3D {
     for (let i = 1; i <= n; i++) { const q = h((i / n) * Math.PI * 2); this.seg(...p, ...q, color); p = q; }
   }
 
-  /** alpha: how far we are between the last two sim ticks. dt: real seconds, 0 while paused. */
+  /** alpha: how far we are between the last two sim ticks. dt: real seconds, which go on while the match is paused. */
   render(alpha: number, dt: number, ov: Overlay): void {
     const { sim, cam } = this, t0 = performance.now();
     this.time += dt;
@@ -225,9 +233,10 @@ export class Scene3D {
       this.terrain.setFog(ov.viewer < 0 ? null : sim.players[ov.viewer]!);
     }
     this.terrain.update(dt, sim.nav, cam.dist < 1500);
-    this.consumeFx(ov.viewer);
+    this.cover.update(cam.x, cam.z, cam.dist);
+    this.traces.frame(alpha, dt, ov.viewer);
 
-    this.beams.begin(); this.icons.begin(); this.bars.begin();
+    this.beams.begin(); this.icons.begin(); this.bars.begin(); this.guns.begin();
     this.nLine = 0;
     let rings = 0;
     const view = cam.bounds(60), pxScale = 1 / cam.unitsPerPixel;
@@ -247,7 +256,10 @@ export class Scene3D {
       if (near) {
         const y = sim.height(w.x, w.z);
         this.o.position.set(w.x, y - (w.def.cls === "building" ? 0 : w.def.height * 0.18), w.z); const flat = w.def.cls === "building"; this.o.rotation.set(flat ? 0 : 0.12, w.heading, flat ? 0 : 0.16, "YXZ"); this.o.scale.set(1, flat ? 0.45 : 0.7, 1); this.o.updateMatrix();
-        this.part(w.def.id, "body")!.put(this.o.matrix, GREY, 1, 0, w.def.height, 1);
+        this.part(w.def.id, "body")!.put(this.o.matrix, GREY, 1, 0, 1);
+        // on the ground, although the wreck itself has sunk into it askew
+        this.contact(w.def, this.m3.compose(this.v.set(w.x, y, w.z), this.lie(w.x, w.z, w.def.radius, w.heading), ONE));
+        if (cam.dist < 900 && (ov.viewer < 0 || sim.sees(ov.viewer, { owner: -1, x: w.x, z: w.z }))) this.traces.fire(w, y);
       } else if (w.full > 80) this.icons.put(w.x, sim.height(w.x, w.z), w.z, WRECK, ICON_WRECK, 5, strat * 0.55);
     }
 
@@ -277,7 +289,7 @@ export class Scene3D {
           if (u.making && (u.owner === ov.viewer || ov.viewer < 0)) this.bars.put(x, y + u.def.height, z, PROG, Math.min(1, u.making.progress), w, up - 6);
         }
       }
-      if (u.job && near) this.nano(u, x, y, z);
+      if (u.job && near) this.nano(u, x, y, z, ov.viewer);
     }
 
     if (ov.viewer >= 0) for (const g of sim.players[ov.viewer]!.ghosts.values()) {
@@ -285,18 +297,19 @@ export class Scene3D {
       const u = sim.get(g.id);
       if (u && sim.sees(ov.viewer, u)) continue;
       const y = sim.height(g.x, g.z);
-      if (near) { this.o.position.set(g.x, y, g.z); this.o.rotation.set(0, 0, 0); this.o.scale.setScalar(1); this.o.updateMatrix(); this.part(g.def.id, "body")!.put(this.o.matrix, teamColor[g.owner]!, 1, 0, g.def.height, 1); }
+      if (near) { this.o.position.set(g.x, y, g.z); this.o.rotation.set(0, 0, 0); this.o.scale.setScalar(1); this.o.updateMatrix(); this.part(g.def.id, "body")!.put(this.o.matrix, teamColor[g.owner]!, 1, 0, 1); }
       if (strat > 0.02) this.icons.put(g.x, y, g.z, this.c.copy(teamColor[g.owner]!).multiplyScalar(0.6), iconIndex(g.def.id), iconSize(g.def.id), strat * 0.8);
     }
 
+    this.shake = Math.min(9, this.shake + showFight(sim, ov.viewer, this.time, cam, { guns: this.guns, beams: this.beams, fx: this.fx, traces: this.traces }));
     this.drawProjectiles(alpha, ov.viewer, inView);
     this.drawRoutes(ov, near);
     if (ov.place) this.drawPlacement(ov.place, ov.viewer);
     if (ov.line && ov.line.length > 1) for (let i = 1; i < ov.line.length; i++) { const a = ov.line[i - 1]!, b = ov.line[i]!; this.seg(a.x, sim.height(a.x, a.z) + 2, a.z, b.x, sim.height(b.x, b.z) + 2, b.z, 0x9fe8ff); }
     if (ov.selected.size <= 12) for (const id of ov.selected) { const u = sim.get(id); if (u?.def.weapon && (u.def.cls === "building" || ov.selected.size === 1)) this.circle(u.x, u.z, u.def.weapon.range, 0x8a3b2c); }
 
-    for (const b of this.parts.values()) b.end();
-    this.beams.end(this.time); this.icons.end(); this.bars.end();
+    for (const b of this.parts.values()) b.end(cam.dist < FINE);
+    this.shade.end(); this.beams.end(this.time); this.icons.end(); this.bars.end();
     this.fx.update(this.time);
     this.rings.count = rings;
     this.rings.visible = rings > 0;
@@ -306,6 +319,7 @@ export class Scene3D {
     for (const n of ["position", "color"]) { const a = this.lines.geometry.getAttribute(n) as THREE.BufferAttribute; a.clearUpdateRanges(); a.addUpdateRange(0, this.nLine * 3); a.needsUpdate = true; }
 
     this.placeCamera(dt);
+    this.traces.paint(this.gl);
     this.gl.render(this.scene, this.camera);
     this.adapt(dt, performance.now() - t0);
   }
@@ -314,28 +328,29 @@ export class Scene3D {
     const h = lerpA(u.pheading, u.heading, alpha), o = this.o, sim = this.sim, d = u.def;
     o.scale.setScalar(1);
     if (d.cls === "ground" && this.cam.dist < 700) {
-      const r = d.radius, nx = sim.height(x - r, z) - sim.height(x + r, z), nz = sim.height(x, z - r) - sim.height(x, z + r);
-      this.up.set(nx, r * 2, nz).normalize();
-      o.quaternion.setFromUnitVectors(o.up, this.up).multiply(this.q.setFromAxisAngle(o.up, h));
+      o.quaternion.copy(this.lie(x, z, d.radius, h));
     } else if (d.cls === "air") o.rotation.set(0, h, -Math.max(-0.7, Math.min(0.7, lerpA(0, u.heading - u.pheading, 1) * 3.2)), "YXZ");
     else o.rotation.set(0, d.cls === "building" ? 0 : h, 0);
     const bob = d.id === "commander" || d.id === "jotun" ? Math.abs(Math.sin(this.time * (d.id === "jotun" ? 2.6 : 6))) * Math.min(1, u.speed / 10) * d.radius * 0.07 : 0;
     o.position.set(x, y + bob, z);
     o.updateMatrix();
     const flash = Math.max(0, 1 - (sim.tick + alpha - u.lastHit) / 1.6), p = u.progress >= 1 ? 1 : u.progress;
-    this.part(d.id, "body")!.put(o.matrix, col, p, flash, d.height, 0);
+    this.part(d.id, "body")!.put(o.matrix, col, p, flash, d.cls === "ground" ? -this.traces.roll(u, x, z, h) : 0, solid(d.id, "body", p));
+    if (d.cls !== "air") this.contact(d, o.matrix);
+    if (d.cls === "ground" && this.cam.dist < 620) this.traces.dust(u, x, y, z, h);
     const t = this.part(d.id, "turret");
     if (t) {
       const spin = d.id === "radar" ? this.time * 0.9 : lerpA(u.pturret, u.turret, alpha) - (d.cls === "building" ? 0 : h);
       this.m2.makeRotationY(spin).setPosition(0, model(d.id).ty ?? 0, 0).premultiply(o.matrix);
-      t.put(this.m2, col, p >= 1 ? 1 : Math.max(0, p * 2 - 1), flash, d.height - (model(d.id).ty ?? 0), 0);
+      t.put(this.m2, col, p, flash, 0, solid(d.id, "turret", p));
+      this.guns.aim(u, o.matrix, d.cls === "building" ? 0 : h);
     }
     if (u.making && d.cls === "building") {
       const md = DEFS[u.making.def], pr = Math.min(0.999, u.making.progress);
       o.position.set(x, y + 5, z + 6); o.rotation.set(0, 0, 0); o.updateMatrix();
-      this.part(md.id, "body")!.put(o.matrix, col, pr, 0, md.height, 0);
+      this.part(md.id, "body")!.put(o.matrix, col, pr, 0, 0, solid(md.id, "body", pr));
       const mt = this.part(md.id, "turret");
-      if (mt) { this.m2.makeTranslation(0, model(md.id).ty ?? 0, 0).premultiply(o.matrix); mt.put(this.m2, col, Math.max(0, pr * 2 - 1), 0, md.height, 0); }
+      if (mt) { this.m2.makeTranslation(0, model(md.id).ty ?? 0, 0).premultiply(o.matrix); mt.put(this.m2, col, pr, 0, 0, solid(md.id, "turret", pr)); }
       if (building(this.sim, u) && this.cam.dist < 700) for (const s of [-1, 1]) {
         const a = this.time * 3 + s;
         this.beams.put(x + s * d.radius * 0.6, y + 20, z + Math.sin(a) * 16, x + Math.sin(a * 1.7) * md.radius * 0.6, y + 6 + pr * md.height, z + 6 + Math.cos(a * 1.3) * md.radius * 0.6, 0.5, NANO, 0.55);
@@ -344,37 +359,39 @@ export class Scene3D {
     if (u.hp < d.hp * 0.45 && p >= 1 && Math.random() < 0.09 && this.cam.dist < 900) this.fx.add(x, y + d.height * 0.7, z, (Math.random() - 0.5) * 4, 9, (Math.random() - 0.5) * 4, 1.4, d.radius * 0.3, d.radius * 0.9, -1, 0.04, 0.04, 0.045, 0);
   }
 
-  private nano(u: Unit, x: number, y: number, z: number): void {
+  /** How a thing of this size lies on the slope, heading that way. */
+  private lie(x: number, z: number, r: number, h: number): THREE.Quaternion {
+    const { sim, up } = this;
+    up.set(sim.height(x - r, z) - sim.height(x + r, z), r * 2, sim.height(x, z - r) - sim.height(x, z + r)).normalize();
+    return this.q2.setFromUnitVectors(UP, up).multiply(this.q.setFromAxisAngle(UP, h));
+  }
+  /** Shade under a thing. `at` is where it stands. */
+  private contact(d: UnitDef, at: THREE.Matrix4): void {
+    const s = d.cls === "building" ? d.size * CELL * 0.72 : d.radius * 1.25;
+    this.shade.put(this.m2.makeScale(s, 1, s * (d.cls === "building" ? 1 : 1.2)).setPosition(0, 0.25, 0).premultiply(at));
+  }
+
+  private nano(u: Unit, x: number, y: number, z: number, viewer: number): void {
     const j = u.job!, t = this.time * 9 + u.id;
     const w = j.kind === "reclaim" ? this.sim.wrecks.get(j.id) : undefined, v = w ?? this.sim.get(j.id);
     if (!v) return;
     const r = v.def.radius * 0.6, h = ("progress" in v ? Math.max(0.1, v.progress) : 0.4) * v.def.height, ty = this.sim.height(v.x, v.z);
     for (let k = 0; k < 2; k++) {
       const a = t * (0.7 + k * 0.5) + k * 2, p = [v.x + Math.sin(a) * r, ty + h * (0.5 + 0.5 * Math.sin(a * 1.3)), v.z + Math.cos(a * 0.8) * r] as const;
-      this.beams.put(x, y + u.def.height * 0.75, z, ...p, 0.55, j.kind === "reclaim" ? SPOT : NANO, 0.5);
-      if (Math.random() < 0.25) this.fx.add(...p, (Math.random() - 0.5) * 8, 6, (Math.random() - 0.5) * 8, 0.4, 1, 0.2, 0, 0.5, 1.4, 0.8, 1);
+      const line = partInSight(this.sim, viewer, [x, y + u.def.height * 0.75, z], p, u.owner);
+      if (line) this.beams.put(...line[0], ...line[1], 0.55, j.kind === "reclaim" ? SPOT : NANO, 0.5);
+      if (Math.random() < 0.25 && inSight(this.sim, viewer, p[0], p[2], u.owner)) this.fx.add(...p, (Math.random() - 0.5) * 8, 6, (Math.random() - 0.5) * 8, 0.4, 1, 0.2, 0, 0.5, 1.4, 0.8, 1);
     }
   }
 
   private drawProjectiles(alpha: number, viewer: number, inView: (x: number, z: number) => boolean): void {
     for (const p of this.sim.projectiles) {
-      const x = lerp(p.px, p.x, alpha), y = lerp(p.py, p.y, alpha), z = lerp(p.pz, p.z, alpha);
+      const [x, y, z] = this.guns.shell(p, alpha);
       if (!inView(x, z) || (viewer >= 0 && !this.sim.sees(viewer, { owner: p.owner, x, z }))) continue;
-      const dx = p.x - p.px, dy = p.y - p.py, dz = p.z - p.pz, L = Math.hypot(dx, dy, dz) || 1, len = p.kind === "bomb" ? 3 : p.kind === "arty" ? 7 : 9;
-      this.beams.put(x - (dx / L) * len, y - (dy / L) * len, z - (dz / L) * len, x, y, z, p.kind === "arty" ? 1.5 : p.damage > 200 ? 1.6 : 1, p.kind === "missile" ? MISSILE : TRACER, 1);
+      const dx = p.x - p.px, dy = p.y - p.py, dz = p.z - p.pz, L = Math.hypot(dx, dy, dz) || 1, len = p.kind === "bomb" ? 3 : p.kind === "missile" ? 5 : 11;
+      this.beams.put(x - (dx / L) * len, y - (dy / L) * len, z - (dz / L) * len, x, y, z, p.kind === "arty" || p.damage > 200 ? 0.62 : p.kind === "bomb" ? 0.8 : 0.4, p.kind === "missile" ? MISSILE : TRACER, 1);
       if (p.kind === "missile" && Math.random() < 0.6 && this.cam.dist < 1100) this.fx.add(x, y, z, 0, 2, 0, 0.6, 1, 3.2, 0, 0.16, 0.16, 0.17, 0);
     }
-  }
-
-  private consumeFx(viewer: number): void {
-    const vis = (x: number, z: number, owner = -1) => inSight(this.sim, viewer, x, z, owner);
-    for (const f of this.sim.fx) {
-      if (f.k === "beam") { if (vis(f.x0, f.z0, f.owner) || vis(f.x1, f.z1)) this.beams.flash([f.x0, f.y0, f.z0, f.x1, f.y1, f.z1], 0.5 + f.big * 0.8, teamBeam[f.owner]!, this.time, 0.1 + f.big * 0.05); if (vis(f.x1, f.z1)) this.fx.add(f.x1, f.y1, f.z1, 0, 6, 0, 0.2, 2 + f.big * 2.4, 0.5, 0, 1.4, 1, 0.6, 1); }
-      else if (f.k === "muzzle") { if (vis(f.x, f.z)) this.fx.add(f.x, f.y, f.z, 0, 0, 0, 0.09, 2 + f.big * 2.6, 1, 0, 1.6, 1.1, 0.5, 1); }
-      else if (f.k === "boom") { if (vis(f.x, f.z)) { this.fx.boom(f.x, f.y, f.z, f.big); if (f.big > 1.8) this.shake = Math.min(9, this.shake + (f.big * 900) / (300 + this.cam.dist + Math.hypot(f.x - this.cam.x, f.z - this.cam.z) * 2)); } }
-      else if (vis(f.x, f.z, f.owner)) this.fx.add(f.x, this.sim.height(f.x, f.z) + 2, f.z, 0, 0, 0, 0.7, 4, DEFS[f.def].radius * 2, 0, 0.35, 1, 0.65, 1, 1);
-    }
-    this.sim.fx.length = 0;
   }
 
   /** The way ahead of the selected units: all of it with Shift held, else a faint line to the current order. */
@@ -395,9 +412,9 @@ export class Scene3D {
     const d = DEFS[id], s = d.size * 8, y = this.sim.height(at.x, at.z);
     if (near) {
       this.o.position.set(at.x, y + 0.5, at.z); this.o.rotation.set(0, 0, 0); this.o.scale.setScalar(1); this.o.updateMatrix();
-      this.part(id, "body", true)!.put(this.o.matrix, team, 0.0001, 0, d.height, 0);
+      this.part(id, "body", true)!.put(this.o.matrix, team, 0.0001, 0, 0);
       const t = this.part(id, "turret", true), ty = model(id).ty ?? 0;
-      if (t) { this.m2.makeTranslation(0, ty, 0).premultiply(this.o.matrix); t.put(this.m2, team, 0.0001, 0, d.height - ty, 0); }
+      if (t) { this.m2.makeTranslation(0, ty, 0).premultiply(this.o.matrix); t.put(this.m2, team, 0.0001, 0, 0, 0); }
     }
     for (const [a, b, c, e] of [[-s, -s, s, -s], [s, -s, s, s], [s, s, -s, s], [-s, s, -s, -s]] as const) this.seg(at.x + a, y + 2, at.z + b, at.x + c, y + 2, at.z + e, outline);
   }
@@ -443,4 +460,21 @@ export class Scene3D {
 
   get info() { return { calls: this.gl.info.render.calls, tris: this.gl.info.render.triangles, ratio: this.ratio, frameMs: this.frameMs }; }
   static readonly center = WORLD / 2;
+}
+
+/** What bare metal mirrors: a pale sky with a bright patch where the sun stands, over dark land. */
+function sky(gl: THREE.WebGLRenderer): THREE.Texture {
+  const made = new THREE.PMREMGenerator(gl), scene = new THREE.Scene();
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 24), new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    vertexShader: "varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.); }",
+    fragmentShader: /* glsl */ `varying vec3 vD;
+      void main(){ vec3 d = normalize(vD); float up = d.y, sun = max(0., dot(d, normalize(vec3(-.55, .62, -.45))));
+        vec3 c = mix(mix(vec3(.95, .90, .80), vec3(.30, .46, .68), smoothstep(0., .7, up)), mix(vec3(.22, .20, .15), vec3(.05, .05, .04), smoothstep(0., .5, -up)), 1.-smoothstep(-.05, .03, up));
+        gl_FragColor = vec4(c + vec3(1., .85, .6)*(pow(sun, 16.)*1.1 + pow(sun, 90.)*2.), 1.); }`,
+  }));
+  scene.add(ball);
+  const t = made.fromScene(scene, 0.01).texture;
+  made.dispose(); ball.geometry.dispose(); ball.material.dispose();
+  return t;
 }

@@ -63,7 +63,7 @@ describe("what the player is told", () => {
     const s = duel(), b = s.commander(0)!, p = player(), ear = above(s, 60);
     const roar = (k: number) => {
       const fx: Fx[] = [];
-      for (const x of [-60, 0, 60]) { for (const kind of ["laser", "shell", "arty", "missile", "bomb"] as const) fx.push({ k: "muzzle", kind, x: b.x + x, y: 0, z: b.z, big: 1.2 * k }); for (const big of [0.8, 1.2, 1.8]) fx.push({ k: "boom", x: b.x + x, y: 0, z: b.z, big: big * k }); fx.push({ k: "muzzle", kind: "laser", x: b.x + x, y: 0, z: b.z, big: 2 * k }); }
+      for (const x of [-60, 0, 60]) { for (const kind of ["laser", "shell", "arty", "missile", "bomb"] as const) fx.push({ k: "muzzle", by: 0, kind, x: b.x + x, y: 0, z: b.z, big: 1.2 * k }); for (const big of [0.8, 1.2, 1.8]) fx.push({ k: "boom", x: b.x + x, y: 0, z: b.z, big: big * k }); fx.push({ k: "muzzle", by: 0, kind: "laser", x: b.x + x, y: 0, z: b.z, big: 2 * k }); }
       s.fx = fx; now.currentTime += 0.1; p.frame(s, 0, 0, ear, true);
     };
     for (let i = 0; i < 12; i++) roar(1);

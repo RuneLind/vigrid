@@ -12,16 +12,20 @@ const inst = (g: THREE.InstancedBufferGeometry, name: string, n: number, size: n
   g.setAttribute(name, a);
   return a;
 };
-const PREMUL = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
+const PREMUL = { side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
 
-const MAXP = 7000;
+/** Room for what a fight throws up, and for dust and wreck fire. */
+const FIGHT = 24000, EXTRA = 10000, MAXP = FIGHT + EXTRA;
 
 /** Fire, sparks and smoke. Each particle is written once; the shader moves it. */
 export class Particles {
   readonly mesh: THREE.Mesh;
   private a: THREE.InstancedBufferAttribute; private b: THREE.InstancedBufferAttribute; private c: THREE.InstancedBufferAttribute; private d: THREE.InstancedBufferAttribute;
-  private i = 0;
-  private from = 0;
+  /** Two rings in one list. i: the next place. sent: up to where the graphics card has it. */
+  private fight = { at: 0, size: FIGHT, i: 0, sent: 0 };
+  private more = { at: FIGHT, size: EXTRA, i: 0, sent: 0 };
+  /** The oldest of the extra ones that may still be alive. */
+  private oldest = 0;
   private uTime = { value: 0 };
 
   constructor() {
@@ -30,7 +34,7 @@ export class Particles {
     this.a = inst(g, "aPos", MAXP, 4); // xyz, born
     this.b = inst(g, "aVel", MAXP, 4); // xyz, life
     this.c = inst(g, "aCol", MAXP, 4); // rgb, additive share
-    this.d = inst(g, "aSiz", MAXP, 4); // start, end, gravity, shape (0 soft, 1 ring)
+    this.d = inst(g, "aSiz", MAXP, 4); // start, end, gravity, shape (0 soft, 1 ring on the ground, 2 glow on the ground, 3 thin dust)
     (this.a.array as Float32Array).fill(-1e6);
     const m = new THREE.ShaderMaterial({
       ...PREMUL, uniforms: { uTime: this.uTime },
@@ -42,7 +46,7 @@ export class Particles {
           float drag = (1. - exp(-2.2*t)) / 2.2;
           vec3 p = aPos.xyz + aVel.xyz*drag; p.y -= aSiz.z*t*t;
           float s = mix(aSiz.x, aSiz.y, sqrt(k));
-          if (vShape > .5) { gl_Position = projectionMatrix*viewMatrix*vec4(p + vec3(position.x, 0., position.y)*s, 1.); return; }
+          if (vShape > .5 && vShape < 2.5) { vec4 v = viewMatrix*vec4(p + vec3(position.x, 0., position.y)*s, 1.); gl_Position = projectionMatrix*v; vec4 q = projectionMatrix*vec4(v.xy, v.z + 3. + s*.12, 1.); gl_Position.z = q.z/q.w*gl_Position.w; return; }
           vec4 v = viewMatrix*vec4(p,1.); v.xy += position.xy*s; gl_Position = projectionMatrix*v;
           // depth as if nearer by its own size, so the flat quad is not cut off where it dips into the ground
           vec4 q = projectionMatrix*vec4(v.xy, v.z + s, 1.); gl_Position.z = q.z/q.w*gl_Position.w;
@@ -51,8 +55,9 @@ export class Particles {
         varying vec2 vUv; varying vec4 vCol; varying float vK, vShape;
         void main(){
           float r = length(vUv); if (r > 1.) discard;
-          float a = vShape > .5 ? smoothstep(.68,.9,r)*(1.-smoothstep(.9,1.,r)) : pow(1.-r, vCol.a > .5 ? 2.7 : 1.4);
-          a *= (1.-vK)*(vCol.a > .5 ? 1. : .62);
+          float a = vShape > .5 && vShape < 1.5 ? smoothstep(.8,.95,r)*(1.-smoothstep(.95,1.,r)) : pow(1.-r, vCol.a > .5 ? 2.7 : 1.4);
+          if (vShape > 2.5) a *= .24;
+          a *= (1.-vK)*(vCol.a > .5 ? 1. : .62*smoothstep(0., .3, vK)); // smoke comes after the fire
           vec3 c = vCol.rgb*a;
           gl_FragColor = vec4(c, a*(1.-vCol.a));
           #include <colorspace_fragment>
@@ -64,16 +69,43 @@ export class Particles {
   }
 
   add(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape = 0): void {
-    const i = this.i;
+    if (this.free()) this.put(this.fight, x, y, z, vx, vy, vz, life, s0, s1, grav, r, g, b, additive, shape);
+  }
+  /** For what is nice to have, such as dust. It has a part of its own, so it never takes the place of an explosion, and thins out evenly as that part fills up. */
+  extra(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape = 0): void {
+    const used = (this.more.i - this.oldest + EXTRA) % EXTRA;
+    if (used < EXTRA - 1 && Math.random() < 2 - (2 * used) / EXTRA) this.put(this.more, x, y, z, vx, vy, vz, life, s0, s1, grav, r, g, b, additive, shape);
+  }
+  /** Steps over places where something is still alive: smoke lives much longer than sparks. @returns false if all places have been used since the last frame. */
+  private free(): boolean {
+    const f = this.fight, now = this.uTime.value;
+    for (let n = 0; ; n++) {
+      if ((f.i + 1) % FIGHT === f.sent) return false;
+      if (n === 200 || this.a.getW(f.i) + this.b.getW(f.i) <= now) return true;
+      f.i = (f.i + 1) % FIGHT;
+    }
+  }
+  private put(ring: { at: number; size: number; i: number }, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape: number): void {
+    const i = ring.at + ring.i;
     this.a.setXYZW(i, x, y, z, this.uTime.value); this.b.setXYZW(i, vx, vy, vz, life);
     this.c.setXYZW(i, r, g, b, additive); this.d.setXYZW(i, s0, s1, grav, shape);
-    this.i = (i + 1) % MAXP;
+    ring.i = (ring.i + 1) % ring.size;
   }
 
-  boom(x: number, y: number, z: number, big: number): void {
+  /** `ground` is how high the land is there. */
+  muzzle(x: number, y: number, z: number, big: number, ground: number): void {
+    const s = 2 + big * 2.6;
+    this.add(x, y, z, 0, 0, 0, 0.09, s, s * 0.4, 0, 1.6, 1.1, 0.5, 1);
+    if (y - ground < 30) this.add(x, ground + 1, z, 0, 0, 0, 0.14, s * 3.6, s * 3.6, 0, 0.40, 0.24, 0.09, 1, 2);
+    if (big > 0.7) for (let i = 0; i < 2; i++) this.add(x, y, z, (Math.random() - 0.5) * 9, 3 + i * 2, (Math.random() - 0.5) * 9, 0.7 + Math.random() * 0.5, s * 0.3, s * 1.1, -0.8, 0.17, 0.165, 0.16, 0, 3);
+  }
+
+  /** `ground` is how high the land is there. */
+  boom(x: number, y: number, z: number, big: number, ground: number): void {
     const R = Math.random, s = big * 9;
-    this.add(x, y + s * 0.3, z, 0, 0, 0, 0.16 + big * 0.05, s * 0.8, s * 2.2, 0, 1.15, 0.72, 0.32, 1);
-    if (big > 1) this.add(x, y + 1.5, z, 0, 0, 0, 0.35 + big * 0.1, s * 0.4, s * 4.2, 0, 0.45, 0.26, 0.12, 1, 1);
+    this.add(x, y + s * 0.3, z, 0, 0, 0, 0.16 + big * 0.05, s * 0.8, s * 1.9, 0, 1.15, 0.62, 0.24, 1);
+    if (y - ground < s * 3) this.add(x, ground + 1, z, 0, 0, 0, 0.3 + big * 0.08, s * 3, s * 4, 0, 0.42, 0.21, 0.07, 1, 2); // lights up the ground
+    if (big > 1) this.add(x, y + 1.5, z, 0, 0, 0, 0.35 + big * 0.1, s * 0.4, s * 4.2, 0, 0.17, 0.11, 0.06, 1, 1);
     for (let i = 0, n = 3 + big * 5; i < n; i++) {
       const a = R() * 6.28, v = (0.4 + R()) * s * 2;
       this.add(x, y + 1, z, Math.sin(a) * v, (0.4 + R()) * s * 2, Math.cos(a) * v, 0.35 + R() * 0.35 * Math.sqrt(big), s * 0.75, s * 0.12, 6, 1.3, 0.4 + R() * 0.25, 0.07, 1);
@@ -90,15 +122,39 @@ export class Particles {
 
   update(time: number): void {
     this.uTime.value = time;
-    if (this.i === this.from) return;
-    for (const at of [this.a, this.b, this.c, this.d]) {
-      at.clearUpdateRanges();
-      if (this.i > this.from) at.addUpdateRange(this.from * 4, (this.i - this.from) * 4);
-      else { at.addUpdateRange(this.from * 4, (MAXP - this.from) * 4); at.addUpdateRange(0, this.i * 4); }
-      at.needsUpdate = true;
+    const { fight, more } = this;
+    while (this.oldest !== more.i && this.a.getW(FIGHT + this.oldest) + this.b.getW(FIGHT + this.oldest) <= time) this.oldest = (this.oldest + 1) % EXTRA;
+    if (fight.i === fight.sent && more.i === more.sent) return;
+    for (const list of [this.a, this.b, this.c, this.d]) {
+      list.clearUpdateRanges();
+      for (const { at, size, i, sent } of [fight, more]) {
+        if (i > sent) list.addUpdateRange((at + sent) * 4, (i - sent) * 4);
+        else if (i < sent) { list.addUpdateRange((at + sent) * 4, (size - sent) * 4); if (i) list.addUpdateRange(at * 4, i * 4); }
+      }
+      list.needsUpdate = true;
     }
-    this.from = this.i;
+    fight.sent = fight.i; more.sent = more.i;
   }
+}
+
+const MAXS = 1600;
+/** Soft shade where units and buildings meet the ground. */
+export class Shade {
+  readonly mesh: THREE.InstancedMesh;
+  private n = 0;
+  constructor() {
+    const g = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+    this.mesh = new THREE.InstancedMesh(g, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -40,
+      vertexShader: "varying vec2 vP; void main(){ vP = position.xz; gl_Position = projectionMatrix*viewMatrix*instanceMatrix*vec4(position, 1.); }",
+      fragmentShader: "varying vec2 vP; void main(){ float d = length(max(abs(vP) - .45, 0.))/.55; gl_FragColor = vec4(0., 0., 0., .62*pow(max(0., 1. - d), 1.6)); }",
+    }), MAXS);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 2;
+  }
+  put(m: THREE.Matrix4): void { if (this.n < MAXS) this.mesh.setMatrixAt(this.n++, m); }
+  end(): void { this.mesh.count = this.n; this.mesh.visible = this.n > 0; this.mesh.instanceMatrix.needsUpdate = this.n > 0; this.n = 0; }
 }
 
 const MAXB = 1400;
@@ -114,14 +170,16 @@ export class Beams {
     this.a = inst(this.g, "aA", MAXB, 4); this.b = inst(this.g, "aB", MAXB, 4); this.c = inst(this.g, "aC", MAXB, 3);
     const m = new THREE.ShaderMaterial({
       ...PREMUL,
-      vertexShader: /* glsl */ `attribute vec4 aA, aB; attribute vec3 aC; varying vec2 vUv; varying vec4 vC;
+      vertexShader: /* glsl */ `attribute vec4 aA, aB; attribute vec3 aC; varying vec2 vUv; varying vec4 vC; varying float vHalf;
         void main(){ vUv = position.xy; vC = vec4(aC, aB.w);
           vec4 a = viewMatrix*vec4(aA.xyz,1.), b = viewMatrix*vec4(aB.xyz,1.);
           vec2 d = b.xy/-b.z - a.xy/-a.z; d = length(d) > 1e-6 ? normalize(d) : vec2(1.,0.);
-          vec4 p = position.y < 0. ? a : b; float w = max(aA.w, -p.z*.0011);
+          vec4 p = position.y < 0. ? a : b; float w = max(aA.w, -p.z*.0011)*2.6;
+          vHalf = length(b.xy - a.xy)*.5/w; vUv.y *= vHalf + 1.; // along the beam, in widths
           p.xy += vec2(-d.y, d.x)*position.x*w + d*position.y*w; gl_Position = projectionMatrix*p; }`,
-      fragmentShader: /* glsl */ `varying vec2 vUv; varying vec4 vC;
-        void main(){ float r = abs(vUv.x), g = pow(1.-r, 2.2), core = smoothstep(.42,.1,r);
+      fragmentShader: /* glsl */ `varying vec2 vUv; varying vec4 vC; varying float vHalf;
+        void main(){ float r = min(1., length(vec2(vUv.x, max(0., abs(vUv.y) - vHalf)))), // round ends
+             g = pow(1.-r, 2.)*.34 + pow(max(0., 1.-r*2.6), 2.)*1.1, core = 1.-smoothstep(.04, .17, r);
           gl_FragColor = vec4((vC.rgb*g*1.3 + vec3(1.)*core*.8)*vC.a, 0.);
           #include <colorspace_fragment>
         }`,
