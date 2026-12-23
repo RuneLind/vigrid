@@ -400,3 +400,6 @@ export function model(id: DefId): Model {
   if (!m) cache.set(id, (m = make[id]()));
   return m;
 }
+
+/** How much of a part is solid, from the bottom up, when a unit is this far along. What has a turret gets its body in the first half of the time and the turret in the second. */
+export const solid = (id: DefId, part: "body" | "turret", progress: number): number => (model(id).turret ? Math.max(0, Math.min(1, part === "body" ? progress * 2 : progress * 2 - 1)) : progress);

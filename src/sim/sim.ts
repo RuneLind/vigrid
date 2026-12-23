@@ -43,7 +43,7 @@ export interface Projectile {
 
 /** Things the renderer and the sound react to. Drained every frame. */
 export type Fx =
-  | { k: "beam"; owner: number; x0: number; y0: number; z0: number; x1: number; y1: number; z1: number; big: number }
+  | { k: "beam"; by: number; owner: number; x0: number; y0: number; z0: number; x1: number; y1: number; z1: number; big: number }
   | { k: "muzzle"; by: number; kind: WeaponKind; x: number; y: number; z: number; big: number }
   | { k: "boom"; x: number; y: number; z: number; big: number }
   | { k: "done"; owner: number; x: number; z: number; def: DefId };
@@ -592,7 +592,7 @@ export class Sim {
         p.energy -= OVERCHARGE.energy;
         u.overcharge = OVERCHARGE.cooldown;
         u.turret = Math.atan2(v.x - u.x, v.z - u.z);
-        this.fx.push({ k: "beam", owner: u.owner, x0: u.x, y0: u.y + u.def.height * 0.8, z0: u.z, x1: v.x, y1: v.y + v.def.height * 0.4, z1: v.z, big: 4 });
+        this.fx.push({ k: "beam", by: u.id, owner: u.owner, x0: u.x, y0: u.y + u.def.height * 0.8, z0: u.z, x1: v.x, y1: v.y + v.def.height * 0.4, z1: v.z, big: 4 });
         this.fx.push({ k: "boom", x: v.x, y: v.y + 4, z: v.z, big: 2.4 });
         this.splash(u.owner, v.x, v.z, OVERCHARGE.splash, OVERCHARGE.damage, "ground", v);
         return this.done(u);
@@ -768,7 +768,7 @@ export class Sim {
     const big = Math.min(2.2, 0.35 + w.damage / 260);
     this.fx.push({ k: "muzzle", by: u.id, kind: w.kind, x, y, z, big });
     if (w.kind === "laser") {
-      this.fx.push({ k: "beam", owner: u.owner, x0: x, y0: y, z0: z, x1: v.x, y1: ty, z1: v.z, big });
+      this.fx.push({ k: "beam", by: u.id, owner: u.owner, x0: x, y0: y, z0: z, x1: v.x, y1: ty, z1: v.z, big });
       if (w.splash) this.splash(u.owner, v.x, v.z, w.splash, w.damage, w.hits, v);
       else this.hurt(v, w.damage, u.owner);
       return;
