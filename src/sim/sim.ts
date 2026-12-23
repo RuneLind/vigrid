@@ -232,10 +232,11 @@ export class Sim {
     return !this.map.spots.some((s) => Math.abs(s.x - x) < half + CELL && Math.abs(s.z - z) < half + CELL);
   }
 
-  /** Legal place for a building near a point, leaving lanes between buildings. Used by both AIs. */
-  findPlacement(def: DefId, x: number, z: number, maxR = 340): { x: number; z: number } | null {
+  /** Legal place for a building near a point, leaving lanes between buildings. Used by both AIs. `planned`: buildings that do not stand there yet, to keep clear of. */
+  findPlacement(def: DefId, x: number, z: number, maxR = 340, planned: { def: DefId; x: number; z: number }[] = []): { x: number; z: number } | null {
+    const taken = new Set(planned.flatMap((q) => this.footprint(q.def, q.x, q.z) ?? [])), clear = (cells: number[] | null) => !cells?.some((c) => taken.has(c));
     if (def === "mex") {
-      const free = this.map.spots.filter((s) => this.spotOwner(s.id) === undefined && dist(s.x - x, s.z - z) <= maxR);
+      const free = this.map.spots.filter((s) => this.spotOwner(s.id) === undefined && dist(s.x - x, s.z - z) <= maxR && clear(this.footprint(def, s.x, s.z)));
       free.sort((a, b) => dist(a.x - x, a.z - z) - dist(b.x - x, b.z - z));
       return free[0] ? { x: free[0].x, z: free[0].z } : null;
     }
@@ -246,7 +247,7 @@ export class Sim {
       for (let k = 0; k < n; k++) {
         const a = phase + (k / n) * Math.PI * 2;
         const p = this.snap(def, x + Math.cos(a) * r, z + Math.sin(a) * r);
-        if (this.canPlace(def, p.x, p.z, margin)) return p;
+        if (this.canPlace(def, p.x, p.z, margin) && clear(this.footprint(def, p.x, p.z, margin))) return p;
       }
     }
     return null;

@@ -8,6 +8,7 @@ const isDef = (s: string): s is DefId => Object.hasOwn(DEFS, s);
 const tidyDef = (s = "") => s.trim().toLowerCase().replace(/[\s-]+/g, "_").replace(/s$/, (m, i: number, t: string) => (isDef(t) ? m : ""));
 const count = <T,>(xs: T[], key: (x: T) => string) => { const m = new Map<string, number>(); for (const x of xs) m.set(key(x), (m.get(key(x)) ?? 0) + 1); return m; };
 const list = (m: Map<string, number>) => [...m].map(([k, n]) => `${n} ${k}`).join(", ");
+const label = (o: LlmOrder) => [o.do, o.count, o.type, o.what, o.who && `by ${o.who}`, o.where && `at ${o.where}`].filter(Boolean).join(" ");
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
 /**
@@ -32,6 +33,9 @@ export class LlmCommander {
   private mine(): Unit[] { return this.sim.units.filter((u) => u.owner === this.me && !u.dead); }
   private fighters(us = this.mine()): Unit[] { return us.filter((u) => u.def.weapon && u.def.cls !== "building" && !u.def.build && u.progress >= 1); }
   private squadOf(id: number): string { for (const [n, s] of this.squads) if (s.has(id)) return n; return RESERVE; }
+
+  /** Buildings ordered but not begun, leaving out what these builders have to do. */
+  private planned(but: Unit[]) { return this.mine().flatMap((u) => (but.includes(u) ? [] : u.orders.flatMap((o) => (o.t === "build" && !o.site ? [o] : [])))); }
 
   // ------------------------------------------------------------------- report
 
@@ -113,10 +117,9 @@ export class LlmCommander {
     const done: string[] = [];
     this.ordered.clear();
     for (const o of r.orders.slice(0, 24)) {
-      const label = [o.do, o.count, o.type, o.what, o.who && `by ${o.who}`, o.where && `at ${o.where}`].filter(Boolean).join(" ");
       let err: string | null;
       try { err = this.one(o); } catch (e) { err = e instanceof Error ? e.message : String(e); }
-      if (err) this.problems.push(`${label}: ${err}`); else done.push(label);
+      if (err) this.problems.push(`${label(o)}: ${err}`); else done.push(label(o));
     }
     return done;
   }
@@ -164,12 +167,14 @@ export class LlmCommander {
         const ids = need(us);
         const exact = def === "mex" ? sim.spotAt(near.x, near.z, 24) : undefined;
         if (exact && sim.spotOwner(exact.id) === me) return `${exact.id} already has your extractor`;
-        let first: string | null = null;
-        for (let i = 0; i < (def === "mex" ? 1 : Math.min(6, n)); i++) {
-          const p = exact ?? sim.findPlacement(def, near.x, near.z, def === "mex" ? 260 : 340);
-          if (!p) return i ? null : `no room for ${def} near ${o.where}`;
-          first = send({ c: "order", units: ids, order: { t: "build", def, x: p.x, z: p.z }, queue: o.queue || i > 0 });
-          if (first) return first;
+        const all = def === "mex" ? 1 : Math.min(6, n);
+        for (let i = 0; i < all; i++) {
+          const dropped = o.queue ? [] : us.filter((u) => !this.ordered.has(u.id)); // this order replaces what they had
+          const p = exact ?? sim.findPlacement(def, near.x, near.z, def === "mex" ? 260 : 340, this.planned(dropped));
+          if (!p && i) { this.problems.push(`${label(o)}: room for only ${i} of ${all}`); return null; }
+          if (!p) return `no room for ${def} near ${o.where}`;
+          const err = send({ c: "order", units: ids, order: { t: "build", def, x: p.x, z: p.z }, queue: o.queue || i > 0 });
+          if (err) return err;
         }
         return null;
       }

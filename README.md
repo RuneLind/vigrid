@@ -38,7 +38,7 @@ The server picks the connection:
 1. `ANTHROPIC_API_KEY`, if set, uses the Claude API and is billed there.
 2. Otherwise the logged-in `claude` command, which counts against that plan's usage. The price shown in the match is what the same tokens would cost on the API.
 
-`LLM_PROVIDER=cli` or `LLM_PROVIDER=api` forces one. Another provider needs one function in `server/providers.ts`.
+`LLM_PROVIDER=cli` or `LLM_PROVIDER=api` forces one. The `claude` command is started without `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN`, so it uses its own login even when you have set one. Another provider needs one function in `server/providers.ts`.
 
 Matches also run without a browser:
 

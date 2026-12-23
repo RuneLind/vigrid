@@ -14,12 +14,12 @@ export function sectorCenter(s: string): { x: number; z: number } | null {
   return m ? { x: (LETTERS.indexOf(m[1]!.toUpperCase()) + 0.5) * SECTOR, z: (Number(m[2]) - 0.5) * SECTOR } : null;
 }
 
-/** "F7", "m12", "#31", "840,1200" or "home". Enemy ids resolve only while that player can see or remembers them. */
+/** "F7", "m12", "#31", "840,1200" or "home". "M7" is a sector and "m7" a metal spot, as in the report. Enemy ids resolve only while that player can see or remembers them. */
 export function parsePlace(sim: Sim, me: number, text: string): { x: number; z: number } | null {
   const s = text.trim();
   if (/^home$/i.test(s)) return sim.map.starts[me]!;
   if (/^enemy_?(start|base|home)$/i.test(s)) return sim.map.starts[1 - me]!;
-  const spot = sim.map.spots.find((p) => p.id === s.toLowerCase());
+  const spot = sim.map.spots.find((p) => p.id === s) ?? (sectorCenter(s) ? undefined : sim.map.spots.find((p) => p.id === s.toLowerCase()));
   if (spot) return { x: spot.x, z: spot.z };
   const id = /^#?(\d+)$/.exec(s);
   if (id) {

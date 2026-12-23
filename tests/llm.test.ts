@@ -1,11 +1,14 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import Anthropic from "@anthropic-ai/sdk";
 import { buildBrief } from "../src/llm/brief.ts";
 import { LlmCommander } from "../src/llm/commander.ts";
 import { parsePlace, sectorCenter, sectorOf } from "../src/llm/places.ts";
 import { parseReply } from "../src/llm/schema.ts";
 import { Sim } from "../src/sim/sim.ts";
-import { apiProvider } from "../server/providers.ts";
+import { apiProvider, cliProvider } from "../server/providers.ts";
 
 const duel = () => new Sim(7, [{ name: "A" }, { name: "B" }]);
 
@@ -20,6 +23,22 @@ describe("places", () => {
     expect(parsePlace(s, 0, "nowhere")).toBeNull();
     expect(parsePlace(s, 0, `#${s.commander(0)!.id}`)).not.toBeNull();
     expect(parsePlace(s, 0, `#${s.commander(1)!.id}`)).toBeNull(); // hidden in the fog
+  });
+
+  test("a capital M is a sector, a small m a metal spot, as in the report", () => {
+    const s = duel(), spots = s.map.spots.length;
+    expect(spots).toBeGreaterThan(16);
+    for (let n = 1; n <= 16; n++) {
+      expect(parsePlace(s, 0, `M${n}`)).toEqual(sectorCenter(`M${n}`));
+      expect(parsePlace(s, 0, `m${n}`)).toEqual({ x: s.map.spots[n - 1]!.x, z: s.map.spots[n - 1]!.z });
+    }
+    // no row 17, so this can only be the spot
+    expect(parsePlace(s, 0, "M17")).toEqual({ x: s.map.spots[16]!.x, z: s.map.spots[16]!.z });
+    expect(parsePlace(s, 0, `m${spots + 1}`)).toBeNull();
+    const c = new LlmCommander(s, 0), b = s.commander(0)!, m7 = sectorCenter("M7")!;
+    c.execute({ plan: "", orders: [{ do: "move", who: `#${b.id}`, where: "M7" }] });
+    expect(b.orders).toMatchObject([{ t: "move", ...m7 }]);
+    expect(buildBrief(s, 0, "")).toContain("M7 is a sector, m7 a metal spot");
   });
 });
 
@@ -88,6 +107,49 @@ describe("orders", () => {
     expect(t.orders.length).toBe(1);
   });
 
+  test("every building gets a place of its own", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, put = (dx: number) => { const p = s.findPlacement("radar", b.x + dx, b.z + 90)!; return s.spawn("engineer", 0, p.x, p.z, 1); }, [e, f] = [put(0), put(40)];
+    const build = (who: string, what: string, count?: number, queue?: boolean, where = "home") => ({ do: "build" as const, who, what, where, count, queue }), id = (u: { id: number }) => `#${u.id}`;
+    const places = () => [...new Set([b, e, f].flatMap((u) => u.orders.flatMap((o) => (o.t === "build" ? [`${o.def} ${o.x},${o.z}`] : []))))];
+    s.players[0]!.metal = s.players[0]!.energy = 1000;
+    // three from one order, one from another builder in the same reply, and one in the next reply
+    c.execute({ plan: "", orders: [build(id(b), "solar", 3), build(id(e), "solar")] });
+    c.execute({ plan: "", orders: [build(id(f), "land_factory")] });
+    expect([places().length, c.failed]).toEqual([5, []]);
+    // a new order for the same builder replaces the old one, so its place is free again
+    const was = places().at(-1);
+    c.execute({ plan: "", orders: [build(id(f), "land_factory")] });
+    expect(places().at(-1)).toBe(was!);
+    c.execute({ plan: "", orders: [build(id(f), "radar", 1, true)] });
+    expect(places().length).toBe(6);
+    // builders named in one order share the work
+    c.execute({ plan: "", orders: [build(`${id(e)},${id(f)}`, "silo")] });
+    expect([e.orders.length, f.orders.length, places().filter((p) => p.startsWith("silo")).length]).toEqual([1, 1, 1]);
+    // and they all get built
+    c.execute({ plan: "", orders: [build(id(e), "solar"), build(id(f), "radar")] });
+    expect(places().length).toBe(5);
+    for (let i = 0; i < 1500 && places().length; i++) { s.players[0]!.metal = s.players[0]!.energy = 1000; s.step(); }
+    expect(["solar", "radar", "silo"].map((d) => s.units.filter((u) => u.owner === 0 && u.def.id === d && u.progress >= 1).length)).toEqual([4, 1, 0]);
+  });
+
+  test("two extractors near one place go to two metal spots", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, e = s.spawn("engineer", 0, b.x + 40, b.z + 40, 1), at = (u: { orders: object[] }) => u.orders.map((o) => (o as { x: number }).x);
+    c.execute({ plan: "", orders: [b, e].map((u) => ({ do: "build" as const, who: `#${u.id}`, what: "mex", where: "home" })) });
+    expect([at(b).length, at(e).length, at(b)[0] !== at(e)[0]]).toEqual([1, 1, true]);
+    // a spot asked for by name is that spot, also for two
+    c.execute({ plan: "", orders: [b, e].map((u) => ({ do: "build" as const, who: `#${u.id}`, what: "mex", where: "m2" })) });
+    expect([at(b), at(e)]).toEqual([[s.map.spots[1]!.x], [s.map.spots[1]!.x]]);
+  });
+
+  test("the model hears when there is not room for all", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, find = s.findPlacement.bind(s);
+    let left = 2;
+    s.findPlacement = (...a) => (left-- > 0 ? find(...a) : null);
+    c.execute({ plan: "", orders: [{ do: "build", who: `#${b.id}`, what: "solar", where: "home", count: 3 }] });
+    expect(b.orders.length).toBe(2);
+    expect(c.report()).toContain("ORDERS THAT FAILED build 3 solar by #1 at home: room for only 2 of 3");
+  });
+
   test("replies are read out of loose text, and one bad order does not sink the rest", () => {
     const r = parseReply('Sure:\n```json\n{"plan":"go","say":null,"orders":[{"do":"attack","who":["#4","#5"],"where":"F7"},{"do":"dance"},{"do":"build","who":3,"what":"mex","where":"m1","count":null}]}\n```');
     expect(r.orders).toEqual([{ do: "attack", who: "#4,#5", where: "F7" }, { do: "build", who: "3", what: "mex", where: "m1" }]);
@@ -111,5 +173,22 @@ describe("Anthropic API provider", () => {
     expect(seen[1].messages.length).toBe(3);
     expect(seen[1].messages[0]).toEqual(seen[0].messages[0]);
     expect(seen[1].messages[2].content).toBe("two");
+  });
+});
+
+describe("Claude Code login", () => {
+  test("no API key reaches the claude command, so a match counts against the plan", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vigrid-test-")), names = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"], was = { ...process.env };
+    // a stand-in that answers with what it was given
+    writeFileSync(join(dir, "claude"), `#!/bin/sh\nwhile read -r line; do echo '{"type":"result","result":"{\\"plan\\":\\"'${names.map((n) => `"\${${n}-none}"`).join("' '")}'\\",\\"orders\\":[]}"}'; done\n`);
+    chmodSync(join(dir, "claude"), 0o755);
+    Object.assign(process.env, { PATH: `${dir}:${was.PATH}` }, Object.fromEntries(names.map((n) => [n, "secret"])));
+    const session = cliProvider.open({ model: "claude-haiku-5-5", effort: "low", system: "" });
+    try { expect((await session.turn("hello")).reply.plan).toBe("none none secret"); } // the last is the login of a plan
+    finally {
+      session.close();
+      for (const n of ["PATH", ...names]) if (was[n] === undefined) delete process.env[n]; else process.env[n] = was[n];
+      rmSync(dir, { recursive: true });
+    }
   });
 });

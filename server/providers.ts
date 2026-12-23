@@ -33,7 +33,8 @@ class CliProcess {
   private cost = 0;
 
   constructor(o: { model: Model; effort: Effort; system: string }) {
-    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDECODE|CLAUDE_CODE_(ENTRYPOINT|SESSION.*|SSE_PORT|CHILD.*)|MAX_THINKING_TOKENS)$/.test(k)));
+    // a key would win over the login, and the match would be billed to the API
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ANTHROPIC_(API_KEY|AUTH_TOKEN)|CLAUDECODE|CLAUDE_CODE_(ENTRYPOINT|SESSION.*|SSE_PORT|CHILD.*)|MAX_THINKING_TOKENS)$/.test(k)));
     this.p = Bun.spawn([
       "claude", "-p", "--model", o.model, "--effort", o.effort, "--system-prompt", o.system,
       // a player, not an agent: no tools, no MCP, no settings, nothing saved
