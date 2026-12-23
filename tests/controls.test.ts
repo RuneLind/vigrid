@@ -332,7 +332,7 @@ describe("what one hears", () => {
     h.c.select([e.id, tank.id]); h.heard(); h.click(free);
     expect([h.heard(), tank.orders]).toEqual([["refused"], []]);
     h.click(taken); h.click(taken);
-    expect([h.heard(), tank.orders.map((o) => o.t)]).toEqual([["place", "place"], ["move", "move"]]);
+    expect([h.heard(), tank.orders.map((o) => o.t)]).toEqual([["refused", "refused"], ["move", "move"]]); // it goes, but the ear must not find the extractor
     // selecting nothing is silent
     h.c.select([]); expect(h.heard()).toEqual([]);
     // the units are gone, and the mode is still on
@@ -363,5 +363,38 @@ describe("what one hears", () => {
     h.c.select([e.id]); e.orders = []; h.c.startPlace("solar"); h.heard();
     h.over(plants[0]!); h.tap(plants[0]!);
     expect([e.orders, h.heard()]).toEqual([[], ["refused"]]);
+  });
+
+  test("a metal spot sounds the same with and without an extractor nobody has seen", async () => {
+    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e]), tank = s.spawn("tank", 0, b.x + 40, b.z + 40, 1), plant = s.spawn("land_factory", 0, b.x - 120, b.z, 1);
+    const [free, taken] = s.map.spots.filter((q) => !s.players.some((_, i) => s.sees(i, { owner: -1, x: q.x, z: q.z }))) as [typeof s.map.spots[0], typeof s.map.spots[0]], full = Array.from({ length: MAX_ORDERS }, () => ({ t: "move" as const, x: 100, z: 100 }));
+    s.players[0]!.explored.fill(1);
+    mex(s, 1, taken);
+    for (const who of [[e], [e, b], [e, tank], [e, plant], [e, b, tank, plant]]) for (let queues = 0; queues < 8; queues++) for (const shiftKey of [false, true]) {
+      const [one, other] = [free, taken].map((spot) => {
+        [e, b, tank].forEach((u, i) => { u.orders = (queues >> i) & 1 ? full.slice() : []; });
+        h.c.select(who.map((u) => u.id)); h.heard();
+        h.click(spot, { shiftKey });
+        return h.heard();
+      });
+      const room = !shiftKey || who.some((u) => u.def.build && u.def.cls !== "building" && !((queues >> [e, b, tank].indexOf(u)) & 1));
+      expect([who.map((u) => u.def.id), queues, shiftKey, one, other]).toEqual([who.map((u) => u.def.id), queues, shiftKey, [room ? "place" : "refused"], [room ? "place" : "refused"]]);
+    }
+  });
+
+  test("a factory answers for what happens to its queue", async () => {
+    const { s } = setup(), b = s.commander(0)!, plant = s.spawn("land_factory", 0, b.x - 120, b.z, 1), h = await hands(s, [plant]), says = (n: number) => { h.heard(); h.c.queueUnit("tank", n); return [h.heard(), plant.queue.map((q) => q.n)]; };
+    expect(says(-1)).toEqual([["refused"], []]);
+    expect(says(5)).toEqual([["select"], [5]]);
+    expect(says(-1)).toEqual([["select"], [4]]);
+    expect(says(99)).toEqual([["select"], [99]]);
+    expect(says(1)).toEqual([["refused"], [99]]);
+    plant.queue = []; plant.making = { def: "tank", progress: 0.5 };
+    expect(says(-1)).toEqual([["select"], []]); // the one being made is called off
+    expect(plant.making).toBeNull();
+    s.over = { winner: 0 } as never;
+    expect(says(1)).toEqual([["refused"], []]);
+    h.click({ x: b.x, z: b.z + 100 });
+    expect(h.heard()).toEqual(["refused"]);
   });
 });

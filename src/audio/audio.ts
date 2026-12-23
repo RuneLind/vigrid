@@ -12,19 +12,19 @@ export class Sound {
   private ctx: AudioContext | null = null;
   private takes = new Map<SoundId | "work", AudioBuffer[]>();
   private voices = new Voices();
-  private playing = new Map<number, { src: AudioBufferSourceNode; gain: GainNode }>();
+  /** `key` is the voice; a message has none */
+  private playing = new Set<{ key: number; src: AudioBufferSourceNode; gain: GainNode }>();
   private last = new Map<string, number>();
   private newsAt = 0;
   private hum: { gain: GainNode; pan: StereoPannerNode; tone: BiquadFilterNode } | null = null;
   private humAt = 0;
   private humming = 0;
-  private told = 0;
   private field!: GainNode; private echo!: GainNode; private plain!: GainNode; private master!: GainNode;
 
   constructor(private prefs: SoundPrefs) {
     if (!Number.isFinite(prefs.volume)) prefs.volume = 0.7;
     // no frames run in a hidden tab, so nothing would stop a sound that repeats
-    document.addEventListener("visibilitychange", () => { if (this.ctx) void (document.hidden ? this.ctx.suspend() : this.ctx.resume()); });
+    document.addEventListener("visibilitychange", () => { (document.hidden ? this.ctx?.suspend() : this.ctx?.resume())?.catch(() => {}); });
   }
 
   /** Computes the sounds, one at a time so the page stays quick, and the short ones first: clicks and alerts are needed at once. */
@@ -104,7 +104,7 @@ export class Sound {
 
   /** Between two matches: nothing goes on from the old one, and the new one starts at tick 0. */
   reset(): void {
-    for (const v of this.playing.values()) this.fade(v);
+    for (const p of this.playing) this.fade(p);
     this.playing.clear(); this.last.clear();
     this.voices = new Voices();
     this.newsAt = 0;
@@ -134,11 +134,13 @@ export class Sound {
     const c = this.ctx!, list = this.takes.get(id);
     if (!list?.length) return; // still being computed
     const b = list[Math.floor(Math.random() * list.length)]!, at = c.currentTime + delay;
-    // what the player is told takes no voice from the battle, so nothing can crowd it out
-    const v = to === this.plain ? { key: -++this.told, drop: 0 } : this.voices.take(id, gain, c.currentTime, delay + b.duration / rate);
-    if (!v) return;
-    const old = this.playing.get(v.drop);
-    if (old) this.fade(old);
+    let key = -1; // what the player is told takes no voice from the battle, so nothing can crowd it out
+    if (to === this.field) {
+      const v = this.voices.take(id, gain, c.currentTime, delay + b.duration / rate);
+      if (!v) return;
+      for (const p of this.playing) if (p.key === v.drop) this.fade(p);
+      key = v.key;
+    }
     const src = new AudioBufferSourceNode(c, { buffer: b, playbackRate: rate }), g = new GainNode(c, { gain });
     let end: AudioNode = src;
     if (far > 0.04) end = end.connect(new BiquadFilterNode(c, { type: "lowpass", frequency: dull(far), Q: 0.4 }));
@@ -146,9 +148,10 @@ export class Sound {
     if (pan) end = end.connect(new StereoPannerNode(c, { pan }));
     end.connect(to);
     if (to === this.field) end.connect(new GainNode(c, { gain: 0.06 + far * 0.5 })).connect(this.echo);
-    src.onended = () => { this.playing.delete(v.key); src.disconnect(); };
+    const me = { key, src, gain: g };
+    src.onended = () => { this.playing.delete(me); src.disconnect(); };
     src.start(at);
-    this.playing.set(v.key, { src, gain: g });
+    this.playing.add(me);
   }
 }
 /** Air takes the high notes first. */
