@@ -15,6 +15,13 @@ export function things(t: Terrain): Thing[] {
   });
 }
 
+/** How many triangles have corners that differ in the third number of this. The shaders take it to be the same all over a triangle. */
+export function mixed(g: THREE.BufferGeometry, name: string): number {
+  const a = g.getAttribute(name), i = g.index!.array; let n = 0;
+  for (let t = 0; t < i.length; t += 3) if (new Set([a.getZ(i[t]!), a.getZ(i[t + 1]!), a.getZ(i[t + 2]!)]).size > 1) n++;
+  return n;
+}
+
 /** What a kit or a plant is made of: how much room it takes up, how large its surface is, how much of that is missing, and how many triangles face another way than the light on them says. */
 export function measure(k: { pos: number[]; nor: number[]; idx: number[] }): { room: number; area: number; gap: number; wrong: number } {
   const { pos: p, nor: n, idx } = k, sum = [0, 0, 0];

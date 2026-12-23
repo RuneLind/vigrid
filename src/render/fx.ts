@@ -80,10 +80,13 @@ export class Particles {
           vec2 at = gl_FragCoord.xy/uView; float z = texture2D(uZ, at).r, r = length(vUv);
           if (vShape > 1.5 && vShape < 2.5) {
             // light thrown on the ground and on units
-            vec3 p = vec3((at*2. - 1.)*uTan*z, -z), l = vMid - p; float far = length(l)/vSize; if (far > 1.) discard;
-            float face = max(0., dot(normalize(cross(dFdx(p), dFdy(p))), l/max(far*vSize, 1e-3))), a = (1. - far*far); a *= a*(.3 + .7*face)*(1. - vK);
+            vec3 p = vec3((at*2. - 1.)*uTan*z, -z), l = vMid - p, up = cross(dFdx(p), dFdy(p)); float far = length(l)/vSize; if (far > 1.) discard;
+            float face = max(0., dot(normalize(up), l/max(far*vSize, 1e-3))), a = (1. - far*far); a *= a*(.3 + .7*face)*(1. - vK);
             gl_FragColor = vec4((texture2D(uWorld, at).rgb*7. + .012)*vCol.rgb*a, 0.); return;
           }
+          // the billows of fire and smoke. Looked up before any pixel is dropped: how small a copy will do shows from the pixels beside it
+          vec3 lay = vShape > 6.5 ? vec3(.10, .11, -.12) : vShape > 5.5 ? vec3(.21, .12, -.34) : vCol.a > .5 ? vec3(.15, .15, .05) : vec3(.19, .19, .05);
+          vec4 n = texture2D(uPuff, vUv*lay.xy + vec2(0., vK*lay.z) + vSeed);
           if (r > 1.) discard;
           // nothing is cut off where it meets the ground: it fades out within its own size
           float round = vShape < .5 || vShape > 4.5 ? vSize*.8 : vShape > 2.5 && vShape < 3.5 ? vSize*.7 : 1.5, soft = clamp((z - vZ + round)/round, 0., 1.), a; vec3 c;
@@ -91,19 +94,18 @@ export class Particles {
           else if (vShape > 7.5) { float k = atan(vUv.y, vUv.x); if (r > .72 + .28*sin(k*2. + vSeed.x*6.3)*sin(k*3. + vSeed.y*6.3)) discard; a = 1.; c = vCol.rgb*(.55 + 1.5*max(0., dot(vec3(vUv, .6), uSun))); }
           else if (vShape > 6.5) {
             // widest a little way out, and torn at its end
-            float n = texture2D(uPuff, vec2(vUv.x*.10, vUv.y*.11 - vK*.12) + vSeed).r, y = vUv.y*.5 + .5, wide = .16 + .84*sin(3.1416*pow(y, .62));
-            float left = (1. - abs(vUv.x)/wide)*(1.35 - y*.95) + (n - .5)*(.4 + y*1.9) - vK*.75, hot = clamp(left*1.25, 0., 1.);
+            float y = vUv.y*.5 + .5, wide = .16 + .84*sin(3.1416*pow(y, .62));
+            float left = (1. - abs(vUv.x)/wide)*(1.35 - y*.95) + (n.r - .5)*(.4 + y*1.9) - vK*.75, hot = clamp(left*1.25, 0., 1.);
             a = smoothstep(.0, .32, left)*(1. - smoothstep(.86, 1., y)); c = vCol.rgb*fire(hot)*a; a *= .3;
           }
           else if (vShape > 5.5) {
-            float n = texture2D(uPuff, vec2(vUv.x*.21, vUv.y*.12 - vK*.34) + vSeed).r, y = vUv.y*.5 + .5, wide = mix(1., .34, y);
-            float left = (1. - abs(vUv.x)/wide)*smoothstep(0., .30, y)*(1.22 - y*.62) + (n - .55)*(.8 + y*1.9) - vK*.5, hot = clamp(left, 0., 1.);
+            float y = vUv.y*.5 + .5, wide = mix(1., .34, y);
+            float left = (1. - abs(vUv.x)/wide)*smoothstep(0., .30, y)*(1.22 - y*.62) + (n.r - .55)*(.8 + y*1.9) - vK*.5, hot = clamp(left, 0., 1.);
             a = smoothstep(.0, .4, left)*smoothstep(0., .15, vK)*(1. - smoothstep(.70, 1., y)); c = vCol.rgb*fire(hot*(.70 - vK*.25))*a; a *= .4;
           }
           else if (vShape > 4.5) { a = pow(1.-r, 2.2)*(1.-vK); c = vCol.rgb*a; a = 0.; }
           else if (vShape > 3.5) { a = (1.-abs(vUv.x))*smoothstep(-1., .8, vUv.y)*(1.-smoothstep(.8, 1., vUv.y))*(1.-vK*vK); c = vCol.rgb*a; a = 0.; }
           else {
-            vec4 n = texture2D(uPuff, vUv*(vCol.a > .5 ? .15 : .19) + vSeed + vec2(0., vK*.05));
             float rim = 1. - smoothstep(.7, 1., r);
             if (vCol.a > .5) {
               // fire: a ball at first, which burns away from the outside and between its billows

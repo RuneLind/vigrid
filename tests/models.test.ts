@@ -5,7 +5,7 @@ import { GRID, Kit, LINK, ROLL, SHIFT } from "../src/render/kit.ts";
 import { levels, model } from "../src/render/models.ts";
 import { units, type Plan } from "../src/render/units.ts";
 import { DEFS, type DefId } from "../src/sim/defs.ts";
-import { measure } from "./measure.ts";
+import { measure, mixed } from "./measure.ts";
 
 type Lod = { start: number; count: number }[];
 const ids = Object.keys(DEFS) as DefId[], plans = { ...units, ...buildings } as Record<DefId, Plan>;
@@ -25,7 +25,7 @@ describe("models", () => {
       // a corner lies on its own face, whose size is negative where it has no end, and its direction is one long
       const f = g.getAttribute("face"), d = g.getAttribute("normal"), off: number[] = [];
       for (let i = 0; i < n; i++) { const [x, y, w, h] = [f.getX(i), f.getY(i), Math.abs(f.getZ(i)), Math.abs(f.getW(i))]; if (!(w > 0 && h > 0 && x > -0.01 && y > -0.01 && x < w + 0.02 && y < h + 0.02) || Math.abs(Math.hypot(d.getX(i), d.getY(i), d.getZ(i)) - 1) > 0.001) off.push(i); }
-      expect([id, part, off.slice(0, 3)]).toEqual([id, part, []]);
+      expect([id, part, off.slice(0, 3), mixed(g, "info")]).toEqual([id, part, [], 0]);
     }
   });
 

@@ -175,7 +175,6 @@ export function unitMaterial(): { paint: THREE.MeshStandardMaterial; depth: THRE
         diffuseColor.rgb = mix(vTint.rgb*vTint.rgb, vTeam.rgb*.86, vInfo.x);
         diffuseColor.rgb = surface(diffuseColor.rgb, vInfo.x);
         float over = vP.y - vInst.z; bool holo = vInst.x < ${DONE} && over > 0.;
-        if (holo && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y)*2., 4.) > .5) discard;
         float ember = 0.;
         if (vInst.w > 1.5) {
           // burnt out: soot, rust where the paint is gone, and a glow in the cracks that dies down
@@ -199,7 +198,9 @@ export function unitMaterial(): { paint: THREE.MeshStandardMaterial; depth: THRE
         if (holo) { diffuseColor.rgb *= .15; totalEmissiveRadiance = vec3(.05, .26, .15)*(.65 + .35*sin(vP.y*1.4 - uTime*7.)); }
         else if (vInst.x < ${DONE}) totalEmissiveRadiance += vec3(.12, .5, .3)*(1. - smoothstep(0., 1.2, -over))*step(.06, vInst.x);`)
       // less light gets into corners: little of the sky, and somewhat less of the sun
-      .replace("#include <aomap_fragment>", "{ float open = vTint.a; reflectedLight.indirectDiffuse *= open; reflectedLight.indirectSpecular *= open*open; reflectedLight.directDiffuse *= mix(1., open, .42); reflectedLight.directSpecular *= mix(1., open, .6); }");
+      .replace("#include <aomap_fragment>", "{ float open = vTint.a; reflectedLight.indirectDiffuse *= open; reflectedLight.indirectSpecular *= open*open; reflectedLight.directDiffuse *= mix(1., open, .42); reflectedLight.directSpecular *= mix(1., open, .6); }")
+      // of what is not built yet only every fourth pixel is drawn. The others are dropped last: until then they help to tell how things change from pixel to pixel
+      .replace("#include <dithering_fragment>", "#include <dithering_fragment>\nif (holo && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y)*2., 4.) > .5) discard;");
   };
   return { paint, depth };
 }

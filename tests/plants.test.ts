@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { growth, KINDS, type Kind } from "../src/render/plants.ts";
-import { measure } from "./measure.ts";
+import { measure, mixed } from "./measure.ts";
 
 /** A plant or a stone in one of its versions, the simplest first. */
 function look(kind: Kind, q: number) {
@@ -15,7 +15,7 @@ test("every plant and stone has all that its colours, light and wind need, and i
     const g = growth(kind), n = g.getAttribute("position").count, normal = g.getAttribute("normal");
     expect([kind, ...["position", "normal", "color", "leaf"].map((k) => { const a = g.getAttribute(k); return [a.itemSize, a.count === n]; })]).toEqual([kind, [3, true], [3, true], [4, true], [4, true]]);
     for (let i = 0; i < n; i++) expect(Math.abs(Math.hypot(normal.getX(i), normal.getY(i), normal.getZ(i)) - 1)).toBeLessThan(0.02);
-    expect([kind, g.getAttribute("position").array.every(Number.isFinite), Math.max(...g.index!.array) < n, growth(kind) === g]).toEqual([kind, true, true, true]);
+    expect([kind, g.getAttribute("position").array.every(Number.isFinite), Math.max(...g.index!.array) < n, growth(kind) === g, mixed(g, "leaf")]).toEqual([kind, true, true, true, 0]);
   }
 });
 
