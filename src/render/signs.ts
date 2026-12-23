@@ -29,7 +29,7 @@ export class Rings {
   begin(): void { this.n = 0; }
   put(x: number, y: number, z: number, r: number, color: THREE.Color): void {
     if (this.n >= this.max) return;
-    // the radius in CSS pixels, where it gets the fewest: on the far side or to the side. The square ends where the rim does
+    // the radius in CSS pixels, where it gets the fewest: on the far side or to the side. The square ends about where the rim does
     const at = (dx: number, dz: number) => this.cam.project(x + dx, y + 1, z + dz), s = r * 1.1, px = Math.min(at(0, -r).y - at(0, -s).y, at(s, 0).x - at(r, 0).x) * 10, half = r * (1 + RIM / Math.max(1, px));
     this.mesh.setMatrixAt(this.n, this.o.makeScale(half, r, half).setPosition(x, y + 1, z)); this.mesh.setColorAt(this.n++, color);
   }
