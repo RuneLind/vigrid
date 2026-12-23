@@ -1,6 +1,6 @@
 import { DEFS, type DefId } from "../sim/defs.ts";
 import type { Command, Sim, Unit } from "../sim/sim.ts";
-import { parsePlace, sectorOf } from "./places.ts";
+import { parsePlace, sectorCenter, sectorOf } from "./places.ts";
 import type { LlmOrder, LlmReply } from "./schema.ts";
 
 const RESERVE = "reserve";
@@ -8,6 +8,7 @@ const isDef = (s: string): s is DefId => Object.hasOwn(DEFS, s);
 const tidyDef = (s = "") => s.trim().toLowerCase().replace(/[\s-]+/g, "_").replace(/s$/, (m, i: number, t: string) => (isDef(t) ? m : ""));
 const count = <T,>(xs: T[], key: (x: T) => string) => { const m = new Map<string, number>(); for (const x of xs) m.set(key(x), (m.get(key(x)) ?? 0) + 1); return m; };
 const list = (m: Map<string, number>) => [...m].map(([k, n]) => `${n} ${k}`).join(", ");
+const NO_ROOM = "no room for";
 const label = (o: LlmOrder) => [o.do, o.count, o.type, o.what, o.who && `by ${o.who}`, o.where && `at ${o.where}`].filter(Boolean).join(" ");
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -115,11 +116,13 @@ export class LlmCommander {
     this.plan = r.plan.slice(0, 400);
     if (r.notes) this.notes = r.notes.slice(0, 600);
     const done: string[] = [];
+    const orders = r.orders.slice(0, 24), lines = orders.length, why = new Map<LlmOrder, string>();
     this.ordered.clear();
-    for (const o of r.orders.slice(0, 24)) {
+    for (const [i, o] of orders.entries()) { // grows while it runs
       let err: string | null;
       try { err = this.one(o); } catch (e) { err = e instanceof Error ? e.message : String(e); }
-      if (err) this.problems.push(`${label(o)}: ${err}`); else done.push(label(o));
+      if (i < lines && err?.startsWith(NO_ROOM)) { orders.push(o); why.set(o, err); } // a later line may take a builder off the place: try once more
+      else if (err) this.problems.push(`${label(o)}: ${why.get(o) ?? err}`); else done.push(label(o));
     }
     return done;
   }
@@ -165,14 +168,16 @@ export class LlmCommander {
         if (!isDef(def) || DEFS[def].cls !== "building") return `no structure called "${o.what}"`;
         const near = at(), us = this.who(o.who).filter((u) => u.def.build && u.def.cls !== "building");
         const ids = need(us);
-        const exact = def === "mex" ? sim.spotAt(near.x, near.z, 24) : undefined;
+        const sector = sectorCenter(o.where ?? ""), exact = def === "mex" && !(sector?.x === near.x && sector.z === near.z) ? sim.spotAt(near.x, near.z, 24) : undefined;
         if (exact && sim.spotOwner(exact.id) === me) return `${exact.id} already has your extractor`;
+        const goes = (u: Unit) => !o.queue && !this.ordered.has(u.id); // this order replaces what it had
+        if (exact && us.every((u) => !goes(u) && u.orders.some((q) => q.t === "build" && q.def === "mex" && sim.spotAt(q.x, q.z, 1) === exact))) return `${exact.id} is already on order`;
         const all = def === "mex" ? 1 : Math.min(6, n);
         for (let i = 0; i < all; i++) {
-          const dropped = o.queue ? [] : us.filter((u) => !this.ordered.has(u.id)); // this order replaces what they had
-          const p = exact ?? sim.findPlacement(def, near.x, near.z, def === "mex" ? 260 : 340, this.planned(dropped));
+          const find = (planned?: ReturnType<typeof this.planned>) => sim.findPlacement(def, near.x, near.z, def === "mex" ? 260 : 340, planned);
+          const p = exact ?? find(this.planned(us.filter(goes)));
           if (!p && i) { this.problems.push(`${label(o)}: room for only ${i} of ${all}`); return null; }
-          if (!p) return `no room for ${def} near ${o.where}`;
+          if (!p) return `${NO_ROOM} ${def} near ${o.where}${find() ? " beside what is on order" : ""}`;
           const err = send({ c: "order", units: ids, order: { t: "build", def, x: p.x, z: p.z }, queue: o.queue || i > 0 });
           if (err) return err;
         }

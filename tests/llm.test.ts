@@ -145,6 +145,80 @@ describe("orders", () => {
     expect([at(b), at(e)]).toEqual([[s.map.spots[1]!.x], [s.map.spots[1]!.x]]);
   });
 
+  test("work handed from one builder to another in one reply gets the places that come free", () => {
+    for (const first of ["commander", "engineer"]) {
+      const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, e = s.spawn("engineer", 0, b.x + 40, b.z + 40, 1), mex = (u: { id: number }, count = 1) => Array.from({ length: count }, () => ({ do: "build" as const, who: `#${u.id}`, what: "mex", where: "home" }));
+      c.execute({ plan: "", orders: mex(b, 3) });
+      const spots = b.orders.map((o) => (o as { x: number }).x), other = { do: "build" as const, who: `#${b.id}`, what: "land_factory", where: "home" };
+      expect(new Set(spots).size).toBe(3);
+      c.execute({ plan: "", orders: first === "commander" ? [other, ...mex(e, 3)] : [...mex(e, 3), other] });
+      expect([first, c.failed]).toEqual([first, []]);
+      expect(e.orders.map((o) => (o as { x: number }).x).sort()).toEqual(spots.sort());
+      expect(b.orders).toMatchObject([{ t: "build", def: "land_factory" }]);
+    }
+  });
+
+  test("only orders that really go give their places away, and only when there is no other", () => {
+    const start = () => {
+      const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, e = s.spawn("engineer", 0, b.x + 40, b.z + 40, 1), order = (u: { id: number }, what: string, queue = false) => ({ do: "build" as const, who: `#${u.id}`, what, where: "home", queue });
+      const xs = (u: { orders: unknown[] }) => u.orders.map((o) => (o as { x: number }).x);
+      return { c, b, e, order, xs };
+    };
+    // the commander goes on with its extractors, and then does something else
+    const a = start();
+    a.c.execute({ plan: "", orders: [1, 2, 3].map(() => a.order(a.b, "mex")) });
+    a.c.execute({ plan: "", orders: [a.order(a.e, "mex"), a.order(a.b, "land_factory", true), a.order(a.b, "radar")] });
+    expect([a.e.orders.length, a.b.orders.length, a.c.failed.length]).toEqual([0, 5, 1]);
+    // it leaves one, but there are others
+    const d = start();
+    d.c.execute({ plan: "", orders: [d.order(d.b, "mex")] });
+    d.c.execute({ plan: "", orders: [d.order(d.e, "mex"), { ...d.order(d.b, "mex"), what: "castle" }] });
+    expect([d.c.failed.length, d.e.orders.length, d.xs(d.e)[0] === d.xs(d.b)[0]]).toEqual([1, 1, false]);
+  });
+
+  test("a refused order keeps its reason, and only a lack of room is worth a second try", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, bare = [..."ABCDEFGHIJKLMNOP"].flatMap((l) => Array.from({ length: 16 }, (_, i) => `${l}${i + 1}`)).find((q) => { const m = sectorCenter(q)!; return !s.findPlacement("mex", m.x, m.z, 260); })!;
+    // the second line takes the only idle builder
+    c.execute({ plan: "", orders: [{ do: "build", who: "idle", what: "mex", where: bare }, { do: "build", who: "idle", what: "solar", where: "home" }] });
+    expect(c.failed).toEqual([`build mex by idle at ${bare}: no room for mex near ${bare}`]);
+    // nobody was idle when it was asked
+    c.report();
+    c.execute({ plan: "", orders: [{ do: "build", who: "idle", what: "radar", where: "home" }, { do: "stop", who: "commander" }] });
+    expect([b.orders, c.failed]).toEqual([[], [`build radar by idle at home: nobody matches "idle"`]]);
+  });
+
+  test("a metal spot is not ordered twice by mistake, and the model hears why", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, e = s.spawn("engineer", 0, b.x + 40, b.z + 40, 1), mex = (u: { id: number }, where: string, queue = false) => ({ do: "build" as const, who: `#${u.id}`, what: "mex", where, queue });
+    // the nearest spot, and then the same one by name
+    c.execute({ plan: "", orders: [mex(b, "home")] });
+    const at = b.orders[0] as { x: number; z: number }, id = s.spotAt(at.x, at.z, 1)!.id;
+    c.execute({ plan: "", orders: [mex(b, "home"), mex(b, id)] });
+    expect([b.orders.length, c.failed]).toEqual([1, [`build mex by #${b.id} at ${id}: ${id} is already on order`]]);
+    // but it may be told the same again
+    c.report();
+    c.execute({ plan: "", orders: [mex(b, id)] });
+    expect([b.orders.length, c.failed]).toEqual([1, []]);
+    // all spots near home are on order: that is not the same as no spots
+    c.report();
+    c.execute({ plan: "", orders: Array.from({ length: 12 }, () => mex(b, "home")) });
+    expect(b.orders.length).toBeGreaterThan(1);
+    c.report();
+    c.execute({ plan: "", orders: [mex(e, "home")] });
+    expect(c.failed).toEqual([`build mex by #${e.id} at home: no room for mex near home beside what is on order`]);
+    c.report();
+    const bare = [..."ABCDEFGHIJKLMNOP"].flatMap((l) => Array.from({ length: 16 }, (_, i) => `${l}${i + 1}`)).find((q) => { const m = sectorCenter(q)!; return !s.findPlacement("mex", m.x, m.z, 260); })!;
+    c.execute({ plan: "", orders: [mex(e, bare)] });
+    expect(c.failed).toEqual([`build mex by #${e.id} at ${bare}: no room for mex near ${bare}`]);
+  });
+
+  test("a sector with a metal spot in the middle is still a sector", () => {
+    const s = new Sim(2, [{ name: "A" }, { name: "B" }]), c = new LlmCommander(s, 0), b = s.commander(0)!, mid = sectorCenter("F7")!, spot = s.spotAt(mid.x, mid.z, 24)!, us = [40, 70].map((d) => s.spawn("engineer", 0, b.x + d, b.z + d, 1));
+    const put = (where: string) => { c.execute({ plan: "", orders: us.map((u) => ({ do: "build" as const, who: `#${u.id}`, what: "mex", where })) }); return us.map((u) => s.spotAt((u.orders[0] as { x: number }).x, (u.orders[0] as { z: number }).z, 1)!.id); };
+    const [one, two] = put("F7");
+    expect([one, two !== spot.id]).toEqual([spot.id, true]);
+    expect(put(spot.id)).toEqual([spot.id, spot.id]);
+  });
+
   test("the model hears when there is not room for all", () => {
     const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, find = s.findPlacement.bind(s);
     let left = 2;
