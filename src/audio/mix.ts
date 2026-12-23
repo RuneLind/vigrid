@@ -104,11 +104,13 @@ export function alertFor(n: Pick<News, "kind" | "def">): SoundId | null {
   if (!d) return null;
   if (n.kind === "built") return d.size >= BIG ? "built" : null;
   if (n.kind !== "attacked" && n.kind !== "lost") return null;
-  if (d.id === "commander") return n.kind === "attacked" ? "alarm" : null; // losing him ends the match, which has its own sound
+  if (d.id === "commander") return null; // see underFire; losing him ends the match, which has its own sound
   return d.cls === "building" || d.id === "engineer" ? "warning" : null;
 }
+/** Has the player's commander been hit since that tick? The match news tells only when an attack begins. */
+export const underFire = (sim: Sim, me: number, tick: number): boolean => (sim.commander(me)?.lastHit ?? -1) > tick;
 /** Seconds before the same message may sound again. */
-export const AGAIN: Partial<Record<SoundId, number>> = { alarm: 7, warning: 12, built: 0.25, refused: 0.15, select: 0.04, order: 0.06, place: 0.06 };
+export const AGAIN: Partial<Record<SoundId, number>> = { alarm: 10, warning: 12, built: 0.25, refused: 0.15, select: 0.04, order: 0.06, place: 0.06 };
 
 /** How many of a kind may sound at once. A few carry a battle; more only blur it. */
 const OF_A_KIND: Partial<Record<SoundId, number>> = { zap: 6, cannon: 6, howitzer: 5, rocket: 5, hit: 6, blast: 6, collapse: 4, lance: 4, bombs: 3 };

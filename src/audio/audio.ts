@@ -1,5 +1,5 @@
 import type { Sim } from "../sim/sim.ts";
-import { AGAIN, Voices, alertFor, fresh, listen, workshop, type Ear, type SoundId } from "./mix.ts";
+import { AGAIN, Voices, alertFor, fresh, listen, underFire, workshop, type Ear, type SoundId } from "./mix.ts";
 import { RATE, RECIPES, render } from "./synth.ts";
 
 export interface SoundPrefs { volume: number; muted: boolean }
@@ -18,15 +18,18 @@ export class Sound {
   private hum: { gain: GainNode; pan: StereoPannerNode; tone: BiquadFilterNode } | null = null;
   private humAt = 0;
   private humming = 0;
+  private told = 0;
   private field!: GainNode; private echo!: GainNode; private plain!: GainNode; private master!: GainNode;
 
   constructor(private prefs: SoundPrefs) {
+    if (!Number.isFinite(prefs.volume)) prefs.volume = 0.7;
     // no frames run in a hidden tab, so nothing would stop a sound that repeats
     document.addEventListener("visibilitychange", () => { if (this.ctx) void (document.hidden ? this.ctx.suspend() : this.ctx.resume()); });
   }
 
   /** Computes the sounds, one at a time so the page stays quick, and the short ones first: clicks and alerts are needed at once. */
   async prepare(): Promise<void> {
+    if (typeof AudioBuffer === "undefined") return;
     for (const id of (Object.keys(RECIPES) as (keyof typeof RECIPES)[]).sort((a, b) => RECIPES[a].len - RECIPES[b].len)) {
       const list: AudioBuffer[] = [];
       this.takes.set(id, list);
@@ -39,10 +42,13 @@ export class Sound {
     }
   }
 
-  /** Call from a click. */
+  /** Call from a click. A computer without working sound gets a silent game, and another try at the next click. */
   unlock(): void {
-    if (this.ctx) { if (this.ctx.state !== "running" && !document.hidden) void this.ctx.resume(); return; }
-    if (typeof AudioContext === "undefined") return;
+    try { if (!this.ctx) this.open(); } catch { this.ctx?.close().catch(() => {}); this.ctx = null; return; }
+    if (this.ctx!.state !== "running" && !document.hidden) this.ctx!.resume().catch(() => {}); // not allowed yet
+  }
+
+  private open(): void {
     const c = (this.ctx = new AudioContext({ latencyHint: "interactive" }));
     this.master = new GainNode(c, { gain: 0 });
     const safety = new DynamicsCompressorNode(c, { threshold: -4, knee: 3, ratio: 20, attack: 0.002, release: 0.12 });
@@ -56,7 +62,6 @@ export class Sound {
     this.plain.connect(safety);
     safety.connect(this.master).connect(c.destination);
     this.apply();
-    void c.resume();
   }
 
   /** The echo of open ground: two seconds of noise that fades and gets duller. */
@@ -78,7 +83,7 @@ export class Sound {
   /** A sound for the player: a click, an order, an alert. */
   play(id: SoundId): void {
     const c = this.ctx;
-    if (!c || this.prefs.muted) return;
+    if (!c || this.prefs.muted || !this.takes.get(id)?.length) return;
     const now = c.currentTime;
     if (now - (this.last.get(id) ?? -99) < (AGAIN[id] ?? 0)) return;
     this.last.set(id, now);
@@ -87,11 +92,12 @@ export class Sound {
 
   /** Once per frame, before the renderer empties `sim.fx`. */
   frame(sim: Sim, viewer: number, me: number, ear: Ear, running: boolean): void {
-    const news = me < 0 ? [] : sim.players[me]!.news.filter((n) => n.tick > this.newsAt);
+    const news = me < 0 ? [] : sim.players[me]!.news.filter((n) => n.tick > this.newsAt), hit = underFire(sim, me, this.newsAt);
     this.newsAt = sim.tick;
     const c = this.ctx;
     if (!c || c.state !== "running" || this.prefs.muted) return;
     for (const q of fresh(listen(sim, viewer, ear, Math.random), this.last, c.currentTime)) this.start(q.id, q.gain, q.pan, q.rate, q.far, q.delay, this.field);
+    if (hit) this.play("alarm");
     for (const n of news) { const id = alertFor(n); if (id) this.play(id); }
     if (c.currentTime - this.humAt > 0.15 || !running) { this.humAt = c.currentTime; this.work(running ? workshop(sim, viewer, ear) : { gain: 0, pan: 0, far: 0 }); }
   }
@@ -118,7 +124,9 @@ export class Sound {
   private start(id: SoundId, gain: number, pan: number, rate: number, far: number, delay: number, to: GainNode): void {
     const c = this.ctx!, list = this.takes.get(id);
     if (!list?.length) return; // still being computed
-    const b = list[Math.floor(Math.random() * list.length)]!, at = c.currentTime + delay, v = this.voices.take(id, gain, c.currentTime, delay + b.duration / rate);
+    const b = list[Math.floor(Math.random() * list.length)]!, at = c.currentTime + delay;
+    // what the player is told takes no voice from the battle, so nothing can crowd it out
+    const v = to === this.plain ? { key: -++this.told, drop: 0 } : this.voices.take(id, gain, c.currentTime, delay + b.duration / rate);
     if (!v) return;
     const old = this.playing.get(v.drop);
     if (old) { old.gain.gain.setTargetAtTime(0, c.currentTime, 0.012); old.src.stop(c.currentTime + 0.08); }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { AGAIN, Voices, alertFor, falloff, fresh, listen, workshop, type Cue, type Ear } from "../src/audio/mix.ts";
+import { Voices, alertFor, falloff, fresh, listen, workshop, type Cue, type Ear } from "../src/audio/mix.ts";
 import { RATE, RECIPES, render } from "../src/audio/synth.ts";
 import { Rng } from "../src/sim/rng.ts";
 import { Sim, type Fx } from "../src/sim/sim.ts";
@@ -86,12 +86,11 @@ describe("what is heard", () => {
 });
 
 test("the player is told about the commander and the base, not about every tank", () => {
-  expect(alertFor({ kind: "attacked", def: "commander" })).toBe("alarm");
   expect(alertFor({ kind: "attacked", def: "solar" })).toBe("warning");
+  expect(alertFor({ kind: "attacked", def: "commander" })).toBeNull(); // his alarm goes on for as long as he is hit
   expect(alertFor({ kind: "lost", def: "engineer" })).toBe("warning");
   expect(alertFor({ kind: "attacked", def: "tank" })).toBeNull();
   expect(alertFor({ kind: "killed", def: "commander" })).toBeNull();
-  expect(AGAIN.alarm).toBeGreaterThan(5);
 });
 
 test("shots an instant after the same shots are left out, other sounds are not", () => {
