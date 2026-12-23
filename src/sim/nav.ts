@@ -46,9 +46,9 @@ export class Nav {
   }
 
   /** Call once per tick: limits how many outdated fields are rebuilt in it. */
-  beginTick(): void {
+  beginTick(rebuilds = 3): void {
     this.clock++;
-    this.budget = 3;
+    this.budget = rebuilds;
   }
 
   setOccupied(cells: number[], id: number): void {

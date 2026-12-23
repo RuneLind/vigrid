@@ -80,7 +80,7 @@ export class Routes {
     if (viewer < 0 || !units.length) return NONE;
     this.calls++;
     this.learn(viewer);
-    this.nav.beginTick();
+    this.nav.beginTick(Infinity); // an outdated field would be drawn as if it were right; `budget` keeps the time down
     const until = performance.now() + this.budget, legs: Leg[] = [], stops: Stop[] = [], drawn = new Set<string>(), marked = new Set<string>();
     const chains = new Map<Unit, Order[]>();
     for (const u of units) {
@@ -89,17 +89,17 @@ export class Routes {
     }
 
     /** One leg from a place to a stop, unless another group already drew the same. Returns where it ends. */
-    const go = (us: Unit[], from: Spot, k: number, to: Spot, stop: number, t: Order["t"], isNext: boolean, air: boolean): { end: Spot; ok: boolean } => {
-      const key = `${air ? "a" : "g"}${Math.round(from.x)},${Math.round(from.z)}>${Math.round(to.x)},${Math.round(to.z)}|${Math.round(stop)}`, place = `${us[0]!.id}/${k}/${t}`;
+    const go = (us: Unit[], from: Spot, k: number, to: Spot, { stop, reach }: Halt, t: Order["t"], isNext: boolean, air: boolean): { end: Spot; ok: boolean } => {
+      const key = `${air ? "a" : "g"}${Math.round(from.x)},${Math.round(from.z)}>${Math.round(to.x)},${Math.round(to.z)}|${Math.round(stop)},${Math.round(reach)}`, place = `${us[0]!.id}/${k}/${t}`;
       let w = this.ways.get(key);
       if (!w || (w.version !== this.nav.version && !air)) {
-        if (performance.now() < until || !legs.length) this.ways.set(key, (w = { ...(air ? straight(from, to, stop) : this.drive(from, to, stop)), version: this.nav.version, used: 0 }));
+        if (performance.now() < until || !legs.length) this.ways.set(key, (w = { ...(d2(from, to) <= reach ? { pts: [from.x, from.z, from.x, from.z], ok: true } : air ? straight(from, to, stop) : this.drive(from, to, stop)), version: this.nav.version, used: 0 }));
       }
       if (w) w.used = this.calls;
       const show = w ?? this.shown.get(place);
       if (!show) return { end: to, ok: true };
       this.shown.set(place, show);
-      if (!drawn.has(key) && legs.length < MAX_LEGS) { drawn.add(key); legs.push({ pts: show.pts, ok: show.ok, t, next: isNext, lift: air && k === 0 ? us[0]!.y : 0 }); }
+      if (!drawn.has(key) && legs.length < MAX_LEGS) { drawn.add(key); legs.push({ pts: show.pts, ok: show.ok, t, next: isNext, lift: air && k === 0 && us[0]!.def.cls === "air" ? us[0]!.y : 0 }); }
       const n = show.pts.length;
       return { end: { x: show.pts[n - 2]!, z: show.pts[n - 1]! }, ok: show.ok };
     };
@@ -109,7 +109,7 @@ export class Routes {
       if (legs.length >= MAX_LEGS) return;
       const parts = new Map<string, Unit[]>();
       const first = us[0]!, loop = k > 1 && k === first.orders.length ? first.orders.find((q): q is Walk => q.t === "patrol") : undefined;
-      if (loop && all) go(us, from, k, { x: loop.fx ?? loop.x, z: loop.fz ?? loop.z }, 0, "patrol", false, air); // a patrol starts over after its last stop
+      if (loop && all) go(us, from, k, { x: loop.fx ?? loop.x, z: loop.fz ?? loop.z }, THERE, "patrol", false, air); // a patrol starts over after its last stop
       for (const u of us) {
         const o = chains.get(u)![k];
         if (!o) continue;
@@ -121,13 +121,13 @@ export class Routes {
         if ("target" in o || o.t === "build") {
           const at = "target" in o ? this.find(viewer, o) : o;
           if (!at) { follow(part, from, k + 1, air); continue; }
-          const leg = go(part, from, k, at, standOff(part[0]!, o, sim), o.t, isNext, air);
+          const leg = go(part, from, k, at, halt(part[0]!, o, sim, !("target" in o) || this.seen(viewer, o.target)), o.t, isNext, air);
           mark({ ...s, x: at.x, z: at.z, ok: leg.ok, stand: leg.ok ? leg.end : undefined, def: o.t === "build" ? o.def : undefined, begun: o.t === "build" && !!o.site });
           follow(part, leg.ok ? leg.end : from, k + 1, air);
         } else {
           const goal = (u: Unit) => { const q = chains.get(u)![k] as Walk; return { x: q.fx ?? q.x, z: q.fz ?? q.z }; };
           for (const c of clumps(part, goal, 48)) {
-            const leg = go(c, from, k, middle(c, goal), 0, o.t, isNext, air);
+            const leg = go(c, from, k, middle(c, goal), THERE, o.t, isNext, air);
             mark({ ...s, ...leg.end, ok: leg.ok });
             follow(c, leg.ok ? leg.end : from, k + 1, air);
           }
@@ -135,7 +135,7 @@ export class Routes {
       }
     };
     for (const air of [false, true]) {
-      const us = [...chains.keys()].filter((u) => (u.def.cls === "air") === air && chains.get(u)!.length);
+      const us = [...chains.keys()].filter((u) => flies(u) === air && chains.get(u)!.length);
       for (const c of clumps(us, (u) => u, 72)) follow(c, middle(c, (u) => u), 0, air);
     }
     if (this.ways.size > 500) for (const [k, w] of this.ways) if (w.used < this.calls - 60) this.ways.delete(k);
@@ -163,9 +163,9 @@ export class Routes {
   private find(viewer: number, o: Extract<Order, { target: number }>): Spot | undefined {
     const { sim } = this;
     if (o.t === "reclaim") return sim.wrecks.get(o.target);
-    const v = sim.get(o.target);
-    return v && sim.detects(viewer, v) ? v : sim.players[viewer]!.ghosts.get(o.target);
+    return this.seen(viewer, o.target) ? sim.get(o.target) : sim.players[viewer]!.ghosts.get(o.target);
   }
+  private seen(viewer: number, id: number): boolean { const v = this.sim.get(id); return !!v && this.sim.detects(viewer, v); }
 
   /** The same choices as `Sim.steer`, a few units at a time, but strict about corners. */
   private drive(from: Spot, to: Spot, stop: number): { pts: number[]; ok: boolean } {
@@ -229,14 +229,20 @@ function takes(u: Unit, o: Order): boolean {
   return !("target" in o) || o.target !== u.id;
 }
 
-/** How far from the target the unit stops, as in `Sim.think`. */
-function standOff(u: Unit, o: Order, sim: Sim): number {
+/** An aircraft, or a factory that makes them. */
+const flies = (u: Unit): boolean => u.def.cls === "air" || (u.def.cls === "building" && !!u.def.build?.options.every((d) => DEFS[d].cls === "air"));
+
+/** Distances to a target: a unit closer than `reach` starts at once, any other goes on to `stop`. */
+interface Halt { stop: number; reach: number }
+const THERE: Halt = { stop: 0, reach: 0 };
+/** The same distances as in `Sim.think`. */
+function halt(u: Unit, o: Order, sim: Sim, seen: boolean): Halt {
   const b = u.def.build, w = u.def.weapon, r = ("target" in o ? sim.get(o.target)?.def.radius : undefined) ?? 0;
-  if (o.t === "build") return (b!.range + DEFS[o.def].radius) * 0.88;
-  if (u.def.cls === "air") return 0;
-  if (o.t === "reclaim") return b!.range * 0.85;
-  if (o.t === "overcharge") return OVERCHARGE.range * 0.9;
-  if (o.t === "attack") return w!.range * 0.85 + r * 0.7;
-  if (o.t === "repair" && b) return b.range * 0.8 + r;
-  return r + 34;
+  if (o.t === "build") { const reach = b!.range + DEFS[o.def].radius; return { stop: reach * 0.88, reach }; }
+  if (u.def.cls === "air") return THERE;
+  if (o.t === "reclaim") return { stop: b!.range * 0.85, reach: b!.range };
+  if (o.t === "overcharge") return { stop: OVERCHARGE.range * 0.9, reach: OVERCHARGE.range + r * 0.7 };
+  if (o.t === "attack") return seen ? { stop: w!.range * 0.85 + r * 0.7, reach: w!.range * 0.92 + r * 0.7 } : { stop: w!.range * 0.8, reach: w!.range * 0.8 };
+  if (o.t === "repair" && b) return { stop: b.range * 0.8 + r, reach: b.range + r * 0.7 };
+  return { stop: r + 34, reach: r + 48 };
 }

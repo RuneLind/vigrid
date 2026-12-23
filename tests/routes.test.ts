@@ -24,6 +24,16 @@ function shores(s: Sim): [{ x: number; z: number }, { x: number; z: number }] {
   throw new Error("no lake");
 }
 
+/** Ground no way leads to, and a place on the mainland at most `d` from it. */
+function shoal(d: number): [Sim, { x: number; z: number }, { x: number; z: number }] {
+  for (let seed = 1; seed < 60; seed++) {
+    const s = duel(seed), main = s.nav.field(s.nav.nearestFree(1024, 1024)), open = [...s.map.blocked.keys()].filter((i) => !s.map.blocked[i]).map((i) => Nav.center(i)), dry = open.filter((p) => s.nav.reachable(main, p.x, p.z));
+    if (dry.length < open.length / 2) continue;
+    for (const p of open) if (!s.nav.reachable(main, p.x, p.z)) { const q = dry.find((v) => Math.hypot(v.x - p.x, v.z - p.z) < d); if (q) return [s, p, q]; }
+  }
+  throw new Error("no shoal");
+}
+
 describe("route preview", () => {
   test("goes around a lake, and the unit then drives that way", () => {
     const s = duel(), [a, b] = shores(s), t = s.spawn("tank", 0, a.x, a.z, 1), r = routes(s);
@@ -139,5 +149,47 @@ describe("route preview", () => {
     const isle = s.map.blocked.findIndex((v, i) => !v && !s.nav.reachable(s.nav.field(Nav.cell(a.x, a.z)), Nav.center(i).x, Nav.center(i).z));
     if (isle < 0) throw new Error("map 7 has no island");
     expect(r.plan(0, [t], [{ t: "move", ...Nav.center(isle) }], true).legs.at(-1)).toMatchObject({ ok: false, next: true });
+  });
+
+  test("a building on the last of many stops bends that leg too", () => {
+    const s = duel(1), r = routes(s), t = s.spawn("tank", 0, s.map.spots[0]!.x, s.map.spots[0]!.z, 1);
+    s.map.spots.slice(2, 8).forEach((p, k) => order(s, [t], { t: "move", x: p.x, z: p.z }, k > 0));
+    const last = spots(r.plan(0, [t], [], true).legs.at(-1)!), at = last.slice(8, -8).map((p) => s.snap("solar", p.x, p.z)).find((p) => s.canPlace("solar", p.x, p.z))!;
+    const wall = s.spawn("solar", 0, at.x, at.z, 1), cells: number[] = [];
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) cells.push(Nav.cell(at.x + dx * 16, at.z + dz * 16));
+    s.nav.setOccupied((wall.cells = cells), wall.id);
+    for (let i = 0; i < 3; i++) {
+      const { legs } = r.plan(0, [t], [], true);
+      expect(legs.length).toBe(6);
+      for (const l of legs) { expect(l.ok).toBe(true); along(l, (x, z) => { if (s.nav.blockedAt(x, z)) throw new Error(`call ${i}: blocked at ${x},${z}`); }); }
+    }
+  });
+
+  test("a target already within reach needs no way to it", () => {
+    const [s, there, here] = shoal(90), r = routes(s), t = s.spawn("tank", 0, here.x, here.z, 1), foe = s.spawn("engineer", 1, there.x, there.z, 1);
+    for (let i = 0; i < 4; i++) s.step();
+    order(s, [t], { t: "attack", target: foe.id });
+    const { legs, stops } = r.plan(0, [t], [], true);
+    expect(stops).toMatchObject([{ t: "attack", ok: true }]);
+    expect(length(legs[0]!)).toBe(0);
+    // out of reach there is still no way
+    const p = s.map.spots.find((q) => Math.hypot(q.x - there.x, q.z - there.z) > 500 && s.nav.reachable(s.nav.field(Nav.cell(here.x, here.z)), q.x, q.z))!, far = s.spawn("tank", 0, p.x, p.z, 1);
+    order(s, [far], { t: "attack", target: foe.id });
+    expect(r.plan(0, [far], [], true).stops).toMatchObject([{ t: "attack", ok: false }]);
+    const full = foe.hp, from = { x: t.x, z: t.z };
+    for (let i = 0; i < 100; i++) s.step();
+    expect(foe.hp).toBeLessThan(full); // as the unit then does
+    expect(Math.hypot(t.x - from.x, t.z - from.z)).toBeLessThan(1);
+  });
+
+  test("what an air factory makes flies straight to its rally point", () => {
+    const s = duel(), r = routes(s), [a, b] = shores(s), f = s.spawn("air_factory", 0, a.x, a.z, 1), wet = Nav.center([...s.map.water.keys()].find((i) => s.map.water[i] && Math.hypot(Nav.center(i).x - a.x, Nav.center(i).z - a.z) > 80 && s.map.blocked[i])!);
+    for (const to of [b, wet]) {
+      s.issue(0, { c: "rally", factory: f.id, ...to });
+      const { legs, stops } = r.plan(0, [f], [], true);
+      expect(stops).toMatchObject([{ n: 0, ok: true }]);
+      expect(length(legs[0]!)).toBeCloseTo(Math.hypot(a.x - to.x, a.z - to.z), 3);
+      expect(legs[0]!.lift).toBe(0);
+    }
   });
 });
