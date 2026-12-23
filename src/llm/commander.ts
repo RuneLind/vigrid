@@ -8,8 +8,6 @@ const isDef = (s: string): s is DefId => Object.hasOwn(DEFS, s);
 const tidyDef = (s = "") => s.trim().toLowerCase().replace(/[\s-]+/g, "_").replace(/s$/, (m, i: number, t: string) => (isDef(t) ? m : ""));
 const count = <T,>(xs: T[], key: (x: T) => string) => { const m = new Map<string, number>(); for (const x of xs) m.set(key(x), (m.get(key(x)) ?? 0) + 1); return m; };
 const list = (m: Map<string, number>) => [...m].map(([k, n]) => `${n} ${k}`).join(", ");
-/** Orders that take a unit off what it was doing. */
-const REPLACES = new Set<LlmOrder["do"]>(["build", "attack", "move", "patrol", "focus", "overcharge", "assist", "reclaim", "stop"]);
 const label = (o: LlmOrder) => [o.do, o.count, o.type, o.what, o.who && `by ${o.who}`, o.where && `at ${o.where}`].filter(Boolean).join(" ");
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
@@ -29,10 +27,6 @@ export class LlmCommander {
   private problems: string[] = [];
   /** units that already got an order in this reply: the next one follows it instead of replacing it */
   private ordered = new Set<number>();
-  /** units that this reply takes off their old orders, in a line that may still be to come */
-  private leaving = new Set<number>();
-  /** those of them whose places have already gone to others: they may not keep their old orders */
-  private lent = new Set<number>();
 
   constructor(private sim: Sim, readonly me: number) {}
 
@@ -121,24 +115,13 @@ export class LlmCommander {
     this.plan = r.plan.slice(0, 400);
     if (r.notes) this.notes = r.notes.slice(0, 600);
     const done: string[] = [];
-    const orders = r.orders.slice(0, 24), first = new Map<number, LlmOrder>();
-    for (const o of orders) if (REPLACES.has(o.do)) for (const u of this.who(o.do === "overcharge" ? "commander" : o.who)) if (!first.has(u.id)) first.set(u.id, o);
-    this.leaving = new Set([...first].filter(([, o]) => !o.queue || o.do === "stop").map(([id]) => id));
     this.ordered.clear();
-    for (const o of orders) {
+    for (const o of r.orders.slice(0, 24)) {
       let err: string | null;
       try { err = this.one(o); } catch (e) { err = e instanceof Error ? e.message : String(e); }
       if (err) this.problems.push(`${label(o)}: ${err}`); else done.push(label(o));
     }
-    for (const id of this.lent) this.problems.push(`#${id}: stopped, because its places went to others and its new order failed`);
-    this.clear([...this.lent]);
     return done;
-  }
-
-  /** Take the old orders from units whose places have gone to others. */
-  private clear(ids: number[]): void {
-    const units = ids.filter((id) => this.lent.delete(id));
-    if (units.length) this.sim.issue(this.me, { c: "stop", units });
   }
 
   get failed(): readonly string[] { return this.problems; }
@@ -167,11 +150,9 @@ export class LlmCommander {
     const need = (us: Unit[]) => { if (!us.length) throw new Error(`nobody matches "${o.who ?? ""}"`); return us.map((u) => u.id); };
     const target = () => { const m = /#?(\d+)/.exec(o.what ?? o.where ?? ""); if (!m) throw new Error("needs a target id"); return Number(m[1]); };
     const send = (c: Command) => {
-      if (c.c === "stop") this.clear(c.units);
       if (c.c !== "order") return sim.issue(me, c);
       const again = c.units.filter((id) => this.ordered.has(id)), first = c.units.filter((id) => !this.ordered.has(id));
       let err: string | null = null;
-      this.clear(first);
       if (first.length) err = sim.issue(me, { ...c, units: first });
       if (again.length) err = sim.issue(me, { ...c, units: again, queue: true }) ?? err;
       if (!err) for (const id of c.units) this.ordered.add(id);
@@ -183,21 +164,18 @@ export class LlmCommander {
         const def = tidyDef(o.what);
         if (!isDef(def) || DEFS[def].cls !== "building") return `no structure called "${o.what}"`;
         const near = at(), us = this.who(o.who).filter((u) => u.def.build && u.def.cls !== "building");
-        const ids = need(us);
+        let ids = need(us);
         const sector = sectorCenter(o.where ?? ""), exact = def === "mex" && !(sector?.x === near.x && sector.z === near.z) ? sim.spotAt(near.x, near.z, 24) : undefined;
         if (exact && sim.spotOwner(exact.id) === me) return `${exact.id} already has your extractor`;
         const goes = (u: Unit) => !o.queue && !this.ordered.has(u.id); // this order replaces what it had
-        if (exact && us.every((u) => !goes(u) && u.orders.some((q) => q.t === "build" && q.def === "mex" && sim.spotAt(q.x, q.z, 1) === exact))) return `${exact.id} is already on order`;
+        // who has this spot on order already does not get it twice
+        if (exact) ids = us.filter((u) => goes(u) || !u.orders.some((q) => q.t === "build" && sim.spotAt(q.x, q.z, 1) === exact)).map((u) => u.id);
+        if (exact && !ids.length) return `${exact.id} is already on order`;
         const all = def === "mex" ? 1 : Math.min(6, n);
         for (let i = 0; i < all; i++) {
           const find = (planned?: ReturnType<typeof this.planned>) => sim.findPlacement(def, near.x, near.z, def === "mex" ? 260 : 340, planned);
-          const mine = us.filter(goes), others = this.mine().filter((u) => this.leaving.has(u.id) && !this.ordered.has(u.id));
-          let p = exact ?? find(this.planned(mine));
-          if (!p && (p = find(this.planned([...mine, ...others])))) for (const u of others) {
-            const its = this.planned(this.mine().filter((v) => v !== u));
-            if (!sim.findPlacement(def, p.x, p.z, 0, its)) this.lent.add(u.id); // this is one of its places
-          }
-          if (!p && i) { this.problems.push(`${label(o)}: room for only ${i} of ${all}`); return null; }
+          const p = exact ?? find(this.planned(us.filter(goes)));
+          if (!p && i) { this.problems.push(`${label(o)}: room for only ${i} of ${all} beside what is on order`); return null; }
           if (!p) return `no room for ${def} near ${o.where}${find() ? " beside what is on order" : ""}`;
           const err = send({ c: "order", units: ids, order: { t: "build", def, x: p.x, z: p.z }, queue: o.queue || i > 0 });
           if (err) return err;
