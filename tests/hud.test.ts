@@ -51,7 +51,9 @@ async function panel(s: Sim, sel: Unit[]) {
     meanwhile(); draw();
     expect(shown()).toEqual(before); // a new line of text would move the button from under the finger
     held = null;
-    if (b.up) b.onclick!({ shiftKey: false });
+    let top: El = b;
+    while (top.up) top = top.up;
+    if ([...page.values()].includes(top)) b.onclick!({ shiftKey: false });
     draw();
     return asked.splice(0);
   };
