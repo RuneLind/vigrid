@@ -8,9 +8,10 @@ interface Fn { id: string; name: string; args: string[]; out: boolean[]; names: 
 /** What became of the four pixels. lost: some were dropped or left the function, and the others go on. out: the same for a loop. ends: none gets past here. */
 interface Way { lost: boolean; out: boolean; ends: boolean }
 
-/** The shader as a graphics card reads it, with `#if` and `#define` worked out. A macro with arguments stays as it is, and looks like a function. */
+/** The shader as a graphics card reads it, with `#if` and `#define` worked out. A macro with arguments stays as it is, and looks like a function: it may only use those and what is in `pure`. */
 function plain(source: string): string {
-  const is = new Map<string, string>(), open: { on: boolean; done: boolean }[] = [], out: string[] = [];
+  if (source.includes("\\")) throw new Error("a line that goes on in the next is not understood");
+  const pure = new Set(["clamp"]), is = new Map<string, string>(), open: { on: boolean; done: boolean }[] = [], out: string[] = [];
   const swap = (s: string): string => { const r = s.replace(/\b[A-Za-z_]\w*/g, (w) => is.get(w) ?? w); return r === s ? s : swap(r); };
   const holds = (s: string) => !!new Function(`return ${swap(s.replace(/\bdefined\s*\(?\s*(\w+)\s*\)?/g, (_, w: string) => (is.has(w) ? "1" : "0"))).replace(/\b[A-Za-z_]\w*/g, "0")}`)();
   for (const line of source.replace(/\/\*[^]*?\*\/|\/\/.*/g, " ").split("\n")) {
@@ -21,8 +22,8 @@ function plain(source: string): string {
     else if (word.startsWith("if")) { const on = word === "if" ? holds(rest) : is.has(rest.trim()) === (word === "ifdef"); open.push({ on, done: on }); }
     else if (word === "define" && live) {
       const [, name, args, body] = /^(\w+)(\(.*?\))?\s*(.*?)\s*$/.exec(rest)!;
-      if (!args) is.set(name!, body!); else if (body!.split(/\W+/).some((w) => ASKS.test(swap(w)))) throw new Error(`a macro asks: ${line}`);
-    }
+      if (!args) is.set(name!, body!); else if ((body!.match(/\b[A-Za-z_]\w*/g) ?? []).every((w) => pure.has(w) || args.split(/\W+/).includes(w))) pure.add(name!); else throw new Error(`not understood: ${line}`);
+    } else if (live && word !== "version") throw new Error(`not understood: ${line}`);
   }
   return out.join("\n");
 }
@@ -47,7 +48,8 @@ export function alone(source: string, same: readonly string[] = []): string[] {
   const t = plain(source).match(TOKEN) ?? [], from = new Set(["gl_FragCoord", "gl_FrontFacing", "gl_PointCoord"]), top = new Set<string>(), NOTHING: Step = { k: "block", all: [] };
   // the only one built in that also answers through what it is given
   const fns: Fn[] = [{ id: "modf", name: "modf", args: ["a", "b"], out: [false, true], names: new Set(["a", "b"]), body: NOTHING }];
-  const odd = t.find((w) => /^(do|switch)$/.test(w)); if (odd) throw new Error(`${odd} is not understood`);
+  const odd = t.find((w) => /^(do|switch|varying|texture2D.*|textureCube.*)$/.test(w)); // the last three: the language before this one
+  if (odd) throw new Error(`${odd} is not understood`);
   let i = 0;
   const upTo = (mark: string): Code => { const a = i, b = find(t, (w) => w === mark, i); if (b < 0) throw new Error(`no ${mark} after ${t.slice(a, a + 9).join(" ")}`); i = b + 1; return t.slice(a, b); };
   /** the variables declared there. One that is called like one outside is taken for the same. */

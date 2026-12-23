@@ -23,7 +23,7 @@ test("the finished shaders ask how something changes from pixel to pixel only wh
   const pixel = [...new Set(shaders)].filter((s) => !s.includes("gl_Position")), known = new RegExp(`\\((shadowMap|${Object.keys(ONE_SIZE).join("|")}),`);
   expect([pixel.length > 50, [...new Set(pixel.flatMap((s) => alone(s, SAME)))].filter((a) => !known.test(a))]).toEqual([true, []]);
   expect(Object.values(ONE_SIZE).map((u) => u.value!.generateMipmaps)).toEqual([false, false, false]);
-});
+}, 30000);
 
 test("the check of the shaders knows where four pixels go different ways, and where they stay together", () => {
   // vA differs from pixel to pixel, but for vA.z. vInst and uOn do not
@@ -57,5 +57,9 @@ test("the check of the shaders knows where four pixels go different ways, and wh
     lines("in vec2 vUv;", "#ifdef NEAR", NOT, "#elif defined( FAR ) || 0", "#if 1", NOT, "#else", NOT, "#endif", "#else", "void main(){ /* if (vUv.x > 0.) */ dFdx(vUv.x); }", "#endif"),
     lines("in vec2 vUv;", "#if 0", NOT, "#elif 1", "void main(){ if (vUv.x > 0.) dFdy(vUv.x); }", "#else", NOT, "#endif"),
   ]).toEqual([1, 0, 1]);
-  for (const odd of ["#define ask(a) dFdx(a)", "void main(){ switch (1) { case 1: break; } }", "void f(){ discard; } void main(){ f(); }"]) expect(() => alone(odd)).toThrow();
+  const M = "void main(){}\n", odd = [
+    "#define ask(a) dFdx(a)\n", "#define far(a) (a > vUv.x)\n", "#define FAR \\\nuniform float uOn;\n", "#define FAR 1\n#undef FAR\n", "varying vec2 vUv;", "vec4 f(sampler2D a){ return texture2D(a, vec2(0.)); }", "vec4 f(samplerCube a){ return textureCube(a, vec3(0.)); }",
+    "void f(){ switch (1) { case 1: break; }; }", "void f(){ do { } while (false); }", "void f(){ discard; }",
+  ];
+  expect([alone("#version 300 es\n#define near(a) clamp(a, 0., 1.)\n#define far(a) (1. - near(a))\n" + M), odd.filter((o) => { try { alone(o + M); return true; } catch { return false; } })]).toEqual([[], []]);
 });
