@@ -188,8 +188,8 @@ export class Scene3D {
     this.bars.uView.value.set(w, h);
   }
 
-  /** The browser took the graphics card away for a while, and with it the pictures that were painted there. three.js brings back all others. */
-  private repaint = (): void => { this.mat.envMap = sky(this.gl); this.traces.marks.wipe(); };
+  /** The browser took the graphics card away for a while, and with it the sky that was painted there. three.js brings back the rest, but for the marks on the ground: they start afresh. */
+  private repaint = (): void => { this.mat.envMap = sky(this.gl); };
   dispose(): void { this.canvas.removeEventListener("webglcontextrestored", this.repaint); this.traces.dispose(); this.gl.dispose(); }
 
   /** @param sketch a see-through model, which throws no shadow */
@@ -483,7 +483,7 @@ function sky(gl: THREE.WebGLRenderer): THREE.Texture {
     vertexShader: "varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.); }",
     fragmentShader: /* glsl */ `varying vec3 vD;
       void main(){ vec3 d = normalize(vD); float up = d.y, sun = max(0., dot(d, normalize(vec3(-.55, .62, -.45))));
-        vec3 c = mix(mix(vec3(.95, .90, .80), vec3(.30, .46, .68), smoothstep(0., .7, up)), mix(vec3(.22, .20, .15), vec3(.05, .05, .04), smoothstep(0., .5, -up)), smoothstep(.03, -.05, up));
+        vec3 c = mix(mix(vec3(.95, .90, .80), vec3(.30, .46, .68), smoothstep(0., .7, up)), mix(vec3(.22, .20, .15), vec3(.05, .05, .04), smoothstep(0., .5, -up)), 1.-smoothstep(-.05, .03, up));
         gl_FragColor = vec4(c + vec3(1., .85, .6)*(pow(sun, 16.)*1.1 + pow(sun, 90.)*2.), 1.); }`,
   }));
   scene.add(ball);

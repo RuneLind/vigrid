@@ -24,7 +24,7 @@ export function unitMaterial(): THREE.MeshStandardMaterial {
         float seam(float d, float w, float px){ return 1. - smoothstep(w, w + max(px, .03), d); }
         vec3 paint(vec3 c, float team){
           vec2 q = vFace.xy, s = floor(abs(vFace.zw)*${GRID.toFixed(1)} + .5)/${GRID.toFixed(1)}; // exactly the same size in every pixel, as patterns are made from it
-          float px = max(length(fwidth(q)), length(fwidth(vP))*.5), near = smoothstep(.75, .12, px);
+          float px = max(length(fwidth(q)), length(fwidth(vP))*.5), near = 1.-smoothstep(.12, .75, px);
           float n = vnoise(vP.xz*1.7 + vP.y*2.3) , fine = vnoise(vP.xy*4.1 + vP.z*3.7);
           if (vInfo.z < .5) {
             // plates: seams inside a large face, bare metal along its edges
@@ -70,7 +70,7 @@ export function unitMaterial(): THREE.MeshStandardMaterial {
             skinRough = -.42; skinMetal = .35;
           }
           // dirt thrown up from the ground
-          c = mix(c, vec3(.105, .088, .058), team*smoothstep(2.0, .1, vP.y + (n - .5)*2.4)*.55);
+          c = mix(c, vec3(.105, .088, .058), team*(1.-smoothstep(.1, 2.0, vP.y + (n - .5)*2.4))*.55);
           return c;
         }`)
       .replace("#include <color_fragment>", /* glsl */ `#include <color_fragment>
@@ -85,7 +85,7 @@ export function unitMaterial(): THREE.MeshStandardMaterial {
         totalEmissiveRadiance += (vInfo.x > .5 ? vTeam : diffuseColor.rgb)*vInfo.y*(vInst.w > .5 || vInst.x < DONE ? .1 : 1.);
         totalEmissiveRadiance += vec3(1.,.75,.55)*vInst.y*.55;
         if (holo) { diffuseColor.rgb *= .15; totalEmissiveRadiance = vec3(.05,.26,.15)*(.65+.35*sin(vP.y*1.4-uTime*7.)); }
-        else if (vInst.x < DONE) totalEmissiveRadiance += vec3(.12,.5,.3)*smoothstep(1.2,0.,-over)*step(.06, vInst.x);`);
+        else if (vInst.x < DONE) totalEmissiveRadiance += vec3(.12,.5,.3)*(1.-smoothstep(0., 1.2, -over))*step(.06, vInst.x);`);
   };
   return m;
 }

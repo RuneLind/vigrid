@@ -101,7 +101,7 @@ export class Terrain {
           vec3 n0 = normalize(vN2);
           float slope = 1. - n0.y, h = vW.y, green, rocky;
           vec2 p = vW.xz; const mat2 R = mat2(.80,.60,-.60,.80);
-          float px = length(fwidth(p)), fine = smoothstep(.32, .05, px);
+          float px = length(fwidth(p)), fine = 1.-smoothstep(.05, .32, px);
           float n2 = vnoise(p*.06+7.), n3 = vnoise(p*.31);
           vec3 c = soil(p, h, slope, green, rocky);
           // the surface close up: three sizes of the same picture, turned so that it never lines up with itself
@@ -120,9 +120,9 @@ export class Terrain {
           vec2 pc = floor(p/1.35), pr = vec2(hash21(pc), hash21(pc + 17.3)), pd = fract(p/1.35) - .3 - pr*.4;
           float peb = step(.86, hash21(pc + 5.1) + rocky*.1 - green*.08)*(1. - smoothstep(.07 + pr.x*.10, .10 + pr.x*.13, length(pd*vec2(1., .75 + pr.y*.6))))*fine*step(1., h);
           c = mix(c, vec3(.20,.19,.18)*(.6 + pr.y*.8), peb*.85); facing.xz += pd*peb*4.5;
-          c = mix(c, vec3(.03,.075,.085), smoothstep(0., -14., h));
+          c = mix(c, vec3(.03,.075,.085), 1.-smoothstep(-14., 0., h));
           // wet sand at the waterline
-          c *= 1. - .35*smoothstep(1.6, -.4, h + (n3-.5)*1.2)*step(-3., h);
+          c *= 1. - .35*(1.-smoothstep(-.4, 1.6, h + (n3-.5)*1.2))*step(-3., h);
           // tracks and burnt ground
           vec2 mark = texture2D(uMarks, p/WORLD).rg;
           float track = smoothstep(.14, .5, mark.r + (g3.r - .5)*.3*mark.r);
@@ -162,7 +162,7 @@ export class Terrain {
           float a = vnoise(R*p*.045+vec2(t*.22,t*.1)), b = vnoise(R*R*p*.12-vec2(t*.17,t*.24)), d = vnoise(R*R*R*p*.29+vec2(-t*.4,t*.3));
           vec3 n = normalize(vec3((a-.5)*.14+(b-.5)*.12+(d-.5)*.08, 1.3, (b-.5)*.12+(a-.5)*.1-(d-.5)*.08));
           vec3 v = normalize(cameraPosition - vW), l = normalize(vec3(-.55,.62,-.45));
-          float fr = pow(1.-max(dot(n,v),0.), 3.), sp = pow(max(dot(reflect(-l,n),v),0.), 60.);
+          float fr = pow(1.-clamp(dot(n,v), 0., 1.), 3.), sp = pow(max(dot(reflect(-l,n),v),0.), 60.);
           vec3 c = mix(vec3(.025,.085,.100), vec3(.20,.31,.36), fr*.8+.05+(a*.5+b*.35+d*.15-.5)*.16) + sp*vec3(.10,.09,.07)*(1.-uStrat);
           c = mix(c, vec3(.028,.070,.092), uStrat*.85);
           // the shore: clear shallows, and foam that comes and goes

@@ -179,7 +179,7 @@ export class Beams {
           p.xy += vec2(-d.y, d.x)*position.x*w + d*position.y*w; gl_Position = projectionMatrix*p; }`,
       fragmentShader: /* glsl */ `varying vec2 vUv; varying vec4 vC; varying float vHalf;
         void main(){ float r = min(1., length(vec2(vUv.x, max(0., abs(vUv.y) - vHalf)))), // round ends
-             g = pow(1.-r, 2.)*.34 + pow(max(0., 1.-r*2.6), 2.)*1.1, core = smoothstep(.17,.04,r);
+             g = pow(1.-r, 2.)*.34 + pow(max(0., 1.-r*2.6), 2.)*1.1, core = 1.-smoothstep(.04, .17, r);
           gl_FragColor = vec4((vC.rgb*g*1.3 + vec3(1.)*core*.8)*vC.a, 0.);
           #include <colorspace_fragment>
         }`,

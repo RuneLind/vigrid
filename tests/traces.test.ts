@@ -1,8 +1,13 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type * as THREE from "three";
 import { Particles } from "../src/render/fx.ts";
 import { Traces } from "../src/render/traces.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
+
+/** The same luck in every run, so that no test fails by chance. */
+const { random } = Math, SEED = Number(process.env.SEED ?? 1);
+beforeEach(() => { let a = SEED; Math.random = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), a | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; });
+afterEach(() => { Math.random = random; });
 
 /** A match with a few tanks on the move and a wreck, drawn at so many frames a second. It counts what is made. */
 function show(speed = 1, fps = 60) {
@@ -40,6 +45,8 @@ function show(speed = 1, fps = 60) {
   return show;
 }
 
+type Made = { dust: number; wear: number; speed: number };
+
 describe("what driving and fighting leave behind", () => {
   test("stands still while the match does", () => {
     const m = show(), wreck = m.s.spawn("tank", 0, m.b.x + 60, m.b.z, 1);
@@ -52,6 +59,56 @@ describe("what driving and fighting leave behind", () => {
     expect(m.run(20, false)).toEqual({ dust: 0, marks: 0, wear: 0, rolled: before });
     expect(m.run(1).dust).toBeGreaterThan(10); // and then it goes on, without catching up
     expect(m.run(0).rolled - before).toBeLessThan(80);
+  });
+
+  test("goes at the pace of the match", () => {
+    const [half, one, four] = [0.5, 1, 4].map((speed) => { const m = show(speed); m.run(2 / speed); const was = m.tanks.map((u) => u.speed), made = m.run(9 / speed); return { ...made, speed: was[0]! }; }) as unknown as [Made, Made, Made];
+    // tracks wear off a little every 150 / 255 seconds of the match, however fast it goes
+    for (const m of [half, one, four]) expect(Math.abs(m.wear - 9 / (150 / 255))).toBeLessThan(1.01);
+    // four tanks throw up as much dust in the same stretch at half speed, so half as much a second; at high speed there is no more a second than at normal speed
+    const want = 4 * one.speed * 0.13 * 9;
+    for (const m of [half, one]) expect(Math.abs(m.dust / want - 1)).toBeLessThan(0.35);
+    expect(four.dust / one.dust).toBeLessThan(0.5);
+  });
+
+  test("a wreck burns for 22 seconds of the match, less and less", () => {
+    for (const speed of [1, 4]) {
+      const m = show(speed), wrecks = Array.from({ length: 12 }, (_, i) => m.s.spawn("tank", 0, m.b.x + 60 + i, m.b.z, 1));
+      m.tanks.forEach((u) => { u.dead = true; });
+      for (const w of wrecks) (m.s as unknown as { hurt(v: Unit, dmg: number, by: number): void }).hurt(w, 1e6, 1);
+      // flames and smoke of one wreck in a second, in stretches of so many seconds of the match
+      const [start, middle, , end, last, after] = [5, 6, 5, 4, 2.3, 5].map((t) => m.run(t / speed).dust / (t / speed) / 12) as [number, number, number, number, number, number];
+      expect([speed, start > 16, start < 25, middle < start, end > 1.5, end < start / 2, last < end, after]).toEqual([speed, true, true, true, true, true, true, 0]);
+    }
+  });
+
+  test("tracks behind belts and wheels, one foot after the other behind legs, and nothing behind what is out of sight", () => {
+    const s = new Sim(7, [{ name: "a" }, { name: "b" }]), c = s.commander(0)!, t = new Traces(s, new Particles()), made: { k: string; x: number; z: number; side: number }[] = [];
+    t.marks.track = (a, b) => { made.push({ k: "track", x: b.x, z: b.z, side: Math.hypot(b.x - a.x, b.z - a.z) }); };
+    t.marks.foot = (x, z) => { made.push({ k: "foot", x, z, side: 0 }); };
+    const walk = (id: "tank" | "commander" | "jotun", owner: 0 | 1, viewer: number) => {
+      const u = id === "commander" ? s.commander(owner)! : s.spawn(id, owner, owner ? 1500 : c.x + 80, owner ? 1500 : c.z + 80, 1);
+      u.heading = 0; made.length = 0;
+      for (let i = 0; i < 30; i++) { u.z += 2; s.tick++; t.frame(0, 0.1, viewer); }
+      const mine = made.filter((m) => Math.abs(m.x - u.x) < u.def.radius * 1.5 && Math.abs(m.z - u.z) < 70);
+      return { mine, sides: mine.map((m) => Math.sign(Math.round(m.x - u.x))) };
+    };
+    const tank = walk("tank", 0, 0);
+    expect(tank.mine.every((m) => m.k === "track")).toBe(true);
+    expect(tank.mine.reduce((n, m) => n + m.side, 0)).toBeGreaterThan(54); // without holes, along the 58 it drove
+    const { sides, mine } = walk("commander", 0, 0);
+    expect([mine.length > 4, mine.every((m) => m.k === "foot"), sides.every((v, i) => !i || v === -sides[i - 1]!)]).toEqual([true, true, true]);
+    const jotun = walk("jotun", 0, 0).sides; // on four legs: both sides at once
+    expect([jotun.length > 1, jotun.length % 2, jotun.every((v, i) => v === (i % 2 ? 1 : -1))]).toEqual([true, 0, true]);
+    expect(walk("tank", 1, 0).mine).toEqual([]);
+    expect(walk("tank", 1, -1).mine.length).toBeGreaterThan(5);
+  });
+
+  test("burnt ground only where something big enough went off near it", () => {
+    const s = new Sim(7, [{ name: "a" }, { name: "b" }]), c = s.commander(0)!, t = new Traces(s, new Particles()), y = s.height(c.x, c.z), burnt: number[] = [];
+    t.marks.scorch = (_x, _z, r) => { burnt.push(r); };
+    t.scorch(c.x, y + 4, c.z, 0.4); t.scorch(c.x, y + 40, c.z, 2); expect(burnt).toEqual([]);
+    t.scorch(c.x, y + 4, c.z, 0.5); t.scorch(c.x, y + 14, c.z, 2); expect(burnt).toEqual([7, 19]);
   });
 
   test("belts roll as far as the unit drives, at every speed of the match", () => {
@@ -72,7 +129,7 @@ describe("what driving and fighting leave behind", () => {
   });
 
   test("a match at high speed throws up no more dust a second than one at normal speed", () => {
-    const [slow, fast] = [1, 4].map((speed) => { const m = show(speed); m.run(1 / speed); return m.run(2 / speed + 0.5).dust / (2 / speed + 0.5); }) as [number, number];
+    const [slow, fast] = [1, 4].map((speed) => { const m = show(speed); m.run(1 / speed); return m.run(6 / speed + 1).dust / (6 / speed + 1); }) as [number, number];
     expect(slow).toBeGreaterThan(10);
     expect(fast / slow).toBeLessThan(1.8);
   });
@@ -114,8 +171,8 @@ describe("the list of particles", () => {
       for (const a of lists(fx)) a.clearUpdateRanges(); // as three.js does once it has sent them
       fx.update(time);
       lists(fx).forEach((a, k) => { for (const r of a.updateRanges) { card[k]!.set((a.array as Float32Array).subarray(r.start, r.start + r.count), r.start); if (!k) sent += r.count / 4; } });
+      if (i % 5 === 0) lists(fx).forEach((a, k) => expect(Buffer.compare(Buffer.from(card[k]!.buffer), Buffer.from((a.array as Float32Array).buffer))).toBe(0));
     }
-    lists(fx).forEach((a, k) => expect(Buffer.compare(Buffer.from(card[k]!.buffer), Buffer.from((a.array as Float32Array).buffer))).toBe(0));
     expect(sent).toBeGreaterThan(30000); // both rings have gone round
     expect(sent).toBeLessThan(700 * 200);
   });

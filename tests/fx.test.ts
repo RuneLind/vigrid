@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
 import * as THREE from "three";
 import { Beams, Particles } from "../src/render/fx.ts";
 
@@ -9,7 +10,8 @@ test("an explosion lights up the ground under it, and only when it is near enoug
   for (const big of [0.5, 1.2, 2.4, 7]) {
     const low = made(14, big).filter((p) => p.shape === 2);
     expect([big, low.map((p) => p.y)]).toEqual([big, [11]]); // on the ground, not where it went off
-    expect([big, made(10 + 60 * big, big).filter((p) => p.shape === 2)]).toEqual([big, []]);
+    expect(low[0]!.size).toBeCloseTo(27 * big, 3);
+    expect([big, made(10 + 26 * big, big).filter((p) => p.shape === 2).length, made(10 + 28 * big, big).filter((p) => p.shape === 2).length]).toEqual([big, 1, 0]); // as far up as the glow is wide
     expect(made(10 + 60 * big, big).length).toBe(made(14, big).length - 1); // the rest of it is the same up there
   }
 });
@@ -31,4 +33,12 @@ test("explosions leave each other alone, also in a battle of 600 units at the hi
   }
   expect(cut).toBe(0);
   expect(most).toBeGreaterThan(14000); // measured in the game: 14,800 at 4x
+});
+
+test("the shaders keep to what GLSL defines: smoothstep goes from a lower to a higher edge", () => {
+  const wrong: string[] = [], dir = new URL("../src/render/", import.meta.url).pathname;
+  let seen = 0;
+  for (const f of readdirSync(dir)) for (const [all, a, b] of readFileSync(dir + f, "utf8").matchAll(/smoothstep\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,/g)) { seen++; if (+a! >= +b!) wrong.push(`${f}: ${all}`); }
+  expect(seen).toBeGreaterThan(20);
+  expect(wrong).toEqual([]);
 });
