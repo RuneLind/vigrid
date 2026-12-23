@@ -350,6 +350,18 @@ describe("the way around", () => {
     expect(s.units.filter((u) => u.def.id === "solar").map((u) => [u.x, u.z, u.progress])).toEqual([[near.x, near.z, 1]]);
   });
 
+  test("a move to a point in a lake ends at the shore, and the next order starts", () => {
+    for (const [seed, id, from, to] of [[8, "flak", [545, 1522], [936, 953]], [39, "engineer", [1175, 835], [1679, 115]], [44, "engineer", [643, 1964], [1121, 122]]] as const) {
+      const s = new Sim(seed, [{ name: "A" }, { name: "B" }]), u = s.spawn(id, 0, from[0], from[1], 1);
+      s.commander(1)!.hp = s.commander(1)!.reload = 1e9; // it only looks on
+      expect(s.nav.blockedAt(to[0], to[1])).toBe(true);
+      s.issue(0, { c: "order", units: [u.id], order: { t: "move", x: to[0], z: to[1] } });
+      s.issue(0, { c: "order", units: [u.id], order: { t: "move", x: from[0], z: from[1] }, queue: true });
+      expect([seed, id, until(s, () => !u.orders.length)]).toEqual([seed, id, true]);
+      expect(Math.hypot(u.x - from[0], u.z - from[1])).toBeLessThan(10);
+    }
+  });
+
   test("a new goal does not count as going nowhere because the last one was nearer", () => {
     const s = wall(z - 200, z + 200), u = s.spawn("jotun", 0, x - 40, z, 1), go = (dx: number, dz: number) => s.issue(0, { c: "order", units: [u.id], order: { t: "move", x: x + dx, z: z + dz } });
     go(40, 0);

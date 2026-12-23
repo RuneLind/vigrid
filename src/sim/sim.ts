@@ -939,7 +939,10 @@ export class Sim {
     if (nav.blocked(goal)) goal = nav.nearestFree(u.fx, u.fz);
     const w = goal >= 0 ? nav.waypoint(nav.field(goal), u.x, u.z) : null;
     const ahead = w ? dist(w.x - u.x, w.z - u.z) : 0;
-    if (w && ahead > 3) { u.wx = w.x; u.wz = w.z; u.way = ahead + w.left; }
+    if (w && ahead > 3) {
+      u.wx = w.x; u.wz = w.z;
+      if (w.left) u.way = ahead + w.left; // in the last cell the distance counts again: a goal in a lake lies beyond it
+    }
     else if (w || nav.blockedAt(u.x, u.z)) { u.wx = u.gx; u.wz = u.gz; }
     else u.arrived = true; // no way there
   }
