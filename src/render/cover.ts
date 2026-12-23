@@ -49,6 +49,7 @@ export class Cover {
           float green, rocky; vec3 c = soil(at, h, slope, green, rocky);
           vec2 pressed = texture2D(uMarks, at/WORLD).rg;
           float s = (.55 + aAt.w*.9)*uSize*(1. - smoothstep(.40, .5, length(at - uEye)/${TILE.toFixed(1)}));
+          s *= step(1.5, min(min(at.x, at.y), WORLD - max(at.x, at.y))); // the map ends there
           for (int i = 0; i < ${this.bare.length}; i++) s *= smoothstep(${BARE.toFixed(1)}, ${(BARE + 3).toFixed(1)}, distance(at, uBare[i]));
           ${grass
             ? "s *= smoothstep(.15, .7, green + (vnoise(at*.16 + 3.) - .5)*1.1)*(1. - pressed.r*.85)*(1. - pressed.g); vC2 = c*mix(.62, 1.75, position.y)*mix(vec3(.92, 1.06, .85), vec3(1.16, 1.02, .78), aAt.z);"

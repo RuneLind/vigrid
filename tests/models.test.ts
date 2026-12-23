@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { model } from "../src/render/models.ts";
+import { GRID, model } from "../src/render/models.ts";
 import { DEFS, type DefId } from "../src/sim/defs.ts";
 
 const ids = Object.keys(DEFS) as DefId[], parts = ids.flatMap((id) => { const m = model(id); return [[id, "body", m.body] as const, ...(m.turret ? [[id, "turret", m.turret] as const] : [])]; });
@@ -54,6 +54,31 @@ describe("models", () => {
       const t = model(id).body.userData.track as [number, number] | null;
       expect([id, !!t]).toEqual([id, DEFS[id].cls === "ground" && id !== "commander" && id !== "jotun"]);
       if (t) expect(t[0] + t[1] / 2).toBeLessThan(DEFS[id].radius * 1.4);
+    }
+  });
+
+  test("belts and wheels turn the way the unit drives", () => {
+    for (const [id, part, g] of parts) {
+      const [p, f, info] = ["position", "face", "info"].map((k) => g.getAttribute(k)) as [typeof g.attributes.position, typeof g.attributes.position, typeof g.attributes.position];
+      let up = 0, down = 0;
+      for (let i = 0; i < p.count; i += 3) {
+        if (info.getZ(i) !== 1 || Math.abs(f.getZ(i)) > 500) continue; // 1: links and treads. The flank of a belt has no size.
+        const at = [0, 1, 2].map((k) => ({ y: p.getY(i + k), z: p.getZ(i + k), q: f.getW(i) < 0 ? f.getY(i + k) : f.getX(i + k), nz: g.getAttribute("normal").getY(i + k) }));
+        const [a, b] = [at[0]!, at.slice(1).sort((m, n) => Math.abs(n.q - at[0]!.q) - Math.abs(m.q - at[0]!.q))[0]!], ahead = (b.z - a.z) * (b.q - a.q); // the shader moves the links towards a greater q
+        if (at[0]!.nz > 0.8) { up++; expect([id, part, "above", ahead > 0]).toEqual([id, part, "above", true]); }
+        if (at[0]!.nz < -0.8) { down++; expect([id, part, "below", ahead < 0]).toEqual([id, part, "below", true]); }
+      }
+      const drives = part === "body" && !!g.userData.track;
+      expect([id, part, up > 0, down > 0]).toEqual([id, part, drives, drives]);
+    }
+  });
+
+  test("the size of a face survives the way to the pixel", () => {
+    // the shader gets it with a small error that differs from pixel to pixel, and makes patterns from it
+    for (const [id, part, g] of parts) {
+      const f = g.getAttribute("face"), off = new Set<number>();
+      for (let i = 0; i < f.count; i++) for (const size of [f.getZ(i), f.getW(i)]) if ((size * GRID) % 1) off.add(size);
+      expect([id, part, [...off].slice(0, 3)]).toEqual([id, part, []]);
     }
   });
 });

@@ -1,6 +1,9 @@
 import * as THREE from "three";
 import type { DefId } from "../sim/defs.ts";
 
+/** The size of a face is a whole number of 1/64, so that the shader can get it back exactly. */
+export const GRID = 64;
+const snap = (v: number) => Math.round(v * GRID) / GRID;
 /** What the shader paints on a surface: armour plates with seams, track links, nothing, a grille, solar cells. */
 const PLATE = 0, LINKS = 1, PLAIN = 2, GRILLE = 3, CELLS = 4;
 type Opt = { rx?: number; ry?: number; rz?: number; /** shrink the top */ taper?: number | [number, number]; team?: boolean; glow?: number; skin?: number; /** small part, left out when the camera is far away */ fine?: boolean };
@@ -32,7 +35,7 @@ export class Kit {
       to.nor.push(n.getX(i), n.getY(i), n.getZ(i));
       to.col.push(c.r, c.g, c.b);
       to.info.push(o.team ? 1 : 0, o.glow ?? 0, o.skin ?? PLATE);
-      to.face.push(q.getX(i), q.getY(i), q.getZ(i), q.getW(i));
+      to.face.push(q.getX(i), q.getY(i), snap(q.getZ(i)), snap(q.getW(i)));
     }
     return this;
   }
@@ -42,9 +45,9 @@ export class Kit {
   }
   cyl(top: number, bottom: number, h: number, seg: number, x: number, y: number, z: number, color: string, o: Opt = {}): this {
     const r = Math.max(top, bottom), side = (seg + 1) * 2, around = r * 6.283;
-    // round the side the face has no end, hence the minus. On a lid only the way in from the rim counts.
+    // round the side the face has no end, hence the minus, and treads run forwards over the top of a wheel. On a lid only the way in from the rim counts.
     return this.add(new THREE.CylinderGeometry(top, bottom, h, seg), x, y, z, color, o, (i, uv) => {
-      if (top > 0 && i < side) return [uv.getX(i) * around, uv.getY(i) * h, -around, h];
+      if (top > 0 && i < side) return [(o.skin === LINKS ? 1 - uv.getX(i) : uv.getX(i)) * around, uv.getY(i) * h, -around, h];
       const rim = Math.hypot(uv.getX(i) - 0.5, uv.getY(i) - 0.5) * 2;
       return top > 0 ? [(1 - rim) * r, 500, 1000, 1000] : [500, 500, 1000, 1000];
     });
@@ -166,7 +169,7 @@ const make: Record<DefId, () => Model> = {
     const k = new Kit().box(4, 1.8, 8, 0, 2.2, 0, M, { taper: [0.7, 0.8] }).box(2.4, 0.7, 5, 0, 3.4, -0.4, W, T).cyl(0.1, 0.2, 5, 5, -1, 6, -2.4, D, { skin: PLAIN });
     for (const x of [-1, 1]) for (const z of [-2.6, 2.6]) k.cyl(1.55, 1.55, 1.1, 12, x * 2.5, 1.55, z, K, { rz: Math.PI / 2, skin: LINKS }).cyl(0.8, 0.8, 0.3, 8, x * 3.08, 1.55, z, STEEL, { ...F, rz: Math.PI / 2 }).box(1.3, 0.25, 3.2, x * 2.5, 3.2, z, D, F).rod([x * 1.4, 2.6, z], [x * 2.2, 1.6, z], 0.2, STEEL);
     k.track = [2.5, 1.1];
-    k.box(2.6, 0.35, 0.4, 0, 1.7, 4.2, K, F).rod([-1.2, 3.6, -3], [-1.2, 4.8, -2.4], 0.12, K).rod([1.2, 3.6, -3], [1.2, 4.8, -2.4], 0.12, K).rod([-1.2, 4.8, -2.4], [1.2, 4.8, -2.4], 0.12, K).box(1, 0.8, 1.4, 0.9, 3.9, -3, B, F).cyl(0.95, 0.95, 0.5, 10, 0, 2.6, -4, K, { ...F, rx: Math.PI / 2, skin: LINKS });
+    k.box(2.6, 0.35, 0.4, 0, 1.7, 4.2, K, F).rod([-1.2, 3.6, -3], [-1.2, 4.8, -2.4], 0.12, K).rod([1.2, 3.6, -3], [1.2, 4.8, -2.4], 0.12, K).rod([-1.2, 4.8, -2.4], [1.2, 4.8, -2.4], 0.12, K).box(1, 0.8, 1.4, 0.9, 3.9, -3, B, F).cyl(0.95, 0.95, 0.5, 10, 0, 2.6, -4, K, { ...P, rx: Math.PI / 2 });
     lamp(k, 1.1, 2.6, 4, 0.5); lamp(k, -1.1, 2.6, 4, 0.5);
     return { body: k.geo(), turret: new Kit().box(1.6, 1, 2.4, 0, 0.5, 0, D).tube(0.3, 3, 0, 0.6, 2, K).box(0.25, 1.4, 1.2, 0.95, 0.8, 0.5, M, F).box(0.25, 1.4, 1.2, -0.95, 0.8, 0.5, M, F).box(0.7, 0.7, 0.9, 0.5, 1.2, -0.6, B, F).tube(0.42, 0.7, 0, 0.6, 2.6, D, P).geo(), ty: 3.7 };
   },

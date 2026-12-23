@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { GRID } from "./models.ts";
 import { NOISE, shared } from "./terrain.ts";
 
 /**
@@ -21,7 +22,7 @@ export function unitMaterial(): THREE.MeshStandardMaterial {
         // a dark line where d is 0, w wide, never sharper than a pixel
         float seam(float d, float w, float px){ return 1. - smoothstep(w, w + max(px, .03), d); }
         vec3 paint(vec3 c, float team){
-          vec2 q = vFace.xy, s = abs(vFace.zw);
+          vec2 q = vFace.xy, s = floor(abs(vFace.zw)*${GRID.toFixed(1)} + .5)/${GRID.toFixed(1)}; // exactly the same size in every pixel, as patterns are made from it
           float px = max(length(fwidth(q)), length(fwidth(vP))*.5), near = smoothstep(.75, .12, px);
           float n = vnoise(vP.xz*1.7 + vP.y*2.3) , fine = vnoise(vP.xy*4.1 + vP.z*3.7);
           if (vInfo.z < .5) {
@@ -53,7 +54,7 @@ export function unitMaterial(): THREE.MeshStandardMaterial {
           } else if (vInfo.z < 1.5) {
             // track links and tyre treads, rolling with the unit
             float run = (vFace.w < 0. ? q.y : q.x) + min(vInst.w, 0.), k = fract(run/.95), d = abs(k - .5);
-            float link = smoothstep(.30, .40, d);
+            float link = s.x > 500. ? .45 : smoothstep(.30, .40, d); // the side of a belt or wheel has none
             c *= mix(1., mix(2.3, .5, link)*(vFace.w < 0. ? mix(.75, 1.1, smoothstep(.0, .25, abs(fract(q.x/s.x*2.) - .5))) : 1.), near);
             skinRough = .2; skinMetal = .15;
           } else if (vInfo.z < 2.5) { skinRough = -.1; }
