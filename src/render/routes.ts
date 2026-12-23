@@ -1,4 +1,4 @@
-import { CELL, COLS, DEFS, OVERCHARGE, type DefId } from "../sim/defs.ts";
+import { CELL, COLS, DEFS, OVERCHARGE, type DefId, type UnitDef } from "../sim/defs.ts";
 import { Nav } from "../sim/nav.ts";
 import { MAX_ORDERS, type Order, type Sim, type Unit } from "../sim/sim.ts";
 
@@ -121,9 +121,9 @@ export class Routes {
       for (const part of parts.values()) {
         const o = chains.get(part[0]!)![k]!, isNext = part[0]!.def.cls !== "building" && k >= part[0]!.orders.length, s = { n: part[0]!.def.cls === "building" ? 0 : k + 1, t: o.t, next: isNext, begun: false };
         if ("target" in o || o.t === "build") {
-          const at = "target" in o ? this.find(viewer, o) : o;
+          const at = "target" in o ? this.find(viewer, o) : { x: o.x, z: o.z, def: DEFS[o.def] };
           if (!at) { follow(part, from, k + 1, air); continue; }
-          const leg = go(part, from, k, at, halt(part[0]!, o, sim, !("target" in o) || this.seen(viewer, o.target)), o.t, isNext, air);
+          const leg = go(part, from, k, at, halt(part[0]!, o, at.def.radius, !("target" in o) || this.seen(viewer, o.target)), o.t, isNext, air);
           mark({ ...s, x: at.x, z: at.z, ok: leg.ok, stand: leg.ok ? leg.end : undefined, def: o.t === "build" ? o.def : undefined, begun: o.t === "build" && !!o.site });
           follow(part, leg.ok ? leg.end : from, k + 1, air);
         } else {
@@ -162,7 +162,7 @@ export class Routes {
   }
 
   /** Where the player believes the target of an order is. */
-  private find(viewer: number, o: Extract<Order, { target: number }>): Spot | undefined {
+  private find(viewer: number, o: Extract<Order, { target: number }>): (Spot & { def: UnitDef }) | undefined {
     const { sim } = this;
     if (o.t === "reclaim") return sim.wrecks.get(o.target);
     return this.seen(viewer, o.target) ? sim.get(o.target) : sim.players[viewer]!.ghosts.get(o.target);
@@ -228,10 +228,13 @@ const flies = (u: Unit): boolean => u.def.cls === "air" || (u.def.cls === "build
 /** Distances to a target: a unit closer than `reach` starts at once, any other goes on to `stop`. */
 interface Halt { stop: number; reach: number }
 const THERE: Halt = { stop: 0, reach: 0 };
-/** The same distances as in `Sim.think`. */
-function halt(u: Unit, o: Order, sim: Sim, seen: boolean): Halt {
-  const b = u.def.build, w = u.def.weapon, r = ("target" in o ? sim.get(o.target)?.def.radius : undefined) ?? 0;
-  if (o.t === "build") { const reach = b!.range + DEFS[o.def].radius; return { stop: reach * 0.88, reach }; }
+/**
+ * The same distances as in `Sim.think`.
+ * @param r radius of the target as the player knows it. It may be gone by now, and the player must not learn that here.
+ */
+function halt(u: Unit, o: Order, r: number, seen: boolean): Halt {
+  const b = u.def.build, w = u.def.weapon;
+  if (o.t === "build") { const reach = b!.range + r; return { stop: reach * 0.88, reach }; }
   if (u.def.cls === "air") return THERE;
   if (o.t === "reclaim") return { stop: b!.range * 0.85, reach: b!.range };
   if (o.t === "overcharge") return { stop: OVERCHARGE.range * 0.9, reach: OVERCHARGE.range + r * 0.7 };

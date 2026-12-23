@@ -192,6 +192,11 @@ export class Sim {
     const u = this.get(this.spotTaken.get(id) ?? 0);
     return u?.owner;
   }
+  /** Is this metal spot free, as far as the player knows? An enemy extractor nobody has seen does not count. */
+  spotLooksFree(player: number, s: { id: string; x: number; z: number }): boolean {
+    for (const g of this.players[player]!.ghosts.values()) if (g.def.id === "mex" && dist(g.x - s.x, g.z - s.z) < CELL) return false;
+    return this.spotOwner(s.id) !== player;
+  }
 
   canPlace(def: DefId, x: number, z: number, margin = 0): boolean {
     const cells = this.footprint(def, x, z, margin);

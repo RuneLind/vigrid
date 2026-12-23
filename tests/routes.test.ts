@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { SkirmishAI } from "../src/ai/skirmish.ts";
 import { Routes, type Leg, type Stop } from "../src/render/routes.ts";
-import { DEFS, WORLD, type DefId } from "../src/sim/defs.ts";
+import { DEFS, OVERCHARGE, WORLD, type DefId } from "../src/sim/defs.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { Sim, type Order, type Unit } from "../src/sim/sim.ts";
 
@@ -232,5 +232,21 @@ describe("route preview", () => {
     expect(r.plan(0, [b], row, true).stops.filter((q) => q.next).length).toBe(2);
     expect(taken).toBeGreaterThan(400);
     expect(refused).toBeGreaterThan(200);
+  });
+
+  test("a remembered building looks the same after somebody has destroyed it", () => {
+    const s = duel(), c = s.commander(0)!, r = routes(s), at = s.findPlacement("silo", c.x, c.z + OVERCHARGE.range + 10)!, v = s.spawn("silo", 1, at.x, at.z, 1), wall = DEFS.silo.radius * 0.7;
+    s.step();
+    s.players[0]!.ghosts.set(v.id, { id: v.id, def: v.def, owner: 1, x: v.x, z: v.z });
+    s.players[0]!.visible.fill(0); s.players[0]!.radar.fill(0);
+    for (const t of ["attack", "overcharge"] as const) for (let d = wall * 0.2; d < wall; d += wall * 0.2) {
+      Object.assign(c, { x: v.x, z: v.z - (t === "attack" ? c.def.weapon!.range * 0.8 : OVERCHARGE.range) - d, orders: [{ t, target: v.id }] });
+      v.dead = false;
+      const alive = r.plan(0, [c], [], true);
+      v.dead = true;
+      expect(r.plan(0, [c], [], true)).toEqual(alive);
+      expect(alive.stops.length).toBe(1);
+      expect(length(alive.legs[0]!) < 0.1).toBe(t === "overcharge"); // near enough to its wall for one of the two
+    }
   });
 });

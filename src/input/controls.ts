@@ -1,4 +1,5 @@
 import { CELL, DEFS, type DefId } from "../sim/defs.ts";
+import { Nav } from "../sim/nav.ts";
 import type { Order, Sim, Unit } from "../sim/sim.ts";
 import type { Overlay, Scene3D } from "../render/scene.ts";
 import { readWheel, type WheelPrefs } from "./wheel.ts";
@@ -179,16 +180,18 @@ export class Controls {
 
   // ------------------------------------------------------------------- orders
 
-  private issue(order: Order, queue: boolean, slots?: { x: number; z: number }[]): void {
+  /** @returns why the units do not take the order, if they do not */
+  private issue(order: Order, queue: boolean, slots?: { x: number; z: number }[]): string | null {
     const units = this.selection.filter((u) => u.owner === this.me && u.def.cls !== "building").map((u) => u.id);
-    if (units.length) this.sim.issue(this.me, { c: "order", units, order, queue, slots });
+    return units.length ? this.sim.issue(this.me, { c: "order", units, order, queue, slots }) : null;
   }
 
   private context(px: number, py: number, queue: boolean): void {
     const o = this.orderAt(px, py), w = this.scene.cam.pick(px, py);
     if (this.me < 0) return;
     for (const f of this.selection) if (f.owner === this.me && f.def.cls === "building" && f.def.build) this.sim.issue(this.me, { c: "rally", factory: f.id, x: w.x, z: w.z });
-    if (o) this.issue(o, queue);
+    // an extractor that cannot go here after all, because of something out of sight: go and look
+    if (o && this.issue(o, queue) && o.t === "build") this.issue({ t: "move", x: w.x, z: w.z }, queue);
   }
 
   /** What a two-finger click on this spot tells the selected units to do. */
@@ -202,14 +205,15 @@ export class Controls {
       const wreck = this.wreckAt(w.x, w.z);
       if (wreck) return { t: "reclaim", target: wreck };
       const spot = this.sim.spotAt(w.x, w.z, Math.max(18, 12 * this.scene.cam.unitsPerPixel));
-      if (spot && this.sim.spotOwner(spot.id) === undefined) return { t: "build", def: "mex", x: spot.x, z: spot.z };
+      if (spot && this.sim.spotLooksFree(this.me, spot)) return { t: "build", def: "mex", x: spot.x, z: spot.z };
     }
     return { t: "move", x: w.x, z: w.z };
   }
 
   private wreckAt(x: number, z: number): number {
     let best = 0, bd = Math.max(16, 12 * this.scene.cam.unitsPerPixel);
-    for (const w of this.sim.wrecks.values()) { const d = Math.hypot(w.x - x, w.z - z) - w.def.radius * 0.5; if (d < bd) { bd = d; best = w.id; } }
+    const { explored } = this.sim.players[this.me]!;
+    for (const w of this.sim.wrecks.values()) { if (!explored[Nav.cell(w.x, w.z)]) continue; const d = Math.hypot(w.x - x, w.z - z) - w.def.radius * 0.5; if (d < bd) { bd = d; best = w.id; } }
     return best;
   }
 
