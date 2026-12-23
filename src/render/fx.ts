@@ -1,0 +1,147 @@
+import * as THREE from "three";
+
+const QUAD = () => {
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+  g.setIndex([0, 1, 2, 0, 2, 3]);
+  return g;
+};
+const inst = (g: THREE.InstancedBufferGeometry, name: string, n: number, size: number) => {
+  const a = new THREE.InstancedBufferAttribute(new Float32Array(n * size), size);
+  a.setUsage(THREE.DynamicDrawUsage);
+  g.setAttribute(name, a);
+  return a;
+};
+const PREMUL = { transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
+
+const MAXP = 7000;
+
+/** Fire, sparks and smoke. Each particle is written once; the shader moves it. */
+export class Particles {
+  readonly mesh: THREE.Mesh;
+  private a: THREE.InstancedBufferAttribute; private b: THREE.InstancedBufferAttribute; private c: THREE.InstancedBufferAttribute; private d: THREE.InstancedBufferAttribute;
+  private i = 0;
+  private from = 0;
+  private uTime = { value: 0 };
+
+  constructor() {
+    const g = QUAD();
+    g.instanceCount = MAXP;
+    this.a = inst(g, "aPos", MAXP, 4); // xyz, born
+    this.b = inst(g, "aVel", MAXP, 4); // xyz, life
+    this.c = inst(g, "aCol", MAXP, 4); // rgb, additive share
+    this.d = inst(g, "aSiz", MAXP, 4); // start, end, gravity, shape (0 soft, 1 ring)
+    (this.a.array as Float32Array).fill(-1e6);
+    const m = new THREE.ShaderMaterial({
+      ...PREMUL, uniforms: { uTime: this.uTime },
+      vertexShader: /* glsl */ `
+        attribute vec4 aPos, aVel, aCol, aSiz; uniform float uTime; varying vec2 vUv; varying vec4 vCol; varying float vK, vShape;
+        void main(){
+          float t = uTime - aPos.w, k = t / aVel.w; vUv = position.xy; vCol = aCol; vK = k; vShape = aSiz.w;
+          if (k < 0. || k > 1.) { gl_Position = vec4(2.,2.,2.,1.); return; }
+          float drag = (1. - exp(-2.2*t)) / 2.2;
+          vec3 p = aPos.xyz + aVel.xyz*drag; p.y -= aSiz.z*t*t;
+          float s = mix(aSiz.x, aSiz.y, sqrt(k));
+          if (vShape > .5) { gl_Position = projectionMatrix*viewMatrix*vec4(p + vec3(position.x, 0., position.y)*s, 1.); return; }
+          vec4 v = viewMatrix*vec4(p,1.); v.xy += position.xy*s; gl_Position = projectionMatrix*v;
+          // depth as if nearer by its own size, so the flat quad is not cut off where it dips into the ground
+          vec4 q = projectionMatrix*vec4(v.xy, v.z + s, 1.); gl_Position.z = q.z/q.w*gl_Position.w;
+        }`,
+      fragmentShader: /* glsl */ `
+        varying vec2 vUv; varying vec4 vCol; varying float vK, vShape;
+        void main(){
+          float r = length(vUv); if (r > 1.) discard;
+          float a = vShape > .5 ? smoothstep(.68,.9,r)*(1.-smoothstep(.9,1.,r)) : pow(1.-r, vCol.a > .5 ? 2.7 : 1.4);
+          a *= (1.-vK)*(vCol.a > .5 ? 1. : .62);
+          vec3 c = vCol.rgb*a;
+          gl_FragColor = vec4(c, a*(1.-vCol.a));
+          #include <colorspace_fragment>
+        }`,
+    });
+    this.mesh = new THREE.Mesh(g, m);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 6;
+  }
+
+  add(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape = 0): void {
+    const i = this.i;
+    this.a.setXYZW(i, x, y, z, this.uTime.value); this.b.setXYZW(i, vx, vy, vz, life);
+    this.c.setXYZW(i, r, g, b, additive); this.d.setXYZW(i, s0, s1, grav, shape);
+    this.i = (i + 1) % MAXP;
+  }
+
+  boom(x: number, y: number, z: number, big: number): void {
+    const R = Math.random, s = big * 9;
+    this.add(x, y + s * 0.3, z, 0, 0, 0, 0.16 + big * 0.05, s * 0.8, s * 2.2, 0, 1.15, 0.72, 0.32, 1);
+    if (big > 1) this.add(x, y + 1.5, z, 0, 0, 0, 0.35 + big * 0.1, s * 0.4, s * 4.2, 0, 0.45, 0.26, 0.12, 1, 1);
+    for (let i = 0, n = 3 + big * 5; i < n; i++) {
+      const a = R() * 6.28, v = (0.4 + R()) * s * 2;
+      this.add(x, y + 1, z, Math.sin(a) * v, (0.4 + R()) * s * 2, Math.cos(a) * v, 0.35 + R() * 0.35 * Math.sqrt(big), s * 0.75, s * 0.12, 6, 1.3, 0.4 + R() * 0.25, 0.07, 1);
+    }
+    for (let i = 0, n = 3 + big * 7; i < n; i++) {
+      const a = R() * 6.28, v = (1 + R() * 2) * s * 2.2;
+      this.add(x, y + 1, z, Math.sin(a) * v, (0.8 + R() * 1.6) * s * 2.4, Math.cos(a) * v, 0.5 + R() * 0.7, 0.9 + big * 0.25, 0.2, 38, 1.7, 0.95, 0.35, 1);
+    }
+    for (let i = 0, n = 2 + big * 3.5; i < n; i++) {
+      const a = R() * 6.28, v = R() * s, g = 0.035 + R() * 0.05;
+      this.add(x + Math.sin(a) * s * 0.3, y + 2, z + Math.cos(a) * s * 0.3, Math.sin(a) * v, s * (0.7 + R()), Math.cos(a) * v, 0.9 + R() * big * 0.9, s * 0.5, s * (1.4 + R()), -2, g, g, g * 1.05, 0);
+    }
+  }
+
+  update(time: number): void {
+    this.uTime.value = time;
+    if (this.i === this.from) return;
+    for (const at of [this.a, this.b, this.c, this.d]) {
+      at.clearUpdateRanges();
+      if (this.i > this.from) at.addUpdateRange(this.from * 4, (this.i - this.from) * 4);
+      else { at.addUpdateRange(this.from * 4, (MAXP - this.from) * 4); at.addUpdateRange(0, this.i * 4); }
+      at.needsUpdate = true;
+    }
+    this.from = this.i;
+  }
+}
+
+const MAXB = 1400;
+/** Lasers, tracers and build beams: camera-facing glowing strips, rebuilt every frame. */
+export class Beams {
+  readonly mesh: THREE.Mesh;
+  private g = QUAD();
+  private a: THREE.InstancedBufferAttribute; private b: THREE.InstancedBufferAttribute; private c: THREE.InstancedBufferAttribute;
+  private n = 0;
+  private live: { v: number[]; w: number; c: THREE.Color; born: number; life: number }[] = [];
+
+  constructor() {
+    this.a = inst(this.g, "aA", MAXB, 4); this.b = inst(this.g, "aB", MAXB, 4); this.c = inst(this.g, "aC", MAXB, 3);
+    const m = new THREE.ShaderMaterial({
+      ...PREMUL,
+      vertexShader: /* glsl */ `attribute vec4 aA, aB; attribute vec3 aC; varying vec2 vUv; varying vec4 vC;
+        void main(){ vUv = position.xy; vC = vec4(aC, aB.w);
+          vec4 a = viewMatrix*vec4(aA.xyz,1.), b = viewMatrix*vec4(aB.xyz,1.);
+          vec2 d = b.xy/-b.z - a.xy/-a.z; d = length(d) > 1e-6 ? normalize(d) : vec2(1.,0.);
+          vec4 p = position.y < 0. ? a : b; float w = max(aA.w, -p.z*.0011);
+          p.xy += vec2(-d.y, d.x)*position.x*w + d*position.y*w; gl_Position = projectionMatrix*p; }`,
+      fragmentShader: /* glsl */ `varying vec2 vUv; varying vec4 vC;
+        void main(){ float r = abs(vUv.x), g = pow(1.-r, 2.2), core = smoothstep(.42,.1,r);
+          gl_FragColor = vec4((vC.rgb*g*1.3 + vec3(1.)*core*.8)*vC.a, 0.);
+          #include <colorspace_fragment>
+        }`,
+    });
+    this.mesh = new THREE.Mesh(this.g, m);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 7;
+  }
+
+  begin(): void { this.n = 0; }
+  put(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, w: number, c: THREE.Color, a: number): void {
+    if (this.n >= MAXB) return;
+    this.a.setXYZW(this.n, x0, y0, z0, w); this.b.setXYZW(this.n, x1, y1, z1, a); this.c.setXYZ(this.n, c.r, c.g, c.b);
+    this.n++;
+  }
+  flash(v: number[], w: number, c: THREE.Color, born: number, life: number): void { if (this.live.length < 700) this.live.push({ v, w, c, born, life }); }
+  end(time: number): void {
+    this.live = this.live.filter((l) => time - l.born < l.life);
+    for (const l of this.live) { const k = 1 - (time - l.born) / l.life; this.put(l.v[0]!, l.v[1]!, l.v[2]!, l.v[3]!, l.v[4]!, l.v[5]!, l.w * (0.4 + 0.6 * k), l.c, k); }
+    this.g.instanceCount = this.n;
+    for (const at of [this.a, this.b, this.c]) at.needsUpdate = true;
+  }
+}

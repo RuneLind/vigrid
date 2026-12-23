@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vigrid</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2l12 7v14l-12 7L4 23V9z' fill='%233fa9dc'/><path d='M9 9l7 14 7-14' fill='none' stroke='%230c1115' stroke-width='4'/></svg>">
+<link rel="stylesheet" href="./src/ui/style.css">
+</head>
+<body>
+<canvas id="world" tabindex="0" aria-label="Battlefield"></canvas>
+<canvas id="over"></canvas>
+
+<main id="menu">
+  <section class="setup">
+    <h1>Vigrid</h1>
+    <p class="lede">Hold the metal, build the army, destroy the enemy commander.</p>
+    <div class="sides">
+      <fieldset class="side" data-side="0"></fieldset>
+      <fieldset class="side" data-side="1"></fieldset>
+    </div>
+    <p id="llm-note" class="note"></p>
+    <div class="row">
+      <label class="seed">Map <input id="seed" type="number" min="1" max="99999" value="7"></label>
+      <button id="reroll" type="button">Another map</button>
+      <button id="start" type="button" class="go">Start match</button>
+    </div>
+  </section>
+  <section class="preview">
+    <canvas id="preview" width="512" height="512" aria-label="Map preview"></canvas>
+    <dl class="keys">
+      <dt>Pinch</dt><dd>zoom at the cursor, from one tank to the whole map</dd>
+      <dt>Two-finger scroll</dt><dd>move across the map</dd>
+      <dt>Space</dt><dd>overview, and back down to the cursor</dd>
+      <dt>Two-finger click</dt><dd>order: move, attack, repair, reclaim</dd>
+    </dl>
+  </section>
+</main>
+
+<div id="hud" hidden>
+  <header id="top">
+    <div class="res metal"><span class="name">Metal</span><b id="m-now"></b><span class="bar"><i id="m-bar"></i></span><span id="m-in" class="in"></span><span id="m-out" class="out"></span></div>
+    <div class="res energy"><span class="name">Energy</span><b id="e-now"></b><span class="bar"><i id="e-bar"></i></span><span id="e-in" class="in"></span><span id="e-out" class="out"></span></div>
+    <span id="stall" hidden></span>
+  </header>
+  <nav id="clock">
+    <b id="time">0:00</b>
+    <button id="slower" title="Slower (J)">−</button><button id="pause" title="Pause (K)">Pause</button><button id="faster" title="Faster (L)">+</button><span id="speed">1×</span>
+    <button id="help" title="Controls (?)">Controls</button><button id="quit">Quit</button>
+  </nav>
+  <aside id="llms"></aside>
+  <div id="toasts" aria-live="polite"></div>
+  <canvas id="mini" width="400" height="400" aria-label="Minimap"></canvas>
+  <section id="panel" hidden><div id="info"></div><div id="cmds"></div><div id="build"></div></section>
+  <div id="hint" hidden></div>
+</div>
+
+<dialog id="controls">
+  <h2>Controls</h2>
+  <div class="cols">
+    <dl class="keys">
+      <dt>Pinch</dt><dd>zoom at the cursor</dd>
+      <dt>Two-finger scroll</dt><dd>pan, or zoom if you choose it below</dd>
+      <dt>Option + scroll</dt><dd>zoom</dd>
+      <dt>Mouse wheel</dt><dd>zoom</dd>
+      <dt>Space</dt><dd>overview and back to the cursor</dd>
+      <dt>Arrow keys, + and −</dt><dd>pan and zoom</dd>
+      <dt>Click, drag</dt><dd>select one, select a box</dd>
+      <dt>Double-click</dt><dd>select all of that type in view</dd>
+      <dt>Two-finger click</dt><dd>order for the selection</dd>
+      <dt>Two-finger drag-click</dt><dd>draw a line for the group to form up on</dd>
+      <dt>Shift</dt><dd>add to selection, queue orders</dd>
+    </dl>
+    <dl class="keys">
+      <dt>A</dt><dd>attack towards a point</dd>
+      <dt>D</dt><dd>overcharge shot (commander)</dd>
+      <dt>P, G, S</dt><dd>patrol, guard, stop</dd>
+      <dt>R, E</dt><dd>repair or assist, reclaim</dd>
+      <dt>B, then a letter</dt><dd>build a structure</dd>
+      <dt>Q W E R A S</dt><dd>queue a unit in the selected factory</dd>
+      <dt>Tab</dt><dd>next idle builder</dd>
+      <dt>C, X</dt><dd>commander, whole army</dd>
+      <dt>Option + 1–9, then 1–9</dt><dd>set and recall a group</dd>
+      <dt>J K L</dt><dd>slower, pause, faster</dd>
+      <dt>Esc</dt><dd>cancel, deselect</dd>
+    </dl>
+  </div>
+  <div class="prefs">
+    <label>Two-finger scroll <select id="pref-scroll"><option value="pan">moves the map</option><option value="zoom">zooms</option></select></label>
+    <label>Zoom speed <input id="pref-zoom" type="range" min="0.4" max="2.5" step="0.1"></label>
+  </div>
+  <form method="dialog"><button class="go">Back to the match</button></form>
+</dialog>
+
+<dialog id="end"><h2 id="end-title"></h2><p id="end-text"></p><table id="end-stats"></table><div class="row"><button id="end-look">Look around</button><button id="end-menu" class="go">New match</button></div></dialog>
+<script type="module" src="./src/main.ts"></script>
+</body>
+</html>

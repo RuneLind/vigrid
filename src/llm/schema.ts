@@ -1,0 +1,40 @@
+import { z } from "zod";
+
+/** What the model sends back each turn. Flat on purpose: fewer tokens and fewer ways to get it wrong. */
+export const ORDER_KINDS = [
+  "build", "produce", "cancel", "repeat", "rally", "squad", "attack", "move", "patrol", "focus", "overcharge", "assist", "reclaim", "stop",
+] as const;
+
+export const OrderSchema = z.object({
+  do: z.enum(ORDER_KINDS),
+  who: z.string().optional(),
+  what: z.string().optional(),
+  where: z.string().optional(),
+  count: z.number().optional(),
+  type: z.string().optional(),
+  queue: z.boolean().optional(),
+});
+
+export const ReplySchema = z.object({
+  plan: z.string(),
+  notes: z.string().optional(),
+  say: z.string().optional(),
+  orders: z.array(OrderSchema),
+});
+
+export type LlmOrder = z.infer<typeof OrderSchema>;
+export type LlmReply = z.infer<typeof ReplySchema>;
+
+/** Pull the JSON object out of a text reply and check it. Bad single orders are dropped, not fatal. */
+export function parseReply(text: string): LlmReply {
+  const a = text.indexOf("{"), b = text.lastIndexOf("}");
+  if (a < 0 || b <= a) throw new Error("the reply holds no JSON object");
+  const raw = JSON.parse(text.slice(a, b + 1)) as Record<string, unknown>;
+  const orders = Array.isArray(raw.orders) ? raw.orders : [];
+  const good = orders.flatMap((o) => {
+    const tidy = o && typeof o === "object" ? Object.fromEntries(Object.entries(o).flatMap(([k, v]) => (v === null ? [] : [[k, ["who", "what", "where", "type"].includes(k) ? (Array.isArray(v) ? v.join(",") : String(v)) : v]]))) : o;
+    const r = OrderSchema.safeParse(tidy);
+    return r.success ? [r.data] : [];
+  });
+  return ReplySchema.parse({ ...raw, plan: String(raw.plan ?? ""), notes: raw.notes == null ? undefined : String(raw.notes), say: raw.say == null ? undefined : String(raw.say), orders: good });
+}

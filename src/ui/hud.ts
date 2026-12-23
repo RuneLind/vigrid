@@ -1,0 +1,234 @@
+import { DEFS, WORLD, type DefId } from "../sim/defs.ts";
+import { heightAt, type GameMap } from "../sim/map.ts";
+import type { Sim, Unit } from "../sim/sim.ts";
+import { GRID_KEYS, type Controls, type Mode } from "../input/controls.ts";
+import type { LlmDriver } from "../llm/driver.ts";
+import { LETTERS, SECTOR } from "../llm/places.ts";
+import { iconUrl } from "../render/icons.ts";
+import { TEAM, type Scene3D } from "../render/scene.ts";
+
+export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+export const el = (tag: string, props: Record<string, unknown> = {}, ...kids: (Node | string)[]) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) if (k in e) (e as unknown as Record<string, unknown>)[k] = v; else e.setAttribute(k, String(v));
+  e.append(...kids);
+  return e;
+};
+export const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const num = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
+
+/** Flat picture of the terrain for the minimap and the start screen. */
+export function drawMap(c: CanvasRenderingContext2D, map: GameMap, size: number): void {
+  const img = c.createImageData(size, size), k = WORLD / size;
+  for (let y = 0, i = 0; y < size; y++) for (let x = 0; x < size; x++, i += 4) {
+    const wx = x * k, wz = y * k, h = heightAt(map, wx, wz), s = (heightAt(map, wx - k, wz - k) - heightAt(map, wx + k, wz + k)) * 2.6;
+    const t = Math.min(1, Math.max(0, h / 85)), wet = h < 0;
+    img.data[i] = (wet ? 16 : 62 + t * 95) - s; img.data[i + 1] = (wet ? 38 : 72 + t * 78) - s; img.data[i + 2] = (wet ? 48 : 48 + t * 84) - s; img.data[i + 3] = 255;
+  }
+  c.putImageData(img, 0, 0);
+}
+
+const CMDS: { mode: Mode | "stop"; key: string; label: string; ok: (us: Unit[]) => boolean }[] = [
+  { mode: "attackMove", key: "A", label: "Attack", ok: (us) => us.some((u) => u.def.weapon) },
+  { mode: "patrol", key: "P", label: "Patrol", ok: () => true },
+  { mode: "guard", key: "G", label: "Guard", ok: () => true },
+  { mode: "stop", key: "S", label: "Stop", ok: () => true },
+  { mode: "repair", key: "R", label: "Repair", ok: (us) => us.some((u) => u.def.build) },
+  { mode: "reclaim", key: "E", label: "Reclaim", ok: (us) => us.some((u) => u.def.build) },
+  { mode: "overcharge", key: "D", label: "Overcharge", ok: (us) => us.some((u) => u.def.id === "commander") },
+];
+const HINTS: Record<Mode, string> = {
+  attackMove: "Click where to attack", patrol: "Click patrol points, Shift for several", guard: "Click a friendly unit to guard", repair: "Click a friendly unit, site or factory",
+  reclaim: "Click a wreck to turn it into metal", overcharge: "Click an enemy near the commander (500 energy)", move: "Click where to go",
+};
+
+export class Hud {
+  private mini = $<HTMLCanvasElement>("mini").getContext("2d")!;
+  private miniBg = document.createElement("canvas");
+  private fogCtx = Object.assign(document.createElement("canvas"), { width: 128, height: 128 }).getContext("2d")!;
+  private over = $<HTMLCanvasElement>("over");
+  private o2 = this.over.getContext("2d")!;
+  private sig = "";
+  private newsAt = 0;
+  private slowT = 0;
+  private cards: { d: LlmDriver; st: HTMLElement; meta: HTMLElement; talk: HTMLElement; reveal: HTMLInputElement; n: number; shown: boolean }[] = [];
+  private lastToast = new Map<string, number>();
+
+  constructor(private sim: Sim, private scene: Scene3D, private ctl: Controls, drivers: LlmDriver[], names: string[]) {
+    this.miniBg.width = this.miniBg.height = 400;
+    drawMap(this.miniBg.getContext("2d")!, sim.map, 400);
+    $("top").hidden = ctl.me < 0;
+    $("llms").replaceChildren();
+    $("toasts").replaceChildren();
+    for (const d of drivers) this.addCard(d, names[d.side]!);
+    const m = $("mini");
+    const jump = (e: PointerEvent) => { const r = m.getBoundingClientRect(); scene.cam.flyTo(((e.clientX - r.left) / r.width) * WORLD, ((e.clientY - r.top) / r.height) * WORLD, scene.cam.goal > 1500 ? 700 : undefined); };
+    m.onpointerdown = (e) => { m.setPointerCapture(e.pointerId); jump(e); };
+    m.onpointermove = (e) => { if (e.buttons & 1) jump(e); };
+  }
+
+  private addCard(d: LlmDriver, name: string): void {
+    const st = el("span", { className: "st" }), talk = el("div", { className: "talk" }), meta = el("small"), human = this.ctl.me >= 0;
+    const reveal = el("input", { type: "checkbox", checked: !human }) as HTMLInputElement;
+    const card = el("section", { className: "llm" }, el("header", {}, el("h3", { textContent: name }), st), talk);
+    card.style.setProperty("--c", TEAM[d.side]!);
+    if (human) {
+      const input = el("input", { type: "text", maxLength: 300, placeholder: "Say something to it" }) as HTMLInputElement;
+      const form = el("form", {}, input, el("button", { textContent: "Send" })) as HTMLFormElement;
+      form.onsubmit = (e) => { e.preventDefault(); if (input.value.trim()) d.hear(input.value.trim()); input.value = ""; input.blur(); };
+      card.append(form);
+    }
+    card.append(el("label", {}, reveal, human ? "Show its plans (spoils the surprise)" : "Show its plans"), meta);
+    $("llms").append(card);
+    this.cards.push({ d, st, meta, talk, reveal, n: -1, shown: reveal.checked });
+  }
+
+  resize(): void { const r = Math.min(devicePixelRatio || 1, 2); this.over.width = innerWidth * r; this.over.height = innerHeight * r; this.o2.setTransform(r, 0, 0, r, 0, 0); }
+
+  update(dt: number, state: { paused: boolean; speed: number; waiting: boolean }): void {
+    this.drawOver();
+    this.slowT -= dt;
+    if (this.slowT > 0) return;
+    this.slowT = 0.12;
+    const { sim, ctl } = this;
+    $("time").textContent = mmss(sim.time);
+    $("speed").textContent = state.waiting ? "waiting for the LLM" : `${state.speed}×`;
+    $("pause").textContent = state.paused ? "Resume" : "Pause";
+    $("pause").classList.toggle("on", state.paused);
+    if (ctl.me >= 0) this.resources();
+    this.drawMini();
+    this.panel();
+    this.news();
+    this.llm();
+  }
+
+  private resources(): void {
+    const p = this.sim.players[this.ctl.me]!;
+    const set = (k: "m" | "e", v: number, cap: number, inc: number, use: number) => {
+      $(`${k}-now`).textContent = num(v);
+      $(`${k}-bar`).style.width = `${(v / cap) * 100}%`;
+      $(`${k}-in`).textContent = `+${inc.toFixed(inc < 100 ? 1 : 0)}`;
+      $(`${k}-out`).textContent = `−${use.toFixed(use < 100 ? 1 : 0)}`;
+    };
+    set("m", p.metal, p.capM, p.incM, p.useM);
+    set("e", p.energy, p.capE, p.incE, p.useE);
+    const s = $("stall");
+    s.hidden = p.eff > 0.92;
+    if (!s.hidden) s.textContent = `Out of ${p.energy / Math.max(1, p.useE) < p.metal / Math.max(1, p.useM) ? "energy" : "metal"}: building at ${Math.round(p.eff * 100)}% speed`;
+  }
+
+  private drawMini(): void {
+    const c = this.mini, s = 400 / WORLD, v = this.ctl.overlay.viewer, p = v >= 0 ? this.sim.players[v]! : null;
+    c.drawImage(this.miniBg, 0, 0);
+    if (p) {
+      const img = this.fogCtx.createImageData(128, 128);
+      for (let i = 0; i < p.visible.length; i++) img.data[i * 4 + 3] = p.visible[i] ? 0 : p.explored[i] ? 105 : 160;
+      this.fogCtx.putImageData(img, 0, 0);
+      c.drawImage(this.fogCtx.canvas, 0, 0, 400, 400);
+    }
+    c.fillStyle = "#e7d08c";
+    for (const m of this.sim.map.spots) c.fillRect(m.x * s - 2, m.z * s - 2, 4, 4);
+    const dot = (x: number, z: number, r: number, col: string) => { c.fillStyle = "#000"; c.fillRect(x * s - r - 1, z * s - r - 1, r * 2 + 2, r * 2 + 2); c.fillStyle = col; c.fillRect(x * s - r, z * s - r, r * 2, r * 2); };
+    if (p) for (const g of p.ghosts.values()) dot(g.x, g.z, 3, TEAM[g.owner]!);
+    for (const u of this.sim.units) if (!u.dead && (v < 0 || this.sim.detects(v, u))) dot(u.x, u.z, u.def.id === "commander" ? 6 : u.def.cls === "building" ? 3 : 2.5, TEAM[u.owner]!);
+    const b = this.scene.cam.bounds(0);
+    c.strokeStyle = "#fff"; c.lineWidth = 2;
+    c.strokeRect(Math.max(1, b.x0 * s), Math.max(1, b.z0 * s), Math.min(398, b.x1 * s) - Math.max(1, b.x0 * s), Math.min(398, b.z1 * s) - Math.max(1, b.z0 * s));
+  }
+
+  /** Selection box and, on the strategic map, sector names along the edges. */
+  private drawOver(): void {
+    const c = this.o2, b = this.ctl.box, k = this.scene.cam.strategic;
+    c.clearRect(0, 0, innerWidth, innerHeight);
+    if (b) { c.fillStyle = "rgba(125,255,176,.08)"; c.strokeStyle = "rgba(160,255,200,.9)"; c.lineWidth = 1; c.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); c.strokeRect(b.x0 + 0.5, b.y0 + 0.5, b.x1 - b.x0, b.y1 - b.y0); }
+    if (k < 0.3) return;
+    c.font = '600 15px "Barlow Condensed", sans-serif'; c.textAlign = "center"; c.textBaseline = "middle";
+    c.fillStyle = `rgba(200,214,221,${(k - 0.3) * 1.1})`; c.strokeStyle = `rgba(10,15,18,${(k - 0.3) * 1.2})`; c.lineWidth = 3;
+    const cam = this.scene.cam, v = cam.bounds(0), text = (s: string, x: number, y: number) => { c.strokeText(s, x, y); c.fillText(s, x, y); };
+    const top = Math.max(76, cam.project(cam.x, 0, 0).y - 12), left = Math.max(14, cam.project(0, 0, cam.z).x - 14);
+    for (let i = 0; i < 16; i++) {
+      const w = (i + 0.5) * SECTOR;
+      if (w > v.x0 && w < v.x1) text(LETTERS[i]!, cam.project(w, 0, cam.z).x, top);
+      const y = cam.project(cam.x, 0, w).y;
+      if (w > v.z0 && w < v.z1 && y > top + 12) text(String(i + 1), left, y);
+    }
+  }
+
+  private panel(): void {
+    const { ctl, sim } = this, sel = ctl.selection, hint = $("hint"), p = ctl.overlay.place;
+    hint.hidden = !(ctl.mode || p || ctl.buildKeys);
+    if (!hint.hidden) hint.textContent = ctl.mode ? HINTS[ctl.mode] : p ? `Place ${DEFS[p.def].name}. ${p.def === "mex" ? "It snaps to metal spots." : "Drag for a row."} Shift places more` : "Press the letter of a structure";
+    $("panel").hidden = !sel.length;
+    if (!sel.length) { this.sig = ""; return; }
+    const one = sel.length === 1 ? sel[0]! : null, mine = sel[0]!.owner === ctl.me, u = one;
+    const kinds = new Map<DefId, number>();
+    for (const s of sel) kinds.set(s.def.id, (kinds.get(s.def.id) ?? 0) + 1);
+    const builder = mine ? sel.find((s) => s.def.build && s.def.cls !== "building") : undefined, fac = mine && !builder ? sel.find((s) => s.def.build && s.def.cls === "building" && s.progress >= 1) : undefined;
+    const maker = builder ?? fac, pl = mine ? sim.players[ctl.me]! : null;
+    const q = (id: DefId) => sel.reduce((n, f) => n + f.queue.reduce((m, e) => m + (e.def === id ? e.n : 0), 0) + (f.making?.def === id ? 1 : 0), 0);
+    const live = u ? `${Math.ceil(u.hp)}/${u.def.hp}/${Math.round(u.progress * 100)}/${u.orders[0]?.t ?? ""}${u.orders.length}/${u.making ? Math.round(u.making.progress * 100) : ""}` : "";
+    const sig = [[...kinds].join(), live, ctl.mode, p?.def, ctl.buildKeys, maker?.id, fac?.repeat, maker?.def.build!.options.map((d) => `${fac ? q(d) : ""}${pl && pl.metal < DEFS[d].metal * 0.25 ? "p" : ""}`).join()].join("|");
+    if (sig === this.sig) return;
+    this.sig = sig;
+
+    const color = TEAM[sel[0]!.owner]!, info = $("info");
+    if (u) {
+      const now = u.progress < 1 ? `Under construction, ${Math.round(u.progress * 100)}%` : u.making ? `Building ${DEFS[u.making.def].name}, ${Math.round(u.making.progress * 100)}%` : u.orders.length ? { move: "Moving", attackMove: "Attacking", patrol: "On patrol", attack: "Attacking", guard: "Guarding", repair: "Repairing or assisting", overcharge: "Overcharging", reclaim: "Reclaiming", build: "Building" }[u.orders[0]!.t] + (u.orders.length > 1 ? `, ${u.orders.length - 1} more queued` : "") : mine && u.def.build ? "Idle" : "";
+      info.replaceChildren(el("h3", { textContent: u.def.name }), el("p", { textContent: u.def.role }), el("p", { textContent: `${Math.ceil(u.hp)} of ${u.def.hp} hit points` }), el("p", { textContent: now }));
+    } else {
+      info.replaceChildren(el("h3", { textContent: `${sel.length} selected` }), el("div", { className: "chips" }, ...[...kinds].map(([id, n]) => el("button", { title: `Only ${DEFS[id].name}`, onclick: () => ctl.select(sel.filter((s) => s.def.id === id).map((s) => s.id)) }, el("img", { src: iconUrl(id, color), alt: DEFS[id].name }), String(n)))));
+    }
+    const mobile = mine ? sel.filter((s) => s.def.cls !== "building") : [];
+    $("cmds").replaceChildren(...(mobile.length ? CMDS.filter((c) => c.ok(mobile)).map((c) => el("button", { className: ctl.mode === c.mode ? "on" : "", onclick: () => (c.mode === "stop" ? ctl.stop() : ctl.setMode(c.mode)) }, el("kbd", { textContent: c.key }), c.label)) : []));
+    const box = $("build");
+    if (!maker) { box.replaceChildren(); return; }
+    const items = maker.def.build!.options.map((id, i) => {
+      const d = DEFS[id], n = fac ? q(id) : 0;
+      const b = el("button", {
+        className: `${p?.def === id ? "on " : ""}${pl!.metal < d.metal * 0.25 ? "poor" : ""}`,
+        title: `${d.name}: ${d.role}\n${d.metal} metal, ${d.energy} energy, ${d.hp} hit points${d.weapon ? `, range ${d.weapon.range}` : ""}${fac ? "\nClick to add, Shift for five, two-finger click to remove" : ""}`,
+        onclick: (e: MouseEvent) => (fac ? ctl.queueUnit(id, e.shiftKey ? 5 : 1) : ctl.startPlace(id)),
+        oncontextmenu: (e: MouseEvent) => { e.preventDefault(); if (fac) ctl.queueUnit(id, e.shiftKey ? -5 : -1); },
+      }, el("kbd", { textContent: GRID_KEYS[i]!.toUpperCase() }), el("img", { src: iconUrl(id, color), alt: "" }), d.name, el("small", { textContent: `${num(d.metal)} · ${num(d.energy)}` }));
+      if (n) b.append(el("span", { className: "q", textContent: String(n) }));
+      return b;
+    });
+    if (fac) items.push(el("button", { className: `rep${fac.repeat ? " on" : ""}`, textContent: fac.repeat ? "Repeating the queue" : "Repeat the queue", onclick: () => { const on = !fac.repeat; for (const s of sel) sim.issue(ctl.me, { c: "repeat", factory: s.id, on }); this.sig = ""; } }));
+    box.replaceChildren(...items);
+  }
+
+  private news(): void {
+    const v = this.ctl.me;
+    if (v < 0) return;
+    const list = this.sim.players[v]!.news.filter((n) => n.tick > this.newsAt);
+    this.newsAt = this.sim.tick;
+    for (const n of list) {
+      if (!n.def) continue;
+      const d = DEFS[n.def], base = d.cls === "building" || n.def === "commander" || n.def === "engineer";
+      let text = "", good = false;
+      if (n.kind === "attacked" && base) text = `${d.name} under attack`;
+      else if (n.kind === "lost" && base) text = `${d.name} lost`;
+      else if (n.kind === "built" && d.size >= 5) { text = `${d.name} finished`; good = true; }
+      if (!text || this.sim.tick - (this.lastToast.get(text) ?? -999) < 100) continue;
+      this.lastToast.set(text, this.sim.tick);
+      const b = el("button", { className: good ? "good" : "", textContent: text, title: "Go there", onclick: () => this.scene.cam.flyTo(n.x, n.z, Math.min(this.scene.cam.goal, 520)) });
+      $("toasts").append(b);
+      while ($("toasts").children.length > 5) $("toasts").firstElementChild!.remove();
+      setTimeout(() => b.remove(), 7000);
+    }
+  }
+
+  private llm(): void {
+    for (const c of this.cards) {
+      const { d } = c;
+      c.st.textContent = d.status;
+      c.st.className = `st${d.error ? " err" : d.busy ? " busy" : ""}`;
+      c.meta.textContent = d.turns ? `${d.turns} turns, ${(d.avgMs / 1000).toFixed(1)} s each${d.cost ? `, about $${d.cost.toFixed(2)} at API prices` : ""}` : "";
+      const show = c.reveal.checked, n = d.log.length ? d.log[d.log.length - 1]!.at + d.log.length : 0;
+      if (n === c.n && show === c.shown) continue;
+      c.n = n; c.shown = show;
+      c.talk.replaceChildren(...d.log.filter((l) => show || l.kind !== "plan").slice(-14).map((l) => el("p", { className: l.kind, textContent: l.kind === "me" ? `You: ${l.text}` : l.text })));
+      c.talk.scrollTop = c.talk.scrollHeight;
+    }
+  }
+}

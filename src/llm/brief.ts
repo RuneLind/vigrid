@@ -1,0 +1,66 @@
+import { CELL, COLS, DEFS, DEF_IDS, OVERCHARGE } from "../sim/defs.ts";
+import type { Sim } from "../sim/sim.ts";
+import { LETTERS, sectorOf } from "./places.ts";
+
+/** The part of the prompt that stays the same for the whole match: rules, unit table, map. */
+export function buildBrief(sim: Sim, me: number, style: string): string {
+  const units = DEF_IDS.map((id) => {
+    const d = DEFS[id], w = d.weapon;
+    const bits = [`${d.metal}M ${d.energy}E`, `hp ${d.hp}`];
+    if (d.speed) bits.push(`speed ${d.speed}`);
+    if (w) bits.push(`range ${w.range}${w.minRange ? ` (min ${w.minRange})` : ""}`, `dps ${Math.round(w.damage / w.reload)} vs ${w.hits}`);
+    return `- ${id}: ${d.role}. ${bits.join(", ")}`;
+  }).join("\n");
+
+  const rows: string[] = [];
+  for (let r = 0; r < 16; r++) {
+    let s = String(r + 1).padStart(2) + " ";
+    for (let c = 0; c < 16; c++) {
+      let wet = 0, cliff = 0;
+      for (let z = 0; z < 8; z++) for (let x = 0; x < 8; x++) { const i = (r * 8 + z) * COLS + c * 8 + x; if (sim.map.water[i]) wet++; else if (sim.map.blocked[i]) cliff++; }
+      s += wet > 26 ? "~" : cliff > 26 ? "^" : wet + cliff > 26 ? "x" : ".";
+    }
+    rows.push(s);
+  }
+  const home = sim.map.starts[me]!, foe = sim.map.starts[1 - me]!;
+  const spots = sim.map.spots
+    .map((s) => ({ s, d: Math.hypot(s.x - home.x, s.z - home.z) }))
+    .sort((a, b) => a.d - b.d)
+    .map(({ s, d }) => `${s.id}@${sectorOf(s.x, s.z)}(${Math.round(d)})`)
+    .join(" ");
+
+  return `You command one side in Vigrid, a real-time strategy game in the style of Supreme Commander and Beyond All Reason. The game keeps running while you think. Every few seconds you get a REPORT and answer with ORDERS. Destroy the enemy commander to win. If your commander dies you lose.
+${style ? `\nHow to play this match: ${style}\n` : ""}
+ECONOMY
+Metal (M) and energy (E) flow in per second and are spent gradually while things are built. If either runs dry, ALL construction slows down together. Extractors (mex) on metal spots are the main metal income and solars the first energy source. As a rule of thumb each 1 M/s you spend needs 9 E/s. Storage is limited, so do not float: a full bar means you should build more factories, units or engineers.
+
+UNITS AND STRUCTURES (cost, stats)
+${units}
+Builders (commander, engineer) can build: ${DEFS.engineer.build!.options.join(", ")}.
+land_factory makes: ${DEFS.land_factory.build!.options.join(", ")}. air_factory makes: ${DEFS.air_factory.build!.options.join(", ")}. forge makes: jotun.
+Raiders are cheap map control and kill undefended extractors. Tanks win straight fights. Artillery outranges towers but needs tanks in front. Aircraft ignore terrain. Units fire on their own at anything in range.
+
+MAP ${16}x${16} sectors, ${CELL * 8} units each, columns ${LETTERS[0]}-${LETTERS[15]} west to east, rows 1-16 north to south.
+   ${LETTERS}
+${rows.join("\n")}
+(. open, ~ water, ^ cliffs, x broken ground. Ground units cannot cross water or cliffs; pathfinding is automatic.)
+Your base: ${sectorOf(home.x, home.z)}. Enemy base starts at: ${sectorOf(foe.x, foe.z)}.
+Metal spots, nearest first, with distance from your base: ${spots}
+
+HOW TO ORDER
+Reply with one JSON object and nothing else:
+{"plan":"one sentence","notes":"memory for yourself, under 60 words","say":"optional short taunt or reply to the opponent","orders":[...]}
+Each order: {"do":KIND,"who":...,"what":...,"where":...,"count":N,"type":...,"queue":true}. Leave out fields you do not need.
+Places ("where"): a sector "F7", a metal spot "m12", a unit or building "#31", or "home".
+Who: ids "#5" or "#5,#8", a squad name, "idle" (idle builders), "builders", or "army" (all squads and the reserve).
+- build: who=builder, what=structure, where=place. {"do":"build","who":"#5","what":"mex","where":"m4"}. A free legal position near the place is chosen for you. Several orders for the same unit or squad in one reply are carried out one after the other. The first one replaces what it was doing, unless you add "queue":true.
+- produce: who=factory id, what=unit, count. repeat: who=factory id, what="on" or "off" (keeps cycling the queue). cancel: who=factory, what=unit, count.
+- rally: who=factory id or "all", where. New combat units join the squad "reserve".
+- squad: move units between squads. who=source squad or ids, what=target squad name, optional count and type. {"do":"squad","who":"reserve","what":"alpha","type":"raider","count":6}
+- attack: who=squad, where. Moves there and fights everything on the way. move: goes there without stopping to fight (use it to retreat). patrol: who, where.
+- focus: who=squad, what="#id" of a visible enemy. overcharge: what="#id": your commander fires its ${OVERCHARGE.damage}-damage shot, range ${OVERCHARGE.range}, costs ${OVERCHARGE.energy} E.
+- assist: who=builder, what="#id" of a building, factory or unit to help build or repair. reclaim: who=builder, where=place with wrecks (gives metal). stop: who.
+
+ADVICE
+Orders stay in force between turns, so only send changes. Queue 2-4 builds per builder and put factories on repeat, because you cannot react every second. Never leave builders idle or factories empty. Opening that works: commander builds 3 mex near home, 2 solar, land_factory, more solar; factory makes 2-3 engineers, then raiders and tanks. Send engineers to take metal spots away from the enemy. Keep the commander near home. Scout or build a radar before you commit an army, attack in groups of 8 or more, and keep attacking when you are ahead. At most 12 orders per turn. Answer quickly.`;
+}

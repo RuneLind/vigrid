@@ -1,0 +1,87 @@
+import type { Sim } from "../sim/sim.ts";
+import { buildBrief } from "./brief.ts";
+import { LlmCommander } from "./commander.ts";
+import type { LlmReply } from "./schema.ts";
+
+export interface LlmConfig { model: string; effort: string; style: string; /** game seconds between reports, at least */ gap: number }
+export interface LogLine { kind: "say" | "plan" | "me" | "error"; text: string; at: number }
+
+const MAX_TURNS = 500; // a forgotten tab must not talk to the model all night
+
+async function api<T>(path: string, body: unknown): Promise<T> {
+  const r = await fetch(`/api/llm/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const d = (await r.json()) as T & { error?: string };
+  if (!r.ok) throw Object.assign(new Error(d.error ?? `HTTP ${r.status}`), { status: r.status });
+  return d;
+}
+
+/** Runs the ask-and-obey loop for one LLM side while the match goes on. */
+export class LlmDriver {
+  readonly brain: LlmCommander;
+  readonly log: LogLine[] = [];
+  busySince = 0;
+  turns = 0;
+  avgMs = 0;
+  cost = 0;
+  error = "";
+  private id: string | null = null;
+  private nextAt = 5;
+  private ready: LlmReply | null = null;
+  private closed = false;
+  private fails = 0;
+
+  constructor(private sim: Sim, readonly side: number, readonly cfg: LlmConfig) { this.brain = new LlmCommander(sim, side); }
+
+  get busy(): boolean { return this.busySince > 0; }
+  get status(): string {
+    if (this.error) return this.error;
+    if (this.busy) return `thinking ${((performance.now() - this.busySince) / 1000).toFixed(1)} s`;
+    if (this.turns >= MAX_TURNS) return "turn limit reached";
+    return `next report in ${Math.max(0, Math.ceil((this.nextAt - this.sim.tick) / 10))} s`;
+  }
+
+  hear(text: string): void { this.brain.inbox.push(text.slice(0, 300)); this.log.push({ kind: "me", text, at: this.sim.time }); }
+
+  /** Called before every sim step, so orders always land on a tick. */
+  tick(): void {
+    if (this.closed || this.sim.over) return;
+    if (this.ready) {
+      const r = this.ready;
+      this.ready = null;
+      this.brain.execute(r);
+      if (r.plan) this.log.push({ kind: "plan", text: r.plan, at: this.sim.time });
+      if (r.say) this.log.push({ kind: "say", text: r.say.slice(0, 300), at: this.sim.time });
+      if (this.log.length > 120) this.log.splice(0, 40);
+    }
+    if (!this.busy && this.sim.tick >= this.nextAt && this.turns < MAX_TURNS) void this.ask();
+  }
+
+  private async ask(): Promise<void> {
+    this.busySince = performance.now();
+    this.nextAt = this.sim.tick + this.cfg.gap * 10;
+    try {
+      this.id ??= (await api<{ id: string }>("open", { model: this.cfg.model, effort: this.cfg.effort, system: buildBrief(this.sim, this.side, this.cfg.style) })).id;
+      if (this.closed) return void api("close", { id: this.id }).catch(() => {});
+      const r = await api<{ reply: LlmReply; ms: number; costUsd: number | null }>("turn", { id: this.id, report: this.brain.report() });
+      this.turns++;
+      this.avgMs += (r.ms - this.avgMs) / Math.min(this.turns, 10);
+      this.cost += r.costUsd ?? 0;
+      this.error = "";
+      this.fails = 0;
+      this.ready = r.reply;
+    } catch (e) {
+      const text = e instanceof Error ? e.message : String(e);
+      if ((e as { status?: number }).status === 410) this.id = null; // the server restarted or timed us out
+      this.brain.fail(`your last answer was not usable (${text.slice(0, 120)})`);
+      if (++this.fails > 1) { this.error = "no contact"; if (this.fails === 2) this.log.push({ kind: "error", text, at: this.sim.time }); }
+      this.nextAt = this.sim.tick + Math.min(300, 20 * this.fails);
+    } finally {
+      this.busySince = 0;
+    }
+  }
+
+  close(): void {
+    this.closed = true;
+    if (this.id) void fetch("/api/llm/close", { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, body: JSON.stringify({ id: this.id }) }).catch(() => {});
+  }
+}

@@ -1,0 +1,189 @@
+import { describe, expect, test } from "bun:test";
+import { SkirmishAI } from "../src/ai/skirmish.ts";
+import { CELL, COLS, DEFS, WORLD } from "../src/sim/defs.ts";
+import { generateMap, heightAt } from "../src/sim/map.ts";
+import { Nav } from "../src/sim/nav.ts";
+import { Sim, type Unit } from "../src/sim/sim.ts";
+
+const duel = (seed = 7) => new Sim(seed, [{ name: "A" }, { name: "B" }]);
+const run = (s: Sim, n: number) => { for (let i = 0; i < n; i++) s.step(); };
+const until = (s: Sim, f: () => boolean, max = 6000) => { let i = 0; while (!f() && i++ < max) s.step(); return f(); };
+const boss = (s: Sim, p = 0) => s.commander(p)!;
+const free = (s: Sim, x: number, z: number) => Nav.center(s.nav.nearestFree(x, z));
+
+describe("map", () => {
+  test("is fair, connected and repeatable for many seeds", () => {
+    for (let seed = 1; seed <= 25; seed++) {
+      const m = generateMap(seed);
+      expect(m.spots.length).toBeGreaterThanOrEqual(18);
+      for (let i = 0; i < m.blocked.length; i++) if (m.blocked[i] !== m.blocked[m.blocked.length - 1 - i]) throw new Error(`seed ${seed}: cell ${i} differs from its mirror`);
+      for (const s of m.spots) expect(m.spots.some((t) => t.x === WORLD - s.x && t.z === WORLD - s.z)).toBe(true);
+      const nav = new Nav(m.blocked), f = nav.field(Nav.cell(m.starts[0]!.x, m.starts[0]!.z));
+      for (const p of [...m.spots, m.starts[1]!]) expect(nav.reachable(f, p.x, p.z)).toBe(true);
+    }
+    expect(generateMap(3).heights).toEqual(generateMap(3).heights);
+    expect(heightAt(generateMap(3), 500, 500)).not.toBe(heightAt(generateMap(4), 500, 500));
+  });
+});
+
+describe("navigation", () => {
+  test("walks around a wall and follows a new opening", () => {
+    const terrain = new Uint8Array(COLS * COLS), nav = new Nav(terrain);
+    for (let r = 10; r < 60; r++) terrain[r * COLS + 40] = 1;
+    const goal = Nav.cell(50 * CELL, 35 * CELL);
+    const walk = () => {
+      let p = { x: 30.5 * CELL, z: 35.5 * CELL }, len = 0;
+      for (let i = 0; i < 400 && Nav.cell(p.x, p.z) !== goal; i++) {
+        const w = nav.waypoint(nav.field(goal), p.x, p.z)!;
+        expect(nav.clear(p.x, p.z, w.x, w.z)).toBe(true);
+        len += Math.hypot(w.x - p.x, w.z - p.z);
+        p = w;
+      }
+      expect(Nav.cell(p.x, p.z)).toBe(goal);
+      return len;
+    };
+    const around = walk();
+    for (const r of [34, 35, 36]) terrain[r * COLS + 40] = 0;
+    nav.setOccupied([], 0); // announces the change
+    nav.beginTick();
+    expect(walk()).toBeLessThan(around * 0.7);
+  });
+});
+
+describe("economy and building", () => {
+  test("a commander builds an extractor, and it pays", () => {
+    const s = duel(), spot = s.map.spots.find((p) => Math.hypot(p.x - boss(s).x, p.z - boss(s).z) < 200)!, before = s.players[0]!;
+    run(s, 1);
+    const inc = before.incM;
+    expect(s.issue(0, { c: "order", units: [boss(s).id], order: { t: "build", def: "mex", x: spot.x + 5, z: spot.z - 4 } })).toBeNull();
+    expect(until(s, () => s.spotOwner(spot.id) === 0 && s.units.some((u) => u.def.id === "mex" && u.progress >= 1))).toBe(true);
+    run(s, 2);
+    expect(s.players[0]!.incM).toBeCloseTo(inc + 3, 5);
+    expect(s.canPlace("mex", spot.x, spot.z)).toBe(false);
+  });
+
+  test("costs exactly its price, and running dry slows work instead of stopping it", () => {
+    const s = duel(), p = s.players[0]!, b = boss(s), at = s.findPlacement("solar", b.x + 40, b.z)!;
+    s.issue(0, { c: "order", units: [b.id], order: { t: "build", def: "solar", ...at } });
+    p.metal = 0; p.energy = 0;
+    let made = 0;
+    until(s, () => { made += 0; return s.units.some((u) => u.def.id === "solar" && u.progress >= 1); });
+    made = p.stats.metalMade;
+    expect(made - p.metal).toBeCloseTo(DEFS.solar.metal, 0);
+    expect(s.time).toBeGreaterThan(DEFS.solar.metal / 2 - 1); // 2 metal/s from the commander alone
+  });
+
+  test("a factory works through its queue, repeats it and sends units to the rally point", () => {
+    const s = duel(), at = s.findPlacement("land_factory", boss(s).x + 80, boss(s).z)!, f = s.spawn("land_factory", 0, at.x, at.z, 1), rally = free(s, at.x + 160, at.z + 60);
+    s.players[0]!.metal = 1000;
+    s.issue(0, { c: "rally", factory: f.id, ...rally });
+    expect(s.issue(0, { c: "produce", factory: f.id, def: "bomber", count: 1 })).toContain("cannot build");
+    s.issue(0, { c: "produce", factory: f.id, def: "scout", count: 2 });
+    const scouts = () => s.units.filter((u) => u.def.id === "scout");
+    expect(until(s, () => { s.players[0]!.metal = s.players[0]!.energy = 900; return scouts().length === 2; })).toBe(true);
+    run(s, 80);
+    expect(scouts().length).toBe(2);
+    for (const u of scouts()) expect(Math.hypot(u.x - rally.x, u.z - rally.z)).toBeLessThan(60);
+    s.issue(0, { c: "repeat", factory: f.id, on: true });
+    s.issue(0, { c: "produce", factory: f.id, def: "scout", count: 1 });
+    expect(until(s, () => { s.players[0]!.metal = s.players[0]!.energy = 900; return scouts().length >= 5; })).toBe(true);
+  });
+
+  test("engineers finish what others started and reclaim wrecks for metal", () => {
+    const s = duel(), b = boss(s), e = s.spawn("engineer", 0, b.x + 30, b.z + 30, 1), at = s.findPlacement("radar", b.x + 50, b.z + 50)!;
+    const site = s.spawn("radar", 0, at.x, at.z, 0.5);
+    expect(until(s, () => site.progress >= 1, 600)).toBe(true); // idle builders in reach help on their own
+    const foe = s.spawn("tank", 1, b.x + 60, b.z, 1);
+    expect(until(s, () => foe.dead, 900)).toBe(true);
+    const w = [...s.wrecks.values()][0]!;
+    s.players[0]!.metal = 0;
+    s.issue(0, { c: "order", units: [e.id], order: { t: "reclaim", target: w.id } });
+    expect(until(s, () => !s.wrecks.has(w.id), 900)).toBe(true);
+    expect(s.players[0]!.stats.metalMade).toBeGreaterThan(w.full);
+  });
+});
+
+describe("war", () => {
+  test("nobody can order another side's units or target what they cannot see", () => {
+    const s = duel(), a = boss(s, 0), b = boss(s, 1);
+    expect(s.issue(0, { c: "order", units: [b.id], order: { t: "move", x: 500, z: 500 } })).toBe("no such units");
+    expect(s.issue(0, { c: "order", units: [a.id], order: { t: "attack", target: b.id } })).toBe("no such enemy in sight");
+    expect(s.detects(0, b)).toBe(false);
+  });
+
+  test("radar shows a contact without giving sight, and seen buildings are remembered", () => {
+    const s = duel(), b = boss(s);
+    s.spawn("radar", 0, b.x, b.z, 1);
+    const far = free(s, b.x + (b.x < 1024 ? 450 : -450), b.z), t = s.spawn("tank", 1, far.x, far.z, 1);
+    run(s, 4);
+    expect(s.sees(0, t)).toBe(false);
+    expect(s.detects(0, t)).toBe(true);
+    const m = s.spawn("solar", 1, far.x, far.z, 1), eye = s.spawn("scout", 0, far.x + 60, far.z, 1);
+    run(s, 4);
+    expect(s.players[0]!.ghosts.has(m.id)).toBe(true);
+    eye.hp = 0; eye.dead = true;
+    run(s, 8);
+    expect(s.players[0]!.ghosts.has(m.id)).toBe(true);
+  });
+
+  test("tanks beat the same metal in raiders, towers stop raiders, artillery outranges towers", () => {
+    const fight = (mine: Unit["def"]["id"][], theirs: Unit["def"]["id"][], gapX: number) => {
+      const s = duel(11), c = free(s, 1024, 1024);
+      const put = (ids: Unit["def"]["id"][], owner: number, dx: number) => ids.map((id, i) => { const p = free(s, c.x + dx, c.z + (i - ids.length / 2) * 18); return s.spawn(id, owner, p.x, p.z, 1); });
+      const A = put(mine, 0, -gapX / 2), B = put(theirs, 1, gapX / 2);
+      s.issue(0, { c: "order", units: A.map((u) => u.id), order: { t: "attackMove", x: B[0]!.x, z: B[0]!.z } });
+      until(s, () => A.every((u) => u.dead) || B.every((u) => u.dead), 1500);
+      return A.filter((u) => !u.dead).length - B.filter((u) => !u.dead).length;
+    };
+    expect(fight(["tank", "tank", "tank", "tank"], Array(9).fill("raider"), 240)).toBeGreaterThan(0);
+    expect(fight(["raider", "raider"], ["laser_tower", "laser_tower"], 300)).toBeLessThan(0);
+    expect(fight(["scout", "artillery", "artillery", "artillery"], ["laser_tower"], 420)).toBeGreaterThan(0);
+  });
+
+  test("anti-air hits only aircraft, bombers hit the ground", () => {
+    const s = duel(), b = boss(s, 0), e = boss(s, 1), solar = s.spawn("solar", 1, ...Object.values(s.findPlacement("solar", e.x - 60, e.z)!) as [number, number], 1);
+    const bomb = s.spawn("bomber", 0, solar.x + 200, solar.z, 1);
+    run(s, 4);
+    s.issue(0, { c: "order", units: [bomb.id], order: { t: "attack", target: solar.id } });
+    expect(until(s, () => solar.dead, 900)).toBe(true);
+    const mid = free(s, 1024, 1024), aa = s.spawn("aa_tower", 1, mid.x, mid.z, 1);
+    s.issue(0, { c: "order", units: [bomb.id], order: { t: "move", ...mid } });
+    expect(until(s, () => bomb.dead, 900)).toBe(true);
+    const t = s.spawn("scout", 0, aa.x + 40, aa.z, 1);
+    run(s, 40);
+    expect(t.hp).toBeGreaterThan(0);
+    expect(b.dead).toBe(false);
+  });
+
+  test("overcharge costs energy, and killing the commander ends the match", () => {
+    const s = duel(), a = boss(s, 0), b = boss(s, 1);
+    b.x = a.x + 100; b.z = a.z; b.hp = 1500;
+    run(s, 4);
+    s.players[0]!.energy = 1000;
+    s.issue(0, { c: "order", units: [a.id], order: { t: "overcharge", target: b.id } });
+    run(s, 2);
+    expect(b.dead).toBe(true);
+    expect(s.players[0]!.energy).toBeLessThan(600);
+    expect(s.over).toEqual({ winner: 0 });
+    expect(s.issue(1, { c: "stop", units: [1] })).toContain("over");
+  });
+
+  test("a big group arrives and spreads out", () => {
+    const s = duel(), c = boss(s), army = Array.from({ length: 40 }, (_, i) => { const p = free(s, c.x + ((i % 8) - 4) * 18, c.z + 40 + Math.floor(i / 8) * 18); return s.spawn("tank", 0, p.x, p.z, 1); });
+    const to = s.map.spots.map((p) => ({ p, d: Math.hypot(p.x - c.x, p.z - c.z) })).filter((q) => q.d > 500 && q.d < 1100)[0]!.p;
+    s.issue(0, { c: "order", units: army.map((u) => u.id), order: { t: "move", x: to.x, z: to.z } });
+    until(s, () => army.every((u) => !u.orders.length), 1500);
+    const near = army.filter((u) => Math.hypot(u.x - to.x, u.z - to.z) < 190);
+    expect(near.length).toBeGreaterThanOrEqual(38);
+    for (const u of near) for (const v of near) if (u !== v) expect(Math.hypot(u.x - v.x, u.z - v.z)).toBeGreaterThan(9);
+  });
+});
+
+describe("whole matches", () => {
+  const match = (seed: number) => { const s = duel(seed), ai = [new SkirmishAI(s, 0, "normal"), new SkirmishAI(s, 1, "normal")]; while (!s.over && s.tick < 24000) { ai.forEach((a) => a.tick()); s.step(); s.fx.length = 0; } return s; };
+  test("the scripted AI finishes a match, and the same seed replays it exactly", () => {
+    const a = match(6), b = match(6);
+    expect(a.over).not.toBeNull();
+    expect(a.hash()).toBe(b.hash());
+  }, 30000);
+});

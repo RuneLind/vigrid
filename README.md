@@ -1,0 +1,61 @@
+# Vigrid
+
+A real-time strategy game for the browser, in the spirit of Supreme Commander and Beyond All Reason: a metal and energy economy that flows, an army you command from orbit or from one tank's height, and a commander you must not lose. Either side can be played by you, by a scripted AI or by an LLM.
+
+## Run
+
+```sh
+bun install
+bun start        # http://localhost:4747
+bun run dev      # the same with hot reload
+```
+
+To open it from another machine, name the host it is reached by:
+`HOST=0.0.0.0 ALLOW_HOST=my-machine.example.ts.net bun start`. Anyone who can reach that address can start LLM matches on your account.
+
+## Controls
+
+| Touchpad | |
+|---|---|
+| Pinch | zoom at the cursor, from one tank to the whole map |
+| Two-finger scroll | pan (can be set to zoom under Controls) |
+| Space | overview, and back down to the cursor |
+| Click, drag | select, box select |
+| Two-finger click | order: move, attack, repair, reclaim |
+| Two-finger click and drag | draw the line the group forms up on |
+| Shift | add to the selection, queue orders |
+
+A mouse wheel zooms. All keys are listed under **Controls** in the match.
+
+## LLM players
+
+Choose "An LLM" for a side, pick a model and how often it gets a report, and optionally tell it how to play. During the match you can talk to it and look at its plans. "Stop the clock" pauses the match while it thinks.
+
+The model gets a text report of what its side can see, fog of war included, and answers with a plan and orders as JSON. Those orders go through the same `sim.issue()` as mouse clicks, so it has no powers you lack. A bad order is refused, and the next report tells it why.
+
+The server picks the connection:
+
+1. `ANTHROPIC_API_KEY`, if set, uses the Claude API and is billed there.
+2. Otherwise the logged-in `claude` command, which counts against that plan's usage. The price shown in the match is what the same tokens would cost on the API.
+
+`LLM_PROVIDER=cli` or `LLM_PROVIDER=api` forces one. Another provider needs one function in `server/providers.ts`.
+
+Matches also run without a browser:
+
+```sh
+bun scripts/llm-match.ts --a claude-opus-5-6 --b hard --seed 7 --minutes 15 -v
+bun scripts/llm-match.ts --a claude-sonnet-5-6 --b claude-haiku-5-5
+```
+
+## Code
+
+| | |
+|---|---|
+| `src/sim/` | the game itself: no browser, no clock, no `Math.random`. The same seed and orders give the same match |
+| `src/ai/` | the scripted opponent |
+| `src/llm/` | report, brief, reply format and order translation for LLM players |
+| `src/render/` | three.js: terrain, instanced models, strategic icons, particles, camera |
+| `src/input/`, `src/ui/` | touchpad, mouse and keyboard; panels and minimap |
+| `server/` | serves the page and holds the LLM sessions |
+
+`bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`.

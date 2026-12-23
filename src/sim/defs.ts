@@ -1,0 +1,187 @@
+/** Unit and building tables. Everything about balance lives here. */
+
+export const TICK = 0.1; // seconds per sim step
+export const WORLD = 2048; // map edge in world units
+export const CELL = 16; // nav / footprint cell
+export const COLS = WORLD / CELL; // 128
+
+export type DefId =
+  | "commander" | "engineer" | "scout" | "raider" | "tank" | "artillery" | "flak" | "jotun"
+  | "fighter" | "bomber"
+  | "mex" | "solar" | "fusion" | "fabricator" | "silo" | "radar"
+  | "land_factory" | "air_factory" | "forge"
+  | "laser_tower" | "aa_tower" | "bastion";
+
+export type WeaponKind = "laser" | "shell" | "arty" | "missile" | "bomb";
+
+export interface WeaponDef {
+  kind: WeaponKind;
+  range: number;
+  minRange?: number;
+  damage: number;
+  reload: number;
+  /** projectile speed, unused for lasers */
+  speed: number;
+  splash: number;
+  hits: "ground" | "air" | "both";
+}
+
+export interface UnitDef {
+  id: DefId;
+  name: string;
+  /** one line shown to the player and to the LLM */
+  role: string;
+  cls: "building" | "ground" | "air";
+  metal: number;
+  energy: number;
+  /** build-power seconds */
+  work: number;
+  hp: number;
+  radius: number;
+  height: number;
+  speed: number;
+  /** radians per second */
+  turn: number;
+  vision: number;
+  radar: number;
+  /** footprint edge in cells, buildings only */
+  size: number;
+  weapon?: WeaponDef;
+  build?: { power: number; range: number; options: DefId[] };
+  makes?: { metal: number; energy: number };
+  /** burns energy to make metal while energy is plentiful */
+  convert?: { energy: number; metal: number };
+  store?: { metal: number; energy: number };
+}
+
+const STRUCTURES: DefId[] = [
+  "mex", "solar", "land_factory", "air_factory",
+  "laser_tower", "aa_tower", "bastion", "radar",
+  "silo", "fabricator", "fusion", "forge",
+];
+
+type Spec = Partial<UnitDef> & Pick<UnitDef, "name" | "role" | "cls" | "metal" | "energy" | "work" | "hp" | "radius">;
+
+const spec: Record<DefId, Spec> = {
+  commander: {
+    name: "Jarl", role: "commander: builds, fights, has the overcharge gun. Lose it and you lose the war",
+    cls: "ground", metal: 2500, energy: 25000, work: 2500, hp: 4200, radius: 9, height: 20, speed: 27, turn: 3,
+    vision: 230, weapon: { kind: "laser", range: 130, damage: 55, reload: 0.5, speed: 0, splash: 0, hits: "ground" },
+    build: { power: 10, range: 90, options: STRUCTURES }, makes: { metal: 2, energy: 30 }, store: { metal: 1000, energy: 1000 },
+  },
+  engineer: {
+    name: "Brokk", role: "builder: constructs, repairs, assists factories, reclaims wrecks",
+    cls: "ground", metal: 110, energy: 900, work: 90, hp: 480, radius: 6, height: 9, speed: 36, turn: 3, vision: 170,
+    build: { power: 5, range: 80, options: STRUCTURES },
+  },
+  scout: {
+    name: "Ratatosk", role: "very fast, long sight, almost no fight",
+    cls: "ground", metal: 35, energy: 300, work: 35, hp: 160, radius: 4, height: 5, speed: 78, turn: 5, vision: 270,
+    weapon: { kind: "laser", range: 75, damage: 6, reload: 0.7, speed: 0, splash: 0, hits: "ground" },
+  },
+  raider: {
+    name: "Ulv", role: "fast light tank: hunts extractors and engineers, loses to tanks and towers",
+    cls: "ground", metal: 100, energy: 850, work: 95, hp: 430, radius: 5.5, height: 7, speed: 54, turn: 3.6, vision: 185,
+    weapon: { kind: "laser", range: 95, damage: 22, reload: 0.7, speed: 0, splash: 0, hits: "ground" },
+  },
+  tank: {
+    name: "Huskarl", role: "battle tank: the front line",
+    cls: "ground", metal: 220, energy: 1900, work: 190, hp: 1550, radius: 7.5, height: 9, speed: 33, turn: 2.2, vision: 185,
+    weapon: { kind: "shell", range: 130, damage: 95, reload: 1.6, speed: 230, splash: 14, hits: "ground" },
+  },
+  artillery: {
+    name: "Mjolnir", role: "long range, outranges every tower, fragile, cannot hit close targets",
+    cls: "ground", metal: 230, energy: 2200, work: 200, hp: 340, radius: 7, height: 10, speed: 29, turn: 2, vision: 160,
+    weapon: { kind: "arty", range: 330, minRange: 70, damage: 170, reload: 4.6, speed: 150, splash: 38, hits: "ground" },
+  },
+  flak: {
+    name: "Skjold", role: "mobile anti-air, cannot shoot ground",
+    cls: "ground", metal: 125, energy: 1000, work: 110, hp: 560, radius: 6, height: 9, speed: 40, turn: 3, vision: 200,
+    weapon: { kind: "missile", range: 230, damage: 48, reload: 0.9, speed: 330, splash: 22, hits: "air" },
+  },
+  jotun: {
+    name: "Jotun", role: "experimental walker: slow, enormous, breaks bases",
+    cls: "ground", metal: 5200, energy: 52000, work: 4200, hp: 34000, radius: 20, height: 50, speed: 21, turn: 1.2, vision: 260,
+    weapon: { kind: "laser", range: 215, damage: 520, reload: 0.9, speed: 0, splash: 26, hits: "ground" },
+  },
+  fighter: {
+    name: "Hugin", role: "air superiority, only hits aircraft",
+    cls: "air", metal: 110, energy: 2400, work: 130, hp: 280, radius: 6, height: 4, speed: 165, turn: 2.6, vision: 230,
+    weapon: { kind: "missile", range: 150, damage: 60, reload: 1.1, speed: 420, splash: 0, hits: "air" },
+  },
+  bomber: {
+    name: "Valkyrie", role: "drops heavy bombs on ground targets, dies to anti-air",
+    cls: "air", metal: 190, energy: 4200, work: 220, hp: 640, radius: 9, height: 5, speed: 115, turn: 1.5, vision: 190,
+    weapon: { kind: "bomb", range: 26, damage: 330, reload: 5.5, speed: 90, splash: 42, hits: "ground" },
+  },
+  mex: {
+    name: "Extractor", role: "+3 metal/s, only on a metal spot",
+    cls: "building", metal: 60, energy: 400, work: 60, hp: 750, radius: 16, height: 14, size: 2, vision: 120, makes: { metal: 3, energy: 0 },
+  },
+  solar: {
+    name: "Solar array", role: "+20 energy/s",
+    cls: "building", metal: 140, energy: 0, work: 95, hp: 650, radius: 22, height: 9, size: 3, vision: 90, makes: { metal: 0, energy: 20 },
+  },
+  fusion: {
+    name: "Fusion plant", role: "+450 energy/s, expensive, explodes when killed",
+    cls: "building", metal: 2200, energy: 9000, work: 1500, hp: 3200, radius: 38, height: 30, size: 5, vision: 110, makes: { metal: 0, energy: 450 },
+  },
+  fabricator: {
+    name: "Fabricator", role: "turns 70 energy/s into 1.2 metal/s while energy storage is over half full",
+    cls: "building", metal: 90, energy: 1500, work: 110, hp: 420, radius: 16, height: 14, size: 2, vision: 80, convert: { energy: 70, metal: 1.2 },
+  },
+  silo: {
+    name: "Silo", role: "raises storage by 2000 metal and 4000 energy",
+    cls: "building", metal: 220, energy: 700, work: 130, hp: 1500, radius: 22, height: 22, size: 3, vision: 80, store: { metal: 2000, energy: 4000 },
+  },
+  radar: {
+    name: "Radar", role: "shows contacts far outside sight range",
+    cls: "building", metal: 70, energy: 700, work: 70, hp: 260, radius: 14, height: 34, size: 2, vision: 210, radar: 620,
+  },
+  land_factory: {
+    name: "Land factory", role: "builds ground units",
+    cls: "building", metal: 480, energy: 900, work: 260, hp: 3000, radius: 38, height: 24, size: 5, vision: 150,
+    build: { power: 10, range: 0, options: ["engineer", "scout", "raider", "tank", "artillery", "flak"] },
+    store: { metal: 100, energy: 100 },
+  },
+  air_factory: {
+    name: "Air factory", role: "builds aircraft",
+    cls: "building", metal: 560, energy: 2000, work: 320, hp: 2400, radius: 38, height: 18, size: 5, vision: 150,
+    build: { power: 12, range: 0, options: ["fighter", "bomber"] }, store: { metal: 100, energy: 100 },
+  },
+  forge: {
+    name: "Forge", role: "builds the experimental Jotun",
+    cls: "building", metal: 1600, energy: 12000, work: 1100, hp: 5500, radius: 54, height: 40, size: 7, vision: 170,
+    build: { power: 30, range: 0, options: ["jotun"] },
+  },
+  laser_tower: {
+    name: "Laser tower", role: "cheap ground defence, stops raiders",
+    cls: "building", metal: 110, energy: 800, work: 95, hp: 1500, radius: 14, height: 26, size: 2, vision: 210,
+    weapon: { kind: "laser", range: 170, damage: 45, reload: 0.6, speed: 0, splash: 0, hits: "ground" },
+  },
+  aa_tower: {
+    name: "Missile tower", role: "anti-air defence",
+    cls: "building", metal: 120, energy: 900, work: 95, hp: 900, radius: 14, height: 20, size: 2, vision: 210,
+    weapon: { kind: "missile", range: 300, damage: 62, reload: 0.85, speed: 380, splash: 24, hits: "air" },
+  },
+  bastion: {
+    name: "Bastion", role: "heavy cannon that stops tank pushes, outranged by artillery",
+    cls: "building", metal: 480, energy: 4500, work: 380, hp: 3600, radius: 22, height: 26, size: 3, vision: 220,
+    weapon: { kind: "shell", range: 280, damage: 270, reload: 2.1, speed: 300, splash: 24, hits: "ground" },
+  },
+};
+
+export const DEFS = Object.fromEntries(
+  Object.entries(spec).map(([id, s]) => [
+    id,
+    { height: 10, speed: 0, turn: 3, vision: 150, radar: 0, size: 0, ...s, id: id as DefId } satisfies UnitDef,
+  ]),
+) as Record<DefId, UnitDef>;
+
+export const DEF_IDS = Object.keys(DEFS) as DefId[];
+
+/** Overcharge: the commander's manual one-shot weapon. */
+export const OVERCHARGE = { energy: 500, damage: 1800, splash: 22, range: 135, cooldown: 5 };
+
+export const UNIT_CAP = 400;
+export const WRECK_SHARE = 0.45;

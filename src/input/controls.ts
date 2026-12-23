@@ -1,0 +1,297 @@
+import { CELL, DEFS, type DefId } from "../sim/defs.ts";
+import type { Order, Sim, Unit } from "../sim/sim.ts";
+import type { Overlay, Scene3D } from "../render/scene.ts";
+import { readWheel, type WheelPrefs } from "./wheel.ts";
+
+export type Mode = "attackMove" | "patrol" | "guard" | "repair" | "reclaim" | "overcharge" | "move";
+export const GRID_KEYS = ["q", "w", "e", "r", "a", "s", "d", "f", "z", "x", "c", "v"];
+const DRAG = 6;
+
+export interface Hooks { speed(step: number): void; pause(): void; help(): void; changed(): void }
+
+/** Mouse, touchpad and keyboard for the human side (or for a spectator, who can only look). */
+export class Controls {
+  readonly overlay: Overlay;
+  mode: Mode | null = null;
+  buildKeys = false;
+  mx = innerWidth / 2; my = innerHeight / 2;
+  box: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  private down: { b: number; x: number; y: number; world: { x: number; z: number }; moved: boolean } | null = null;
+  private groups = new Map<string, number[]>();
+  private keys = new Set<string>();
+  private lastClick = { t: 0, id: 0 };
+  private idleAt = 0;
+  private gesture = 1;
+  private off = new AbortController();
+
+  constructor(private sim: Sim, private scene: Scene3D, private canvas: HTMLCanvasElement, readonly me: number, private prefs: WheelPrefs, private hooks: Hooks) {
+    this.overlay = { viewer: me, selected: new Set(), hover: 0, place: null, line: null, showOrders: false };
+    const o = { signal: this.off.signal }, np = { signal: this.off.signal, passive: false };
+    canvas.addEventListener("wheel", (e) => this.wheel(e), np);
+    // the page itself must never zoom or swipe back, wherever the cursor is
+    document.addEventListener("wheel", (e) => { if (e.ctrlKey) e.preventDefault(); }, np);
+    for (const t of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(t, (e) => this.pinchSafari(e as Event & { scale: number }), np);
+    canvas.addEventListener("pointerdown", (e) => this.press(e), o);
+    window.addEventListener("pointermove", (e) => this.move(e), o);
+    window.addEventListener("pointerup", (e) => this.release(e), o);
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault(), o);
+    window.addEventListener("keydown", (e) => this.key(e), o);
+    window.addEventListener("keyup", (e) => { this.keys.delete(e.key); this.overlay.showOrders = e.shiftKey; }, o);
+    window.addEventListener("blur", () => { this.keys.clear(); this.down = this.box = this.overlay.line = null; }, o);
+  }
+  dispose(): void { this.off.abort(); }
+
+  get selection(): Unit[] { return [...this.overlay.selected].map((id) => this.sim.get(id)).filter((u): u is Unit => !!u); }
+  select(ids: Iterable<number>, add = false): void {
+    if (!add) this.overlay.selected.clear();
+    for (const id of ids) this.overlay.selected.add(id);
+    this.cancel();
+    this.hooks.changed();
+  }
+  cancel(): void { this.mode = null; this.overlay.place = null; this.buildKeys = false; this.hooks.changed(); }
+  setMode(m: Mode | null): void { this.cancel(); this.mode = m; this.hooks.changed(); }
+
+  /** Per frame: held keys, hover and the placement preview. */
+  update(dt: number): void {
+    const v = dt * 900, k = this.keys;
+    const dx = (k.has("ArrowRight") ? v : 0) - (k.has("ArrowLeft") ? v : 0), dy = (k.has("ArrowDown") ? v : 0) - (k.has("ArrowUp") ? v : 0);
+    if (dx || dy) this.scene.cam.pan(dx, dy);
+    if (k.has("+") || k.has("=")) this.scene.cam.zoom(Math.exp(-dt * 2.4), this.mx, this.my);
+    if (k.has("-")) this.scene.cam.zoom(Math.exp(dt * 2.4), this.mx, this.my);
+    for (const id of this.overlay.selected) if (!this.sim.get(id)) this.overlay.selected.delete(id);
+    const over = this.down ? null : this.unitAt(this.mx, this.my);
+    this.overlay.hover = over?.id ?? 0;
+    if (this.overlay.place) this.preview();
+  }
+
+  // -------------------------------------------------------------- wheel, pinch
+
+  private wheel(e: WheelEvent): void {
+    e.preventDefault();
+    this.mx = e.clientX; this.my = e.clientY;
+    const a = readWheel(e as WheelEvent & { wheelDeltaY?: number }, this.prefs);
+    if (a.kind === "zoom") this.scene.cam.zoom(a.factor, e.clientX, e.clientY);
+    else this.scene.cam.pan(a.dx, a.dy);
+  }
+  private pinchSafari(e: Event & { scale: number }): void {
+    e.preventDefault();
+    if (e.type === "gesturestart") this.gesture = e.scale;
+    else if (e.type === "gesturechange" && e.scale > 0) {
+      const { clientX = this.mx, clientY = this.my } = e as Partial<MouseEvent>;
+      this.scene.cam.zoom((this.gesture / e.scale) ** (1.7 * this.prefs.zoomSpeed), clientX, clientY);
+      this.gesture = e.scale;
+    }
+  }
+
+  // ------------------------------------------------------------------ pointer
+
+  private press(e: PointerEvent): void {
+    this.canvas.focus();
+    const b = e.button === 0 && e.ctrlKey ? 2 : e.button;
+    this.down = { b, x: e.clientX, y: e.clientY, world: this.scene.cam.pick(e.clientX, e.clientY), moved: false };
+    this.canvas.setPointerCapture(e.pointerId);
+  }
+
+  private move(e: PointerEvent): void {
+    const px = this.mx, py = this.my;
+    this.mx = e.clientX; this.my = e.clientY;
+    const d = this.down;
+    if (!d) return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > DRAG) d.moved = true;
+    if (!d.moved) return;
+    if (d.b === 1) this.scene.cam.pan(px - e.clientX, py - e.clientY);
+    else if (d.b === 0 && !this.overlay.place && !this.mode) this.box = { x0: d.x, y0: d.y, x1: e.clientX, y1: e.clientY };
+    else if (d.b === 2 && this.overlay.selected.size > 1 && this.me >= 0) {
+      const w = this.scene.cam.pick(e.clientX, e.clientY), l = (this.overlay.line ??= [d.world]), last = l[l.length - 1]!;
+      if (Math.hypot(w.x - last.x, w.z - last.z) > 8) l.push(w);
+    }
+  }
+
+  private release(e: PointerEvent): void {
+    const d = this.down, box = this.box, line = this.overlay.line;
+    this.down = null; this.box = null; this.overlay.line = null;
+    if (!d) return;
+    if (d.b === 2) {
+      if (this.overlay.place || this.mode) return this.cancel();
+      if (line && line.length > 1) return this.orderLine(line, e);
+      return this.context(e.clientX, e.clientY, e.shiftKey);
+    }
+    if (d.b !== 0) return;
+    if (this.overlay.place) return this.placeNow(e.shiftKey);
+    if (this.mode) return this.modeClick(e);
+    if (box) return this.selectBox(box, e.shiftKey);
+    const u = this.unitAt(e.clientX, e.clientY);
+    if (!u) { if (!e.shiftKey) this.select([]); return; }
+    const twice = performance.now() - this.lastClick.t < 350 && this.lastClick.id === u.id;
+    this.lastClick = { t: performance.now(), id: u.id };
+    if (twice && u.owner === this.me) {
+      this.select(this.onScreen().filter((v) => v.owner === this.me && v.def === u.def).map((v) => v.id), e.shiftKey);
+    } else if (e.shiftKey && this.overlay.selected.has(u.id)) { this.overlay.selected.delete(u.id); this.hooks.changed(); }
+    else this.select([u.id], e.shiftKey && this.selection.every((v) => v.owner === u.owner));
+  }
+
+  private onScreen(): Unit[] {
+    const b = this.scene.cam.bounds(0);
+    return this.sim.units.filter((u) => !u.dead && u.x > b.x0 && u.x < b.x1 && u.z > b.z0 && u.z < b.z1 && (this.me < 0 || this.sim.sees(this.overlay.viewer, u)));
+  }
+
+  /** Unit under the cursor. Small units get a bigger target, and far out the icon is what counts. */
+  unitAt(px: number, py: number): Unit | null {
+    let best: Unit | null = null, score = Infinity;
+    const scale = 1 / this.scene.cam.unitsPerPixel;
+    for (const u of this.sim.units) {
+      if (u.dead || (this.overlay.viewer >= 0 && !this.sim.detects(this.overlay.viewer, u))) continue;
+      const s = this.scene.cam.project(u.x, u.y + u.def.height * 0.4, u.z);
+      if (s.behind) continue;
+      const d = Math.hypot(s.x - px, s.y - py), r = Math.max(11, u.def.radius * scale * 1.1);
+      if (d > r) continue;
+      const v = d / r + (u.def.cls === "building" ? 0.6 : 0) + (u.owner === this.me ? 0 : 0.1);
+      if (v < score) { score = v; best = u; }
+    }
+    return best;
+  }
+
+  private selectBox(b: NonNullable<Controls["box"]>, add: boolean): void {
+    const x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1), y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
+    const hit = this.onScreen().filter((u) => {
+      if (this.me >= 0 && u.owner !== this.me) return false;
+      const s = this.scene.cam.project(u.x, u.y, u.z);
+      return s.x >= x0 && s.x <= x1 && s.y >= y0 && s.y <= y1;
+    });
+    // an army box should not also grab the engineers and buildings in it
+    const mobile = hit.filter((u) => u.def.cls !== "building"), army = mobile.filter((u) => !u.def.build);
+    this.select((army.length ? army : mobile.length ? mobile : hit).map((u) => u.id), add);
+  }
+
+  // ------------------------------------------------------------------- orders
+
+  private issue(order: Order, queue: boolean, slots?: { x: number; z: number }[]): void {
+    const units = this.selection.filter((u) => u.owner === this.me && u.def.cls !== "building").map((u) => u.id);
+    if (units.length) this.sim.issue(this.me, { c: "order", units, order, queue, slots });
+  }
+
+  private context(px: number, py: number, queue: boolean): void {
+    if (this.me < 0) return;
+    const sel = this.selection.filter((u) => u.owner === this.me);
+    if (!sel.length) return;
+    const w = this.scene.cam.pick(px, py), t = this.unitAt(px, py), builders = sel.some((u) => u.def.build && u.def.cls !== "building");
+    for (const f of sel) if (f.def.cls === "building" && f.def.build) this.sim.issue(this.me, { c: "rally", factory: f.id, x: w.x, z: w.z });
+    if (t && t.owner !== this.me) return this.issue({ t: "attack", target: t.id }, queue);
+    if (t && !sel.includes(t)) return this.issue({ t: builders ? "repair" : "guard", target: t.id }, queue);
+    if (builders) {
+      const wreck = this.wreckAt(w.x, w.z);
+      if (wreck) return this.issue({ t: "reclaim", target: wreck }, queue);
+      const spot = this.sim.spotAt(w.x, w.z, Math.max(18, 12 * this.scene.cam.unitsPerPixel));
+      if (spot && this.sim.spotOwner(spot.id) === undefined) return this.issue({ t: "build", def: "mex", x: spot.x, z: spot.z }, queue);
+    }
+    this.issue({ t: "move", x: w.x, z: w.z }, queue);
+  }
+
+  private wreckAt(x: number, z: number): number {
+    let best = 0, bd = Math.max(16, 12 * this.scene.cam.unitsPerPixel);
+    for (const w of this.sim.wrecks.values()) { const d = Math.hypot(w.x - x, w.z - z) - w.def.radius * 0.5; if (d < bd) { bd = d; best = w.id; } }
+    return best;
+  }
+
+  private modeClick(e: PointerEvent): void {
+    const m = this.mode!, w = this.scene.cam.pick(e.clientX, e.clientY), t = this.unitAt(e.clientX, e.clientY);
+    if (m === "attackMove" && t && t.owner !== this.me) this.issue({ t: "attack", target: t.id }, e.shiftKey);
+    else if (m === "attackMove" || m === "patrol" || m === "move") this.issue({ t: m, x: w.x, z: w.z }, e.shiftKey);
+    else if (m === "reclaim") { const id = this.wreckAt(w.x, w.z); if (id) this.issue({ t: "reclaim", target: id }, e.shiftKey); }
+    else if (t) this.issue({ t: m, target: t.id }, e.shiftKey);
+    if (!e.shiftKey) this.setMode(null);
+  }
+
+  /** Spread the group along a drawn line. */
+  private orderLine(l: { x: number; z: number }[], e: PointerEvent): void {
+    const us = this.selection.filter((u) => u.owner === this.me && u.def.cls !== "building");
+    if (us.length < 2) return;
+    const len = l.slice(1).map((p, i) => Math.hypot(p.x - l[i]!.x, p.z - l[i]!.z)), total = len.reduce((a, b) => a + b, 0);
+    const at = (d: number) => { let i = 0; while (i < len.length - 1 && d > len[i]!) d -= len[i++]!; const a = l[i]!, b = l[i + 1]!, k = len[i] ? d / len[i]! : 0; return { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k }; };
+    const spots = us.map((_, i) => at((total * i) / (us.length - 1)));
+    const a = l[0]!, b = l[l.length - 1]!, along = (p: { x: number; z: number }) => (p.x - a.x) * (b.x - a.x) + (p.z - a.z) * (b.z - a.z);
+    const order = us.map((_, i) => i).sort((i, j) => along(us[i]!) - along(us[j]!)), slots: { x: number; z: number }[] = [];
+    order.forEach((ui, i) => { slots[ui] = spots[i]!; });
+    this.sim.issue(this.me, { c: "order", units: us.map((u) => u.id), order: { t: e.altKey ? "attackMove" : "move", ...b }, queue: e.shiftKey, slots });
+  }
+
+  // ---------------------------------------------------------------- placement
+
+  startPlace(def: DefId): void { this.cancel(); this.overlay.place = { def, at: [], ok: [] }; this.hooks.changed(); }
+
+  private preview(): void {
+    const p = this.overlay.place!, w = this.scene.cam.pick(this.mx, this.my), d = this.down;
+    const one = (x: number, z: number) => {
+      if (p.def === "mex") { const s = this.sim.spotAt(x, z, Math.max(40, 26 * this.scene.cam.unitsPerPixel)); if (s) return { x: s.x, z: s.z }; }
+      return this.sim.snap(p.def, x, z);
+    };
+    p.at = [one(w.x, w.z)];
+    if (d?.moved && d.b === 0 && p.def !== "mex") {
+      // drag to place a row
+      const a = one(d.world.x, d.world.z), step = (DEFS[p.def].size + 1) * CELL, dx = w.x - a.x, dz = w.z - a.z, flat = Math.abs(dx) > Math.abs(dz);
+      const n = Math.min(12, Math.floor(Math.abs(flat ? dx : dz) / step) + 1), s = Math.sign(flat ? dx : dz) * step;
+      p.at = Array.from({ length: n }, (_, i) => (flat ? { x: a.x + s * i, z: a.z } : { x: a.x, z: a.z + s * i }));
+    }
+    p.ok = p.at.map((q) => this.sim.canPlace(p.def, q.x, q.z));
+  }
+
+  private placeNow(keep: boolean): void {
+    const p = this.overlay.place!;
+    this.preview();
+    let queued = keep, any = false;
+    p.at.forEach((q, i) => { if (p.ok[i]) { this.issue({ t: "build", def: p.def, ...q }, queued); queued = any = true; } });
+    if (any && !keep) this.cancel();
+  }
+
+  // ----------------------------------------------------------------- keyboard
+
+  private key(e: KeyboardEvent): void {
+    if ((e.target as HTMLElement).closest?.("input, textarea, select, dialog") || e.metaKey) return;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    this.overlay.showOrders = e.shiftKey;
+    if (k.startsWith("Arrow") || k === "+" || k === "=" || k === "-") { this.keys.add(k); e.preventDefault(); return; }
+    if (e.repeat) return;
+    const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
+    if (digit) {
+      if (e.altKey) { this.groups.set(digit, [...this.overlay.selected]); e.preventDefault(); }
+      else { const g = (this.groups.get(digit) ?? []).filter((id) => this.sim.get(id)); if (g.length) this.select(g, e.shiftKey); }
+      return;
+    }
+    if (k === " ") { e.preventDefault(); this.scene.cam.toggleOverview(this.mx, this.my); return; }
+    if (k === "Escape") { if (this.mode || this.overlay.place || this.buildKeys) this.cancel(); else this.select([]); return; }
+    if (k === "?") return this.hooks.help();
+    if (k === "j") return this.hooks.speed(-1);
+    if (k === "k") return this.hooks.pause();
+    if (k === "l") return this.hooks.speed(1);
+    if (this.me < 0) return;
+    const sel = this.selection.filter((u) => u.owner === this.me);
+    const slot = GRID_KEYS.indexOf(k), builder = sel.find((u) => u.def.build && u.def.cls !== "building"), fac = sel.find((u) => u.def.build && u.def.cls === "building");
+    if (slot >= 0 && builder && this.buildKeys) { const d = builder.def.build!.options[slot]; if (d) this.startPlace(d); return; }
+    if (slot >= 0 && fac && !builder) { const d = fac.def.build!.options[slot]; if (d) { this.queueUnit(d, e.shiftKey ? 5 : 1); return; } }
+    if (k === "Tab") {
+      e.preventDefault();
+      const idle = this.sim.units.filter((u) => u.owner === this.me && !u.dead && u.progress >= 1 && u.def.build && u.def.cls !== "building" && !u.orders.length);
+      const u = idle[this.idleAt++ % Math.max(1, idle.length)];
+      if (u) { this.select([u.id]); this.scene.cam.flyTo(u.x, u.z, Math.min(this.scene.cam.goal, 480)); }
+      return;
+    }
+    if (k === "c") { const u = this.sim.commander(this.me); if (u) { this.select([u.id]); this.scene.cam.flyTo(u.x, u.z, Math.min(this.scene.cam.goal, 480)); } return; }
+    if (k === "x") return this.select(this.sim.units.filter((u) => u.owner === this.me && !u.dead && u.def.weapon && u.def.cls !== "building" && !u.def.build).map((u) => u.id));
+    if (!sel.some((u) => u.def.cls !== "building")) return;
+    if (k === "b" && builder) { this.cancel(); this.buildKeys = true; this.hooks.changed(); }
+    else if (k === "s") this.stop();
+    else if (k === "a") this.setMode("attackMove");
+    else if (k === "p") this.setMode("patrol");
+    else if (k === "g") this.setMode("guard");
+    else if (k === "m") this.setMode("move");
+    else if (k === "r" && builder) this.setMode("repair");
+    else if (k === "e" && builder) this.setMode("reclaim");
+    else if (k === "d" && sel.some((u) => u.def.id === "commander")) this.setMode("overcharge");
+  }
+
+  stop(): void { this.sim.issue(this.me, { c: "stop", units: [...this.overlay.selected] }); }
+  queueUnit(def: DefId, n: number): void {
+    for (const f of this.selection) if (f.owner === this.me && f.def.cls === "building" && f.def.build?.options.includes(def)) this.sim.issue(this.me, { c: "produce", factory: f.id, def, count: n });
+    this.hooks.changed();
+  }
+}
