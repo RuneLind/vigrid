@@ -1,6 +1,10 @@
 import * as THREE from "three";
 import { GRID } from "./models.ts";
-import { NOISE, shared } from "./terrain.ts";
+import { NOISE } from "./soil.ts";
+import { shared } from "./terrain.ts";
+
+/** From this on, the last number of an instance says that it is a wreck, and the rest of it how hot it still is. */
+export const WRECKED = 2;
 
 /**
  * The paint on units and buildings. Every corner knows where it lies on its face (`face`: place
@@ -78,12 +82,27 @@ export function unitMaterial(): THREE.MeshStandardMaterial {
         if (vInfo.y < .01) diffuseColor.rgb = paint(diffuseColor.rgb, 1.);
         float over = vP.y - vInst.z; bool holo = vInst.x < DONE && over > 0.;
         if (holo && mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y)*2., 4.) > .5) discard;
-        if (vInst.w > .5) { float g = dot(diffuseColor.rgb, vec3(.33)); diffuseColor.rgb = mix(vec3(g), diffuseColor.rgb, .35)*.55; }`)
+        float ember = 0.;
+        if (vInst.w > 1.5) {
+          // burnt out: soot, rust where the paint is gone, and a glow in the cracks that dies down
+          float g = dot(diffuseColor.rgb, vec3(.33)), blot = vnoise(vP.xz*.45 + vP.y*.3), fine = vnoise(vP.xy*1.9 + vP.z*1.6), k = blot*.55 + fine*.45, hot = vInst.w - ${WRECKED.toFixed(1)};
+          diffuseColor.rgb = mix(mix(vec3(.026, .024, .023), vec3(.135, .066, .034), smoothstep(.42, .72, k)), diffuseColor.rgb*.4 + g*.15, smoothstep(.62, .80, blot)*.55);
+          skinRough = .3; skinMetal = -.2; ember = smoothstep(.64, .90, fine*.7 + blot*.3)*hot*hot*hot;
+        } else if (vInst.w > .5) { float g = dot(diffuseColor.rgb, vec3(.33)); diffuseColor.rgb = mix(vec3(g), diffuseColor.rgb, .35)*.55; }`)
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = clamp(roughness + skinRough + vInfo.x*.22, .12, 1.);")
       .replace("#include <metalnessmap_fragment>", "float metalnessFactor = clamp(metalness + skinMetal, 0., 1.)*(1. - vInfo.x*.85); // the team colour must stay a colour")
+      // edges are a little rounded, so they catch the light. The way across the face comes from how its place changes from pixel to pixel
+      .replace("#include <normal_fragment_maps>", /* glsl */ `#include <normal_fragment_maps>
+        {
+          vec2 q = vFace.xy, s = abs(vFace.zw), ux = dFdx(q), uy = dFdy(q); float px = length(vec2(length(ux), length(uy))), det = ux.x*uy.y - ux.y*uy.x;
+          float w = max(.05, min(.34, min(s.x, s.y)*.16)), on = (1. - smoothstep(.12, .5, px))*step(s.x, 500.)*step(1e-9, abs(det));
+          vec2 lo = clamp(1. - q/w, 0., 1.), hi = clamp(1. - (s - q)/w, 0., 1.), b = (hi*hi - lo*lo)*vec2(step(0., vFace.z), step(0., vFace.w));
+          vec3 dx = dFdx(vViewPosition), dy = dFdy(vViewPosition);
+          if (on > 0.) normal = normalize(normal - (normalize(dx*uy.y - dy*ux.y)*b.x + normalize(dy*ux.x - dx*uy.x)*b.y)*sign(det)*on*.75);
+        }`)
       .replace("#include <emissivemap_fragment>", /* glsl */ `
-        totalEmissiveRadiance += (vInfo.x > .5 ? vTeam : diffuseColor.rgb)*vInfo.y*(vInst.w > .5 || vInst.x < DONE ? .1 : 1.);
-        totalEmissiveRadiance += vec3(1.,.75,.55)*vInst.y*.55;
+        totalEmissiveRadiance += (vInfo.x > .5 ? vTeam : diffuseColor.rgb)*vInfo.y*(vInst.w > 1.5 ? 0. : vInst.w > .5 || vInst.x < DONE ? .1 : 1.4);
+        totalEmissiveRadiance += vec3(1., .72, .50)*vInst.y*vInst.y*.16 + vec3(1., .16, .02)*ember;
         if (holo) { diffuseColor.rgb *= .15; totalEmissiveRadiance = vec3(.05,.26,.15)*(.65+.35*sin(vP.y*1.4-uTime*7.)); }
         else if (vInst.x < DONE) totalEmissiveRadiance += vec3(.12,.5,.3)*(1.-smoothstep(0., 1.2, -over))*step(.06, vInst.x);`);
   };

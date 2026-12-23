@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { WORLD } from "../sim/defs.ts";
-import { NOISE, shared } from "./terrain.ts";
+import { NOISE } from "./soil.ts";
+import { shared } from "./terrain.ts";
 
 const SIZE = 4096, MAX = 1200, TRACK = 0, SCORCH = 1, FOOT = 2;
 /** Seconds for a fresh mark to wear off. Burnt ground lasts three times as long. */

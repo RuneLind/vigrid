@@ -6,12 +6,15 @@ import { StrategicCamera, FOV } from "./camera.ts";
 import { Cover } from "./cover.ts";
 import { Beams, Particles, Shade } from "./fx.ts";
 import { showFight } from "./fight.ts";
+import { Frame } from "./frame.ts";
 import { Guns } from "./guns.ts";
 import { ICON_BLIP, ICON_SPOT, ICON_WRECK, Sprites, iconIndex, iconSize } from "./icons.ts";
-import { unitMaterial } from "./material.ts";
+import { WRECKED, unitMaterial } from "./material.ts";
 import { model, solid } from "./models.ts";
 import { Routes, type Plan } from "./routes.ts";
 import { building, inSight, partInSight } from "./sight.ts";
+import { Lines, Rings } from "./signs.ts";
+import { SKY, SUN } from "./sky.ts";
 import { Terrain, shared } from "./terrain.ts";
 import { Traces } from "./traces.ts";
 
@@ -45,6 +48,8 @@ export class Batch {
   private team!: THREE.InstancedBufferAttribute;
   private info!: THREE.InstancedBufferAttribute;
   n = 0;
+  private drawn = Infinity;
+  private plain = false;
   /** The lowest and the highest point of the model. */
   private low: number; private top: number;
   constructor(private geo: THREE.BufferGeometry, private mat: THREE.Material, private scene: THREE.Scene, private shadow: boolean, private cap = 32) {
@@ -62,6 +67,9 @@ export class Batch {
     const m = new THREE.InstancedMesh(g, this.mat, this.cap);
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     m.castShadow = m.receiveShadow = this.shadow;
+    // the shadow of an aerial or a bolt shows only close up
+    m.onBeforeShadow = () => { if (this.plain) g.setDrawRange(0, g.userData.far); };
+    m.onAfterShadow = () => { if (this.plain) g.setDrawRange(0, this.drawn); };
     m.frustumCulled = false;
     this.scene.add(m);
     return m;
@@ -81,9 +89,10 @@ export class Batch {
     this.info.setXYZW(this.n, progress, flash, share > 0 ? share * this.top : this.low, dim);
     this.n++;
   }
-  /** @param fine also draw the small parts, which come last in the model */
-  end(fine: boolean): void {
-    this.mesh.geometry.setDrawRange(0, fine ? Infinity : this.mesh.geometry.userData.far);
+  /** @param fine also draw the small parts, which come last in the model. plain: but leave them out of the shadow */
+  end(fine: boolean, plain: boolean): void {
+    this.drawn = fine ? Infinity : this.mesh.geometry.userData.far; this.plain = plain;
+    this.mesh.geometry.setDrawRange(0, this.drawn);
     this.mesh.count = this.n;
     this.mesh.visible = this.n > 0;
     if (this.n) this.mesh.instanceMatrix.needsUpdate = this.team.needsUpdate = this.info.needsUpdate = true;
@@ -101,8 +110,12 @@ export class Scene3D {
   /** milliseconds spent per frame, smoothed */
   frameMs = 16;
   private scene = new THREE.Scene();
+  /** fire and smoke, and what is drawn for the player: see `Frame` */
+  private air = new THREE.Scene();
+  private signs = new THREE.Scene();
+  private frame = new Frame();
   private camera = new THREE.PerspectiveCamera(FOV, 1, 5, 8000);
-  private sun = new THREE.DirectionalLight(0xfff0d8, 3.6);
+  private sun = new THREE.DirectionalLight(0xffefd8, 4.9);
   private terrain: Terrain;
   private routes: Routes;
   private bands: Bands;
@@ -118,11 +131,8 @@ export class Scene3D {
   private cover: Cover;
   private icons = new Sprites("icons", 2600);
   private bars = new Sprites("bars", 900);
-  private rings: THREE.InstancedMesh;
-  private lines: THREE.LineSegments;
-  private linePos = new Float32Array(60000 * 3);
-  private lineCol = new Float32Array(60000 * 3);
-  private nLine = 0;
+  private rings: Rings;
+  private lines = new Lines(30000);
   private fogVersion = -1;
   private fogViewer = -2;
   private time = 0;
@@ -140,16 +150,18 @@ export class Scene3D {
 
   constructor(private canvas: HTMLCanvasElement, private sim: Sim) {
     this.cam = new StrategicCamera((x, z) => sim.height(x, z));
-    this.gl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+    this.rings = new Rings(700, this.cam);
+    this.gl = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, powerPreference: "high-performance" }); // `Frame` has both of its own
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
     this.gl.toneMappingExposure = 1.12;
+    this.gl.info.autoReset = false; // a frame is drawn in several steps
     this.gl.shadowMap.enabled = true;
     this.gl.shadowMap.type = THREE.PCFShadowMap;
-    this.scene.background = new THREE.Color("#0c1115");
+    this.scene.background = new THREE.Color("#1d2327"); // comes out as #0c1115 once the frame has fitted it to the screen
     this.mat.envMap = sky(this.gl);
     canvas.addEventListener("webglcontextrestored", this.repaint);
-    this.mat.envMapIntensity = 0.42;
-    this.scene.add(new THREE.HemisphereLight(0xb8d0e6, 0x4c4a40, 1.7), this.sun, this.sun.target);
+    this.mat.envMapIntensity = 0.6;
+    this.scene.add(new THREE.HemisphereLight(0xaec5e7, 0x7d7560, 2.1), this.sun, this.sun.target);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.sun.shadow.bias = -0.0006;
@@ -160,19 +172,9 @@ export class Scene3D {
     this.cover = new Cover(sim.map.spots);
     this.traces = new Traces(sim, this.fx);
     this.guns = new Guns(sim);
-    this.scene.add(this.terrain.group, this.cover.group, this.shade.mesh, this.bands.group, this.fx.mesh, this.beams.mesh, this.icons.mesh, this.bars.mesh);
-    const ring = new THREE.RingGeometry(0.93, 1.06, 40).rotateX(-Math.PI / 2);
-    this.rings = new THREE.InstancedMesh(ring, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false, depthTest: false }), 700);
-    this.rings.setColorAt(0, this.c);
-    this.rings.frustumCulled = false;
-    this.rings.renderOrder = 4;
-    const lg = new THREE.BufferGeometry();
-    lg.setAttribute("position", new THREE.BufferAttribute(this.linePos, 3).setUsage(THREE.DynamicDrawUsage));
-    lg.setAttribute("color", new THREE.BufferAttribute(this.lineCol, 3).setUsage(THREE.DynamicDrawUsage));
-    this.lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, depthTest: false }));
-    this.lines.frustumCulled = false;
-    this.lines.renderOrder = 8;
-    this.scene.add(this.rings, this.lines);
+    this.scene.add(this.terrain.group, this.cover.group, this.shade.mesh, this.beams.mesh);
+    this.air.add(this.fx.mesh);
+    this.signs.add(this.bands.group, this.rings.mesh, this.lines.mesh, this.icons.mesh, this.bars.mesh);
     this.ratio = Math.min(window.devicePixelRatio || 1, 2);
     this.resize();
   }
@@ -181,16 +183,16 @@ export class Scene3D {
     const w = this.canvas.clientWidth || innerWidth, h = this.canvas.clientHeight || innerHeight;
     this.gl.setPixelRatio(this.ratio);
     this.gl.setSize(w, h, false);
+    this.frame.resize(w, h, this.ratio);
     this.cam.w = w; this.cam.h = h;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.icons.uView.value.set(w, h);
-    this.bars.uView.value.set(w, h);
+    for (const s of [this.icons, this.bars, this.lines]) s.uView.value.set(w, h);
   }
 
-  /** The browser took the graphics card away for a while, and with it the sky that was painted there. three.js brings back the rest, but for the marks on the ground: they start afresh. */
-  private repaint = (): void => { this.mat.envMap = sky(this.gl); };
-  dispose(): void { this.canvas.removeEventListener("webglcontextrestored", this.repaint); this.traces.dispose(); this.gl.dispose(); }
+  /** The browser took the graphics card away for a while, and with it the sky and the land that were painted there. three.js brings back the rest, but for the marks on the ground: they start afresh. */
+  private repaint = (): void => { this.mat.envMap = sky(this.gl); this.terrain.lost(); };
+  dispose(): void { this.canvas.removeEventListener("webglcontextrestored", this.repaint); this.traces.dispose(); this.terrain.dispose(); this.frame.dispose(); this.gl.dispose(); }
 
   /** @param sketch a see-through model, which throws no shadow */
   private part(id: DefId, which: "body" | "turret", sketch = false): Batch | null {
@@ -204,19 +206,10 @@ export class Scene3D {
     return b;
   }
 
-  private seg(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: number): void {
-    if (this.nLine + 2 > this.linePos.length / 3) return;
-    this.c.setHex(color);
-    for (const [x, y, z] of [[x0, y0, z0], [x1, y1, z1]] as const) {
-      const i = this.nLine++ * 3;
-      this.linePos[i] = x; this.linePos[i + 1] = y; this.linePos[i + 2] = z;
-      this.lineCol[i] = this.c.r; this.lineCol[i + 1] = this.c.g; this.lineCol[i + 2] = this.c.b;
-    }
-  }
   private circle(x: number, z: number, r: number, color: number): void {
     const n = Math.max(24, Math.min(96, Math.round(r / 3))), h = (a: number) => { const px = x + Math.sin(a) * r, pz = z + Math.cos(a) * r; return [px, this.sim.height(px, pz) + 1.5, pz] as const; };
     let p = h(0);
-    for (let i = 1; i <= n; i++) { const q = h((i / n) * Math.PI * 2); this.seg(...p, ...q, color); p = q; }
+    for (let i = 1; i <= n; i++) { const q = h((i / n) * Math.PI * 2); this.lines.put(...p, ...q, color); p = q; }
   }
 
   /** alpha: how far we are between the last two sim ticks. dt: real seconds, which go on while the match is paused. */
@@ -232,21 +225,13 @@ export class Scene3D {
       this.fogVersion = sim.fogVersion; this.fogViewer = ov.viewer;
       this.terrain.setFog(ov.viewer < 0 ? null : sim.players[ov.viewer]!);
     }
-    this.terrain.update(dt, sim.nav, cam.dist < 1500);
+    const view = cam.bounds(60), pxScale = 1 / cam.unitsPerPixel;
+    this.terrain.update(dt, sim.nav, cam.dist < 1500, view);
     this.cover.update(cam.x, cam.z, cam.dist);
     this.traces.frame(alpha, dt, ov.viewer);
 
-    this.beams.begin(); this.icons.begin(); this.bars.begin(); this.guns.begin();
-    this.nLine = 0;
-    let rings = 0;
-    const view = cam.bounds(60), pxScale = 1 / cam.unitsPerPixel;
+    for (const l of [this.beams, this.icons, this.bars, this.guns, this.rings, this.lines]) l.begin();
     const inView = (x: number, z: number) => x > view.x0 && x < view.x1 && z > view.z0 && z < view.z1;
-    const ring = (x: number, y: number, z: number, r: number, color: THREE.Color) => {
-      if (rings >= 700) return;
-      this.o.position.set(x, y + 1, z); this.o.quaternion.identity(); this.o.scale.setScalar(r); this.o.updateMatrix();
-      this.rings.setMatrixAt(rings, this.o.matrix); this.rings.setColorAt(rings++, color);
-    };
-
     if (strat > 0.02) {
       for (const s of sim.map.spots) if (sim.spotOwner(s.id) === undefined || (ov.viewer >= 0 && sim.spotOwner(s.id) !== ov.viewer && !sim.players[ov.viewer]!.ghosts.size))
         this.icons.put(s.x, sim.height(s.x, s.z), s.z, SPOT, ICON_SPOT, 7, strat * 0.9);
@@ -256,10 +241,10 @@ export class Scene3D {
       if (near) {
         const y = sim.height(w.x, w.z);
         this.o.position.set(w.x, y - (w.def.cls === "building" ? 0 : w.def.height * 0.18), w.z); const flat = w.def.cls === "building"; this.o.rotation.set(flat ? 0 : 0.12, w.heading, flat ? 0 : 0.16, "YXZ"); this.o.scale.set(1, flat ? 0.45 : 0.7, 1); this.o.updateMatrix();
-        this.part(w.def.id, "body")!.put(this.o.matrix, GREY, 1, 0, 1);
+        this.part(w.def.id, "body")!.put(this.o.matrix, GREY, 1, 0, WRECKED + this.traces.heat(w));
         // on the ground, although the wreck itself has sunk into it askew
         this.contact(w.def, this.m3.compose(this.v.set(w.x, y, w.z), this.lie(w.x, w.z, w.def.radius, w.heading), ONE));
-        if (cam.dist < 900 && (ov.viewer < 0 || sim.sees(ov.viewer, { owner: -1, x: w.x, z: w.z }))) this.traces.fire(w, y);
+        if (cam.dist < 900) this.traces.fire(w, y);
       } else if (w.full > 80) this.icons.put(w.x, sim.height(w.x, w.z), w.z, WRECK, ICON_WRECK, 5, strat * 0.55);
     }
 
@@ -277,7 +262,7 @@ export class Scene3D {
       if (near) this.drawUnit(u, x, y, z, alpha, col);
       if (strat > 0.02) this.icons.put(x, y + u.def.height * 0.5, z, col, iconIndex(u.def.id), iconSize(u.def.id), strat, sel ? 1 : 0);
       if (sel || ov.hover === u.id) {
-        if (strat < 0.7) ring(x, y, z, u.def.radius * (u.def.cls === "building" ? 1.25 : 1.35) + 1, sel ? (u.owner === ov.viewer || ov.viewer < 0 ? HP[2]! : HP[0]!) : GREY);
+        if (strat < 0.7) this.rings.put(x, y, z, u.def.radius * (u.def.cls === "building" ? 1.25 : 1.35) + 1, sel ? (u.owner === ov.viewer || ov.viewer < 0 ? HP[2]! : HP[0]!) : GREY);
       }
       const hurt = u.hp < u.def.hp * 0.995;
       if (strat < 0.6 && (sel || ov.hover === u.id || (hurt && u.progress >= 1) || u.progress < 1 || u.making)) {
@@ -305,22 +290,19 @@ export class Scene3D {
     this.drawProjectiles(alpha, ov.viewer, inView);
     this.drawRoutes(ov, near);
     if (ov.place) this.drawPlacement(ov.place, ov.viewer);
-    if (ov.line && ov.line.length > 1) for (let i = 1; i < ov.line.length; i++) { const a = ov.line[i - 1]!, b = ov.line[i]!; this.seg(a.x, sim.height(a.x, a.z) + 2, a.z, b.x, sim.height(b.x, b.z) + 2, b.z, 0x9fe8ff); }
+    if (ov.line && ov.line.length > 1) for (let i = 1; i < ov.line.length; i++) { const a = ov.line[i - 1]!, b = ov.line[i]!; this.lines.put(a.x, sim.height(a.x, a.z) + 2, a.z, b.x, sim.height(b.x, b.z) + 2, b.z, 0x9fe8ff); }
     if (ov.selected.size <= 12) for (const id of ov.selected) { const u = sim.get(id); if (u?.def.weapon && (u.def.cls === "building" || ov.selected.size === 1)) this.circle(u.x, u.z, u.def.weapon.range, 0x8a3b2c); }
 
-    for (const b of this.parts.values()) b.end(cam.dist < FINE);
-    this.shade.end(); this.beams.end(this.time); this.icons.end(); this.bars.end();
+    for (const b of this.parts.values()) b.end(cam.dist < FINE, cam.dist > 200);
+    this.beams.end(this.time);
+    for (const l of [this.shade, this.icons, this.bars, this.rings, this.lines]) l.end();
     this.fx.update(this.time);
-    this.rings.count = rings;
-    this.rings.visible = rings > 0;
-    this.rings.instanceMatrix.needsUpdate = true;
-    if (this.rings.instanceColor) this.rings.instanceColor.needsUpdate = true;
-    this.lines.geometry.setDrawRange(0, this.nLine);
-    for (const n of ["position", "color"]) { const a = this.lines.geometry.getAttribute(n) as THREE.BufferAttribute; a.clearUpdateRanges(); a.addUpdateRange(0, this.nLine * 3); a.needsUpdate = true; }
 
     this.placeCamera(dt);
     this.traces.paint(this.gl);
-    this.gl.render(this.scene, this.camera);
+    this.terrain.paint(this.gl);
+    this.fx.light(this.camera);
+    this.frame.draw(this.gl, this.scene, this.air, this.signs, this.camera, cam.dist, strat);
     this.adapt(dt, performance.now() - t0);
   }
 
@@ -416,7 +398,7 @@ export class Scene3D {
       const t = this.part(id, "turret", true), ty = model(id).ty ?? 0;
       if (t) { this.m2.makeTranslation(0, ty, 0).premultiply(this.o.matrix); t.put(this.m2, team, 0.0001, 0, 0, 0); }
     }
-    for (const [a, b, c, e] of [[-s, -s, s, -s], [s, -s, s, s], [s, s, -s, s], [-s, s, -s, -s]] as const) this.seg(at.x + a, y + 2, at.z + b, at.x + c, y + 2, at.z + e, outline);
+    for (const [a, b, c, e] of [[-s, -s, s, -s], [s, -s, s, s], [s, s, -s, s], [-s, s, -s, -s]] as const) this.lines.put(at.x + a, y + 2, at.z + b, at.x + c, y + 2, at.z + e, outline);
   }
 
   private drawPlacement(p: NonNullable<Overlay["place"]>, viewer: number): void {
@@ -441,37 +423,40 @@ export class Scene3D {
     // the shadow map follows the view and is skipped on the strategic map
     const on = c.dist < 1100;
     this.sun.castShadow = on;
+    this.sun.shadow.intensity = Math.min(1, (1100 - c.dist) / 250);
     const r = Math.min(760, Math.max(150, c.dist * 0.95)), snap = (r * 2) / 2048 * 8;
     const fx = Math.round(c.x / snap) * snap, fz = Math.round((c.z - r * 0.15) / snap) * snap;
     this.sun.target.position.set(fx, 0, fz);
-    this.sun.position.set(fx - 420, 520, fz - 330);
+    this.sun.position.copy(SUN).multiplyScalar(850).add(this.sun.target.position);
     const s = this.sun.shadow.camera;
     if (s.right !== r) { s.left = s.bottom = -r; s.right = s.top = r; s.near = 10; s.far = 1700; s.updateProjectionMatrix(); }
     this.sun.target.updateMatrixWorld();
   }
 
-  /** Drop render resolution on machines that cannot hold the frame rate. */
+  /** On machines that cannot hold the frame rate: drop render resolution, and then the shade in corners. */
   private adapt(dt: number, cpu: number): void {
     this.frameMs += (cpu - this.frameMs) * 0.05;
     if (dt <= 0 || dt > 0.2) return;
     this.slow = dt > 0.024 ? this.slow + dt : Math.max(0, this.slow - dt * 2);
-    if (this.slow > 2.5 && this.ratio > 1) { this.ratio = Math.max(1, this.ratio - 0.25); this.slow = 0; this.resize(); }
+    if (this.slow <= 2.5) return;
+    this.slow = 0;
+    if (this.ratio > 1) { this.ratio = Math.max(1, this.ratio - 0.25); this.resize(); } else this.frame.plain = true;
   }
 
   get info() { return { calls: this.gl.info.render.calls, tris: this.gl.info.render.triangles, ratio: this.ratio, frameMs: this.frameMs }; }
   static readonly center = WORLD / 2;
 }
 
-/** What bare metal mirrors: a pale sky with a bright patch where the sun stands, over dark land. */
+/** What bare metal mirrors: the sky with the sun in it, over dark land. */
 function sky(gl: THREE.WebGLRenderer): THREE.Texture {
   const made = new THREE.PMREMGenerator(gl), scene = new THREE.Scene();
   const ball = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 24), new THREE.ShaderMaterial({
     side: THREE.BackSide,
     vertexShader: "varying vec3 vD; void main(){ vD = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position, 1.); }",
-    fragmentShader: /* glsl */ `varying vec3 vD;
-      void main(){ vec3 d = normalize(vD); float up = d.y, sun = max(0., dot(d, normalize(vec3(-.55, .62, -.45))));
-        vec3 c = mix(mix(vec3(.95, .90, .80), vec3(.30, .46, .68), smoothstep(0., .7, up)), mix(vec3(.22, .20, .15), vec3(.05, .05, .04), smoothstep(0., .5, -up)), 1.-smoothstep(-.05, .03, up));
-        gl_FragColor = vec4(c + vec3(1., .85, .6)*(pow(sun, 16.)*1.1 + pow(sun, 90.)*2.), 1.); }`,
+    fragmentShader: /* glsl */ `varying vec3 vD; ${SKY}
+      void main(){ vec3 d = normalize(vD); float sun = max(0., dot(d, SUN));
+        vec3 c = mix(skyLight(d) + vec3(1., .80, .52)*pow(sun, 60.)*5., mix(vec3(.20, .17, .12), vec3(.05, .05, .04), smoothstep(0., .5, -d.y)), 1.-smoothstep(-.05, .03, d.y));
+        gl_FragColor = vec4(c, 1.); }`,
   }));
   scene.add(ball);
   const t = made.fromScene(scene, 0.01).texture;
