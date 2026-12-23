@@ -23,7 +23,7 @@ export function showFight(sim: Sim, viewer: number, time: number, cam: { x: numb
       if (vis(f.x1, f.z1)) fx.add(f.x1, f.y1, f.z1, 0, 6, 0, 0.2, 2 + f.big * 2.4, 0.5, 0, 1.4, 1, 0.6, 1);
     } else if (f.k === "muzzle") {
       const from = guns.shot(f); // also when it is out of sight: what it fired may come into view
-      if (vis(f.x, f.z)) fx.muzzle(...from, f.big, sim.height(from[0], from[2]));
+      if (vis(f.x, f.z)) fx.muzzle(...from, f.big, sim.height(from[0], from[2]), f.kind === "bomb" ? undefined : guns.way, f.kind === "laser");
     } else if (f.k === "boom") {
       if (!vis(f.x, f.z)) continue;
       fx.boom(f.x, f.y, f.z, f.big, sim.height(f.x, f.z));

@@ -51,13 +51,20 @@ describe("what a player sees of a fight", () => {
       const seen = viewer < 0 || x < EDGE, name = [viewer, x];
       const flash = show(viewer, { k: "muzzle", by: 0, kind: "shell", x, y: y(x) + 9, z: 700, big: 1 });
       expect([name, flash.kinds]).toEqual([name, seen ? "muzzle" : ""]);
-      if (seen) expect(flash.shown[0]!.at).toEqual([x, y(x) + 9, 700, 1, y(x)]);
+      if (seen) expect(flash.shown[0]!.at as unknown[]).toEqual([x, y(x) + 9, 700, 1, y(x), [0, 0, 1], false]);
       const boom = show(viewer, { k: "boom", x, y: y(x) + 70, z: 700, big: 3 });
       expect([name, boom.kinds, boom.shake > 0]).toEqual([name, seen ? "boom scorch" : "", seen]);
       if (seen) expect(boom.shown[0]!.at).toEqual([x, y(x) + 70, 700, 3, y(x)]); // with the height of the land
       expect(show(viewer, { k: "boom", x, y: 0, z: 700, big: 1.5 }).shake).toBe(0);
       for (const owner of [0, 1]) expect([name, owner, show(viewer, { k: "done", owner, x, z: 700, def: "tank" }).kinds]).toEqual([name, owner, seen || owner === 0 ? "add" : ""]);
     }
+  });
+
+  test("a gun spits fire the way it points, a beam only light, and what is dropped neither", () => {
+    const { show, sim } = stage(), u = sim.spawn("tank", 0, WEST, 700, 1);
+    u.turret = Math.PI / 2;
+    const flash = (kind: "shell" | "laser" | "bomb") => { const [, , , , , way, cold] = show(-1, { k: "muzzle", by: u.id, kind, x: WEST, y: 0, z: 700, big: 1 }).shown[0]!.at as unknown as [number, number, number, number, number, number[] | undefined, boolean]; return [way?.map((v) => Math.round(v * 1000) / 1000 + 0), cold]; };
+    expect([flash("shell"), flash("laser"), flash("bomb")]).toEqual([[[1, 0, 0], false], [[1, 0, 0], true], [undefined, false]]);
   });
 
   test("a shot out of sight counts, so that the next one comes from the other barrel", () => {

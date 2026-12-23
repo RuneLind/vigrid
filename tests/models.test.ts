@@ -1,60 +1,91 @@
 import { describe, expect, test } from "bun:test";
-import { GRID, model } from "../src/render/models.ts";
+import type { BufferAttribute, BufferGeometry } from "three";
+import { buildings } from "../src/render/buildings.ts";
+import { GRID, Kit, LINK, ROLL, SHIFT } from "../src/render/kit.ts";
+import { levels, model } from "../src/render/models.ts";
+import { units, type Plan } from "../src/render/units.ts";
 import { DEFS, type DefId } from "../src/sim/defs.ts";
+import { measure } from "./measure.ts";
 
-const ids = Object.keys(DEFS) as DefId[], parts = ids.flatMap((id) => { const m = model(id); return [[id, "body", m.body] as const, ...(m.turret ? [[id, "turret", m.turret] as const] : [])]; });
+type Lod = { start: number; count: number }[];
+const ids = Object.keys(DEFS) as DefId[], plans = { ...units, ...buildings } as Record<DefId, Plan>;
+const parts = ids.flatMap((id) => { const m = model(id); return [["body", m.body], ["turret", m.turret], ...Object.entries(m.legs?.parts ?? {})].filter(([, g]) => g).map(([part, g]) => [id, part, g] as [DefId, string, BufferGeometry]); });
+/** The corners of one version of a model. */
+const corners = (g: BufferGeometry, q: number): number[] => { const { start, count } = (g.userData.lod as Lod)[q]!; return [...new Set(g.index!.array.slice(start, start + count))]; };
 
 describe("models", () => {
-  test("every corner has a place, a direction, a colour and a surface", () => {
+  test("every corner has a place, a direction, a colour, a surface and a way it moves", () => {
     for (const [id, part, g] of parts) {
       const n = g.getAttribute("position").count;
       expect(n).toBeGreaterThan(0);
-      for (const [name, size] of [["position", 3], ["normal", 3], ["color", 3], ["info", 3], ["face", 4]] as const) {
-        const a = g.getAttribute(name);
-        expect([id, part, name, a.count, a.itemSize]).toEqual([id, part, name, n, size]);
-        expect((a.array as Float32Array).every(Number.isFinite)).toBe(true);
+      for (const [name, size] of [["position", 3], ["normal", 3], ["color", 4], ["info", 4], ["face", 4], ["move", 4]] as const) {
+        const a = g.getAttribute(name) as BufferAttribute;
+        expect([id, part, name, a.count, a.itemSize, (a.array as Float32Array).every(Number.isFinite)]).toEqual([id, part, name, n, size, true]);
       }
-      // a corner lies on its own face, whose size is negative where it has no end
-      const f = g.getAttribute("face"), off: number[] = [];
-      for (let i = 0; i < n; i++) { const [x, y, w, h] = [f.getX(i), f.getY(i), Math.abs(f.getZ(i)), Math.abs(f.getW(i))]; if (!(w > 0 && h > 0 && x > -0.01 && y > -0.01 && x < w + 0.01 && y < h + 0.01)) off.push(i); }
+      // a corner lies on its own face, whose size is negative where it has no end, and its direction is one long
+      const f = g.getAttribute("face"), d = g.getAttribute("normal"), off: number[] = [];
+      for (let i = 0; i < n; i++) { const [x, y, w, h] = [f.getX(i), f.getY(i), Math.abs(f.getZ(i)), Math.abs(f.getW(i))]; if (!(w > 0 && h > 0 && x > -0.01 && y > -0.01 && x < w + 0.02 && y < h + 0.02) || Math.abs(Math.hypot(d.getX(i), d.getY(i), d.getZ(i)) - 1) > 0.001) off.push(i); }
       expect([id, part, off.slice(0, 3)]).toEqual([id, part, []]);
     }
   });
 
-  test("the small parts come last, so that a far camera can leave them out and still see the team colour", () => {
+  test("no side of a model is inside out, in any version", () => {
+    for (const id of ids) for (const [part, f] of [["body", plans[id].body], ["turret", plans[id].turret], ...Object.entries(plans[id].legs?.parts ?? {})] as [string, ((k: Kit) => void) | undefined][]) {
+      if (f) expect([id, part, levels(f, 3).map((k) => measure(k).wrong)]).toEqual([id, part, [0, 0, 0, 0]]);
+    }
+  });
+
+  test("each version has fewer triangles than the next, and in the simplest one sees whose it is", () => {
     for (const [id, part, g] of parts) {
-      const n = g.getAttribute("position").count, far = g.userData.far as number;
-      expect([id, part, far > 0 && far <= n && far % 3 === 0]).toEqual([id, part, true]);
+      const lod = g.userData.lod as Lod;
+      expect([id, part, lod.length, lod.every((l, i) => l.count > 0 && l.count % 3 === 0 && l.start === (i ? lod[i - 1]!.start + lod[i - 1]!.count : 0)), lod[3]!.start + lod[3]!.count]).toEqual([id, part, 4, true, g.index!.count]);
+      expect([id, part, lod[0]!.count <= lod[1]!.count && lod[1]!.count <= lod[2]!.count && lod[2]!.count < lod[3]!.count]).toEqual([id, part, true]);
     }
     for (const id of ids) {
-      const m = model(id), team = [m.body, m.turret].some((g) => { if (!g) return false; const a = g.getAttribute("info"); for (let i = 0; i < g.userData.far; i++) if (a.getX(i) > 0.5) return true; return false; });
-      expect([id, team]).toEqual([id, true]);
+      const m = model(id), of = (q: number) => [m.body, m.turret].reduce((n, g) => n + (g ? (g.userData.lod as Lod)[q]!.count / 3 : 0), 0);
+      expect([id, [m.body, m.turret].some((g) => g && corners(g, 0).some((i) => g.getAttribute("info").getX(i) === 1))]).toEqual([id, true]);
+      expect([id, of(0) < of(3) / 7, DEFS[id].cls === "building" || !!m.legs || of(0) < 1000]).toEqual([id, true, true]); // hundreds of these are seen at once
     }
-    const tank = model("tank").body;
-    expect(tank.userData.far).toBeLessThan(tank.getAttribute("position").count / 2);
+  });
+
+  test("a model is about as large as the match takes it to be, and stands on the ground", () => {
+    for (const id of ids) {
+      const { body, turret, ty = 0 } = model(id), at = [[body, 0], [turret, ty]].flatMap(([g, up]) => (g ? corners(g as BufferGeometry, 3).map((i) => { const p = (g as BufferGeometry).getAttribute("position"); return [Math.hypot(p.getX(i), p.getZ(i)), p.getY(i) + (up as number)] as const; }) : []));
+      const wide = Math.max(...at.map(([r]) => r)) / DEFS[id].radius, low = Math.min(...at.map(([, y]) => y));
+      expect([id, wide > 0.75, wide < 2.1]).toEqual([id, true, true]);
+      if (DEFS[id].cls !== "air" && !model(id).legs) expect([id, low > -0.15, low < 0.01]).toEqual([id, true, true]);
+    }
   });
 
   test("whatever drives leaves tracks inside its own width, and whatever walks does not", () => {
     for (const id of ids) {
       const t = model(id).body.userData.track as [number, number] | null;
-      expect([id, !!t]).toEqual([id, DEFS[id].cls === "ground" && id !== "commander" && id !== "jotun"]);
+      expect([id, !!t, !!model(id).legs]).toEqual([id, DEFS[id].cls === "ground" && id !== "commander" && id !== "jotun", id === "commander" || id === "jotun"]);
       if (t) expect(t[0] + t[1] / 2).toBeLessThan(DEFS[id].radius * 1.4);
     }
   });
 
-  test("belts and wheels turn the way the unit drives", () => {
-    for (const [id, part, g] of parts) {
-      const [p, f, info] = ["position", "face", "info"].map((k) => g.getAttribute(k)) as [typeof g.attributes.position, typeof g.attributes.position, typeof g.attributes.position];
-      let up = 0, down = 0;
-      for (let i = 0; i < p.count; i += 3) {
-        if (info.getZ(i) !== 1 || Math.abs(f.getZ(i)) > 500) continue; // 1: links and treads. The flank of a belt has no size.
-        const at = [0, 1, 2].map((k) => ({ y: p.getY(i + k), z: p.getZ(i + k), q: f.getW(i) < 0 ? f.getY(i + k) : f.getX(i + k), nz: g.getAttribute("normal").getY(i + k) }));
-        const [a, b] = [at[0]!, at.slice(1).sort((m, n) => Math.abs(n.q - at[0]!.q) - Math.abs(m.q - at[0]!.q))[0]!], ahead = (b.z - a.z) * (b.q - a.q); // the shader moves the links towards a greater q
-        if (at[0]!.nz > 0.8) { up++; expect([id, part, "above", ahead > 0]).toEqual([id, part, "above", true]); }
-        if (at[0]!.nz < -0.8) { down++; expect([id, part, "below", ahead < 0]).toEqual([id, part, "below", true]); }
+  test("belts and wheels turn the way the unit drives, and look the same again after one link", () => {
+    for (const id of ids) {
+      const g = model(id).body, [p, info, move] = ["position", "info", "move"].map((k) => g.getAttribute(k)) as [BufferAttribute, BufferAttribute, BufferAttribute], mine = corners(g, 3).filter((i) => info.getW(i) === ROLL || info.getW(i) === SHIFT);
+      expect([id, mine.length > 0]).toEqual([id, !!g.userData.track]);
+      if (!mine.length) continue;
+      const links = mine.filter((i) => info.getW(i) === SHIFT), y = links.map((i) => p.getY(i)), mid = (Math.min(...y) + Math.max(...y)) / 2, wheels = mine.filter((i) => info.getW(i) === ROLL);
+      // forwards above, backwards on the ground: there a link stays where it is while the unit drives over it
+      expect([id, links.every((i) => (p.getY(i) > mid ? move.getX(i) >= 0 : move.getX(i) <= 0)), wheels.length > 0, wheels.every((i) => move.getZ(i) > 0)]).toEqual([id, true, true, true]);
+      for (const i of links) if (Math.abs(move.getY(i)) < 0.01) expect(Math.abs(move.getX(i))).toBeCloseTo(LINK, 1);
+      const cell = (v: number) => Math.floor(v / 0.5), at = new Map<string, number[][]>();
+      for (const i of mine) { const q = [p.getX(i), p.getY(i), p.getZ(i)], k = q.map(cell).join(); at.set(k, [...(at.get(k) ?? []), q]); }
+      let lost = 0;
+      for (const i of mine) { // the same sums as in the shader, once a whole link has gone by
+        let [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)];
+        const [a, b, turn] = [move.getX(i), move.getY(i), move.getZ(i)];
+        if (info.getW(i) === SHIFT) { z += a; y += b; } else { const v = y - b, w = z - a; y = b + v * Math.cos(turn) - w * Math.sin(turn); z = a + v * Math.sin(turn) + w * Math.cos(turn); }
+        let near = false;
+        for (let u = -1; u <= 1 && !near; u++) for (let v = -1; v <= 1 && !near; v++) for (let w = -1; w <= 1 && !near; w++) near = !!at.get([cell(x) + u, cell(y) + v, cell(z) + w].join())?.some((q) => Math.hypot(q[0]! - x, q[1]! - y, q[2]! - z) < 0.25);
+        if (!near) lost++;
       }
-      const drives = part === "body" && !!g.userData.track;
-      expect([id, part, up > 0, down > 0]).toEqual([id, part, drives, drives]);
+      expect([id, lost < mine.length * 0.05]).toEqual([id, true]);
     }
   });
 
@@ -64,6 +95,14 @@ describe("models", () => {
       const f = g.getAttribute("face"), off = new Set<number>();
       for (let i = 0; i < f.count; i++) for (const size of [f.getZ(i), f.getW(i)]) if ((size * GRID) % 1) off.add(size);
       expect([id, part, [...off].slice(0, 3)]).toEqual([id, part, []]);
+    }
+  });
+
+  test("it is dark under a model and light on top of it", () => {
+    for (const id of ids.filter((id) => DEFS[id].cls !== "air" && !model(id).legs && !model(id).turret)) {
+      const g = model(id).body, [p, n, c] = ["position", "normal", "color"].map((k) => g.getAttribute(k)) as [BufferAttribute, BufferAttribute, BufferAttribute], all = corners(g, 3), top = Math.max(...all.map((i) => p.getY(i)));
+      const mean = (f: (i: number) => boolean) => { const l = all.filter(f); return l.reduce((s, i) => s + c.getW(i), 0) / l.length; };
+      expect([id, mean((i) => n.getY(i) < -0.9 && p.getY(i) < top * 0.05) < 0.25, mean((i) => n.getY(i) > 0.9 && p.getY(i) > top * 0.8) > 0.35]).toEqual([id, true, true]);
     }
   });
 });

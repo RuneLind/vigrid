@@ -40,7 +40,10 @@ export class Marks {
           vec2 p = vP*vH; float m = 0., burnt = 0.;
           if (vK.x < .5) m = 1. - smoothstep(vC.y*.5 - .25, vC.y*.5 + .35, abs(abs(p.x) - vC.x));
           else if (vK.x < 1.5) { float a = atan(vP.y, vP.x), r = length(vP) + (vnoise(vec2(a*2.2 + 9., vK.z)) - .5)*.36 + (vnoise(vP*5. + vK.z) - .5)*.3; burnt = 1. - smoothstep(.15, .85, r); m = burnt*.8; }
-          else m = 1. - smoothstep(.6, 1., max(abs(vP.x), abs(vP.y)));
+          else { // a round pad with toes around it: four on a big foot, three in front and one behind on a small one
+            float big = step(4., vH.x), a = atan(vP.x, vP.y), r = length(vP), toe = big > .5 ? abs(fract(a/1.5708) - .5)*1.5708 : min(abs(abs(a) - .62), min(abs(a), 3.1416 - abs(a)));
+            m = max(1. - smoothstep(.50, .62, r), (1. - smoothstep(.13, .22, toe*r))*(1. - smoothstep(.86, 1., r))*smoothstep(.3, .5, r));
+          }
           gl_FragColor = vec4(m*vK.y, burnt*vK.y, 0., 1.);
         }`,
     }));

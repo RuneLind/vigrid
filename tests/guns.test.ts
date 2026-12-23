@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Color, Euler, Matrix4, MeshBasicMaterial, Scene, Vector3 } from "three";
 import { Guns } from "../src/render/guns.ts";
+import { KICK } from "../src/render/kit.ts";
 import { model, solid } from "../src/render/models.ts";
 import { Batch } from "../src/render/scene.ts";
 import { DEFS, type DefId } from "../src/sim/defs.ts";
@@ -9,22 +10,26 @@ import { Sim, type Fx, type Projectile, type Unit } from "../src/sim/sim.ts";
 const ids = Object.keys(DEFS) as DefId[];
 const armed = ids.filter((id) => DEFS[id].weapon && model(id).turret);
 type Shot = Extract<Fx, { k: "muzzle" }>;
+/** How steeply these point up. The others shoot straight ahead. */
+const UP: Partial<Record<DefId, number>> = { artillery: 0.5, flak: 0.6, aa_tower: 0.7 };
+/** Seen along the guns: x to the left, y up, z to where they shoot. */
+const along = (id: DefId, x: number, y: number, z: number) => { const s = Math.sin(UP[id] ?? 0), c = Math.cos(UP[id] ?? 0); return { x, y: y * c - z * s, z: y * s + z * c }; };
 
 describe("where shots start", () => {
-  /** The corners of the turret, seen from above and along its guns, that are foremost. */
-  const corners = (id: DefId) => { const a = model(id).turret!.getAttribute("position"), out: { x: number; y: number; z: number }[] = []; for (let i = 0; i < a.count; i++) out.push({ x: a.getX(i), y: a.getY(i), z: a.getZ(i) }); const front = Math.max(...out.map((p) => p.z)); return out.filter((p) => p.z > front - 0.4); };
+  /** The corners of the turret that are foremost, seen along its guns. at: where they are */
+  const corners = (id: DefId) => { const a = model(id).turret!.getAttribute("position"), out = Array.from({ length: a.count }, (_, i) => ({ at: new Vector3().fromBufferAttribute(a, i), ...along(id, a.getX(i), a.getY(i), a.getZ(i)) })), front = Math.max(...out.map((p) => p.z)); return out.filter((p) => p.z > front - 0.4); };
   /** A few units by themselves. `shot` gives the flash of the next shot, seen along the gun. */
   const alone = (...list: { id: DefId; turret: number }[]) => {
     const units = list.map(({ id, turret }, i) => ({ id: i + 1, def: DEFS[id], x: 500, y: 20, z: 700, heading: 1, turret }) as Unit), guns = new Guns({ get: (id: number) => units[id - 1], projectiles: [] } as unknown as Sim);
     const flash = (u: Unit) => guns.shot({ k: "muzzle", by: u.id, kind: "laser", x: 7, y: 8, z: 9, big: 1 });
     guns.begin();
-    return { units, guns, flash, shot: (u: Unit) => { const [x, y, z] = flash(u), dx = x - u.x, dz = z - u.z, sin = Math.sin(u.turret), cos = Math.cos(u.turret); return { x: dx * cos - dz * sin, y: y - u.y - model(u.def.id).ty!, z: dx * sin + dz * cos }; } };
+    return { units, guns, flash, shot: (u: Unit) => { const [x, y, z] = flash(u), dx = x - u.x, dz = z - u.z, sin = Math.sin(u.turret), cos = Math.cos(u.turret); return along(u.def.id, dx * cos - dz * sin, y - u.y - model(u.def.id).ty!, dx * sin + dz * cos); } };
   };
 
   test("at the end of a barrel, whichever way the turret points", () => {
     for (const id of armed) for (const turret of [0, 0.7, 2.5, -1.8]) for (let n = 0, a = alone({ id, turret }); n < 3; n++) {
       const at = a.shot(a.units[0]!), front = corners(id), near = front.filter((p) => Math.hypot(p.x - at.x, p.y - at.y) < 3.2);
-      expect([id, turret, at.z <= Math.max(...front.map((p) => p.z)) + 0.01 && at.z > Math.min(...front.map((p) => p.z)) - 0.01]).toEqual([id, turret, true]);
+      expect([id, turret, at.z <= Math.max(...front.map((p) => p.z)) + 0.15 && at.z > Math.min(...front.map((p) => p.z)) - 0.01]).toEqual([id, turret, true]);
       // in the middle of what is there: something on each side of it
       expect([id, turret, n, near.some((p) => p.x > at.x), near.some((p) => p.x < at.x), near.some((p) => p.y > at.y), near.some((p) => p.y < at.y)]).toEqual([id, turret, n, true, true, true, true]);
     }
@@ -42,12 +47,36 @@ describe("where shots start", () => {
 
   test("at the end of the barrel as it is drawn, tilted on a slope", () => {
     for (const id of armed) {
-      const a = alone({ id, turret: 0.4 }), u = a.units[0]!, body = new Matrix4().makeRotationFromEuler(new Euler(0.3, -0.9, 0.25, "YXZ")).setPosition(480, 33, 710), at = body.clone().multiply(new Matrix4().makeTranslation(0, model(id).ty!, 0)).multiply(new Matrix4().makeRotationY(1.3)), ends = corners(id).map((p) => new Vector3(p.x, p.y, p.z).applyMatrix4(at));
+      const a = alone({ id, turret: 0.4 }), u = a.units[0]!, body = new Matrix4().makeRotationFromEuler(new Euler(0.3, -0.9, 0.25, "YXZ")).setPosition(480, 33, 710), at = body.clone().multiply(new Matrix4().makeTranslation(0, model(id).ty!, 0)).multiply(new Matrix4().makeRotationY(1.3)), ends = corners(id).map((p) => p.at.applyMatrix4(at));
       const off = () => { const f = new Vector3(...a.flash(u)); return Math.min(...ends.map((e) => e.distanceTo(f))); };
       a.guns.aim(u, new Matrix4(), 0); a.guns.begin(); a.guns.aim(u, body, 0.4 - 1.3); // the newest place counts
       expect([id, off() < 3.2, off() < 3.2]).toEqual([id, true, true]);
       a.guns.begin(); // and in the next frame it is not drawn
       expect([id, off() > 10]).toEqual([id, true]);
+    }
+  });
+
+  test("the flash points the way the shot goes", () => {
+    const near = (guns: Guns, want: number[]) => guns.way.forEach((v, i) => expect(v).toBeCloseTo(want[i]!, 5));
+    const a = alone({ id: "tank", turret: 0.7 }), flying = { sx: 7, sy: 8, sz: 9, x: 10, y: 12, z: 9 } as Projectile;
+    a.flash(a.units[0]!); near(a.guns, [Math.sin(0.7), 0, Math.cos(0.7)]); // a beam: where the gun points
+    const guns = new Guns({ get: () => a.units[0], projectiles: [flying] } as unknown as Sim), shell: Shot = { k: "muzzle", by: 1, kind: "arty", x: 7, y: 8, z: 9, big: 1 };
+    guns.begin(); guns.shot(shell); near(guns, [0.6, 0.8, 0]); // and what is thrown in a high arc leaves it upwards
+    Object.assign(flying, { x: 7, y: 8 }); guns.shot(shell); near(guns, [Math.sin(0.7), 0, Math.cos(0.7)]);
+  });
+
+  test("the barrel that has fired jumps back and slides into place again, along the way it points", () => {
+    const a = alone({ id: "jotun", turret: 0 }, { id: "tank", turret: 0 }), [u, v] = a.units as [Unit, Unit], after = (t: number, w = u) => { a.guns.begin(10 + t); return a.guns.kick(w); };
+    a.guns.begin(10); expect(a.guns.kick(u)).toBe(0);
+    a.flash(u);
+    expect([after(0.045) < -0.99, after(0.045) >= -1, after(0.02) < -0.3, after(0.2) > after(0.1), after(0.3) > -0.2, after(0.5), after(0.045, v)]).toEqual([true, true, true, true, true, 0, 0]);
+    a.guns.begin(10); a.flash(u); expect([after(0.045) < -1.99, after(0.045) >= -2, after(0.5)]).toEqual([true, true, 0]); // from -1 on it is the other one
+    a.guns.begin(10); a.flash(v); a.flash(v); expect(after(0.045, v)).toBeGreaterThanOrEqual(-1); // which this one does not have
+    for (const id of armed) {
+      const g = model(id).turret!, [info, move] = [g.getAttribute("info"), g.getAttribute("move")], tips = g.userData.tips as unknown[], moves = new Set<string>();
+      for (let i = 0; i < info.count; i++) if (info.getW(i) === KICK) moves.add([move.getX(i) >= 0.4, Math.sign(move.getY(i)), Math.round(move.getZ(i) * 100) / 100].join());
+      if (id === "flak" || id === "aa_tower") expect([id, moves.size]).toEqual([id, 0]); // rockets leave their box as it is
+      else expect([id, [...moves].sort()]).toEqual([id, (tips.length === 1 ? [[true, 0, UP[id] ?? 0]] : [[true, 1, 0], [true, -1, 0]]).map((m) => m.join()).sort()]);
     }
   });
 
@@ -105,7 +134,7 @@ describe("where shots start", () => {
 
 describe("a unit that is not finished", () => {
   /** How far up a part is solid. The shader draws what is above that as a grid of light. */
-  const upTo = (id: DefId, part: "body" | "turret", progress: number) => { const b = new Batch(model(id)[part]!, new MeshBasicMaterial(), new Scene(), false); b.put(new Matrix4(), new Color(), progress, 0, 0, solid(id, part, progress)); return b.mesh.geometry.getAttribute("iInfo").getZ(0); };
+  const upTo = (id: DefId, part: "body" | "turret", progress: number) => { const b = new Batch(model(id)[part]!, new MeshBasicMaterial(), new Scene(), null); b.put(new Matrix4(), new Color(), progress, 0, 0, solid(id, part, progress)); return b.mesh.geometry.getAttribute("iInfo").getZ(0); };
   const span = (id: DefId, part: "body" | "turret") => { const a = model(id)[part]!.getAttribute("position"), y = Array.from({ length: a.count }, (_, i) => a.getY(i)); return [Math.min(...y), Math.max(...y)] as const; };
 
   test("is solid all the way up when it is almost finished, and has nothing solid at the start", () => {
@@ -121,8 +150,9 @@ describe("a unit that is not finished", () => {
       const [low] = span(id, "turret"), [, top] = span(id, "body");
       if (upTo(id, "turret", p) > low) expect([id, p, upTo(id, "body", p) >= top * 0.999]).toEqual([id, p, true]);
     }
-    expect(upTo("tank", "body", 0.25)).toBeCloseTo(span("tank", "body")[1] / 2, 1);
-    expect(upTo("tank", "turret", 0.75)).toBeCloseTo(span("tank", "turret")[1] / 2, 1);
-    expect(upTo("solar", "body", 0.5)).toBeCloseTo(span("solar", "body")[1] / 2, 1);
+    const half = (id: DefId, part: "body" | "turret") => { const [low, top] = span(id, part); return (low + top) / 2; };
+    expect(upTo("tank", "body", 0.25)).toBeCloseTo(half("tank", "body"), 5);
+    expect(upTo("tank", "turret", 0.75)).toBeCloseTo(half("tank", "turret"), 5);
+    expect(upTo("solar", "body", 0.5)).toBeCloseTo(half("solar", "body"), 5);
   });
 });

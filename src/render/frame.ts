@@ -6,8 +6,8 @@ export const pass = (uniforms: Record<string, THREE.IUniform>, fragmentShader: s
 const all = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)));
 const alone = new THREE.Scene().add(all), flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 all.frustumCulled = false;
-/** Runs a step. `to` is the picture it fills, or null for the screen. */
-export function fill(gl: THREE.WebGLRenderer, step: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null): void { all.material = step; gl.setRenderTarget(to); gl.render(alone, flat); }
+/** Runs a step. `to` is the picture it fills, or null for the screen. layer: which one, if it is a stack of them */
+export function fill(gl: THREE.WebGLRenderer, step: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null, layer = 0): void { all.material = step; gl.setRenderTarget(to, layer); gl.render(alone, flat); }
 
 /** Light of any strength in no more room than ordinary colours. It has no alpha. */
 const BRIGHT = { format: THREE.RGBFormat, type: THREE.UnsignedInt101111Type } as const;
@@ -122,6 +122,8 @@ export class Frame {
 
   /** @param w,h size in CSS pixels. ratio: dots for each of them. */
   resize(w: number, h: number, ratio: number): void {
+    const fine = ratio >= 1.5 ? 2 : 4; // where dots are small, half the smoothing cannot be told from all of it
+    if (this.world.samples !== fine) { this.world.samples = fine; this.world.dispose(); }
     this.world.setSize(Math.floor(w * ratio), Math.floor(h * ratio));
     for (const t of [this.z, this.shade, this.shade2, this.air]) t.setSize(Math.floor(w), Math.floor(h));
     this.glow.forEach((t, i) => t.setSize(Math.max(1, Math.round(w / 2 ** (i + 1))), Math.max(1, Math.round(h / 2 ** (i + 1)))));

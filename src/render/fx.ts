@@ -18,7 +18,8 @@ const inst = (g: THREE.InstancedBufferGeometry, name: string, n: number, size: n
 const PREMUL = { side: THREE.DoubleSide, transparent: true, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor } as const;
 
 /** Room for what a fight throws up, and for dust and wreck fire. */
-const FIGHT = 24000, EXTRA = 10000, MAXP = FIGHT + EXTRA;
+const FIGHT = 24000, EXTRA = 16000, MAXP = FIGHT + EXTRA;
+type Point = readonly [number, number, number];
 
 /** Fire, sparks and smoke. Each particle is written once; the shader moves it. */
 export class Particles {
@@ -37,7 +38,7 @@ export class Particles {
     this.a = inst(g, "aPos", MAXP, 4); // xyz, born
     this.b = inst(g, "aVel", MAXP, 4); // xyz, life
     this.c = inst(g, "aCol", MAXP, 4); // rgb, additive share
-    this.d = inst(g, "aSiz", MAXP, 4); // start, end, gravity, shape (0 fire or smoke, 1 ring on the ground, 2 light on what is near, 3 thin dust, 4 spark, 5 flash, 6 tongue of fire)
+    this.d = inst(g, "aSiz", MAXP, 4); // start, end, gravity, shape (0 fire or smoke, 1 ring on the ground, 2 light on what is near, 3 thin dust, 4 spark, 5 flash, 6 flame, 7 fire from a gun: it stays there, and its speed says which way, 8 clod or drop)
     (this.a.array as Float32Array).fill(-1e6);
     const m = new THREE.ShaderMaterial({
       ...PREMUL, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor, depthTest: false, // alpha counts how much of the world still shows
@@ -59,7 +60,11 @@ export class Particles {
             vec3 fly = mat3(viewMatrix)*(aVel.xyz*slow - vec3(0., 2.*aSiz.z*t, 0.)); float l = length(fly.xy);
             vec2 d = l > .01 ? fly.xy/l : vec2(0., 1.); float w = max(s*.5, -v.z*.0009);
             v.xy += vec2(-d.y, d.x)*position.x*w + d*position.y*(w + l*.022);
-          } else if (vShape > 5.5) {
+          } else if (vShape > 6.5 && vShape < 7.5) {
+            vec3 way = mat3(viewMatrix)*normalize(aVel.xyz); float l = length(way.xy); vec2 d = l > .01 ? way.xy/l : vec2(0., 1.);
+            v = viewMatrix*vec4(aPos.xyz, 1.); v.xy += vec2(-d.y, d.x)*position.x*s*.36 + d*(position.y*.5 + .44)*s*max(.4, l);
+          } else if (vShape > 7.5) v.xy += position.xy*max(s, v.z*-.0012);
+          else if (vShape > 5.5) {
             // a flame stands up, and licks from side to side
             vec2 up = (viewMatrix*vec4(0., 1., 0., 0.)).xy; float l = length(up); up = l > .01 ? up/l : vec2(0., 1.);
             v.xy += vec2(-up.y, up.x)*(position.x*s + sin(uTime*9. + vSeed.x*40.)*s*.25*max(0., position.y)) + up*(position.y + .6)*s*(1. + .75*l);
@@ -83,10 +88,17 @@ export class Particles {
           // nothing is cut off where it meets the ground: it fades out within its own size
           float round = vShape < .5 || vShape > 4.5 ? vSize*.8 : vShape > 2.5 && vShape < 3.5 ? vSize*.7 : 1.5, soft = clamp((z - vZ + round)/round, 0., 1.), a; vec3 c;
           if (vShape > .5 && vShape < 1.5) { a = smoothstep(.72, .96, r)*(1.-smoothstep(.96, 1., r))*(1.-vK)*(1.-vK); c = vCol.rgb*a*(1. + 5.*smoothstep(450., 900., vZ)); } // on the map it shows where the fight is
+          else if (vShape > 7.5) { float k = atan(vUv.y, vUv.x); if (r > .72 + .28*sin(k*2. + vSeed.x*6.3)*sin(k*3. + vSeed.y*6.3)) discard; a = 1.; c = vCol.rgb*(.55 + 1.5*max(0., dot(vec3(vUv, .6), uSun))); }
+          else if (vShape > 6.5) {
+            // widest a little way out, and torn at its end
+            float n = texture2D(uPuff, vec2(vUv.x*.10, vUv.y*.11 - vK*.12) + vSeed).r, y = vUv.y*.5 + .5, wide = .16 + .84*sin(3.1416*pow(y, .62));
+            float left = (1. - abs(vUv.x)/wide)*(1.35 - y*.95) + (n - .5)*(.4 + y*1.9) - vK*.75, hot = clamp(left*1.25, 0., 1.);
+            a = smoothstep(.0, .32, left)*(1. - smoothstep(.86, 1., y)); c = vCol.rgb*fire(hot)*a; a *= .3;
+          }
           else if (vShape > 5.5) {
-            float n = texture2D(uPuff, vec2(vUv.x*.17, vUv.y*.13 - vK*.30) + vSeed).r, y = vUv.y*.5 + .5, wide = mix(1., .25, y);
-            float left = (1. - abs(vUv.x)/wide)*smoothstep(0., .35, y)*(1.15 - y*.5) + (n - .55)*(.7 + y*1.3) - vK*.5, hot = clamp(left, 0., 1.);
-            a = smoothstep(.0, .4, left)*smoothstep(0., .15, vK)*(1. - smoothstep(.70, 1., y)); c = vCol.rgb*fire(hot*(.66 - vK*.25))*a; a *= .4;
+            float n = texture2D(uPuff, vec2(vUv.x*.21, vUv.y*.12 - vK*.34) + vSeed).r, y = vUv.y*.5 + .5, wide = mix(1., .34, y);
+            float left = (1. - abs(vUv.x)/wide)*smoothstep(0., .30, y)*(1.22 - y*.62) + (n - .55)*(.8 + y*1.9) - vK*.5, hot = clamp(left, 0., 1.);
+            a = smoothstep(.0, .4, left)*smoothstep(0., .15, vK)*(1. - smoothstep(.70, 1., y)); c = vCol.rgb*fire(hot*(.70 - vK*.25))*a; a *= .4;
           }
           else if (vShape > 4.5) { a = pow(1.-r, 2.2)*(1.-vK); c = vCol.rgb*a; a = 0.; }
           else if (vShape > 3.5) { a = (1.-abs(vUv.x))*smoothstep(-1., .8, vUv.y)*(1.-smoothstep(.8, 1., vUv.y))*(1.-vK*vK); c = vCol.rgb*a; a = 0.; }
@@ -119,13 +131,13 @@ export class Particles {
     (u.uSun!.value as THREE.Vector3).copy(SUN).transformDirection(cam.matrixWorldInverse);
   }
 
-  add(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape = 0): void {
-    if (this.free()) this.put(this.fight, x, y, z, vx, vy, vz, life, s0, s1, grav, r, g, b, additive, shape);
+  add(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape = 0, later = 0): void {
+    if (this.free()) this.put(this.fight, x, y, z, vx, vy, vz, life, s0, s1, grav, r, g, b, additive, shape, later);
   }
-  /** For what is nice to have, such as dust. It has a part of its own, so it never takes the place of an explosion, and thins out evenly as that part fills up. */
-  extra(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape = 0): void {
+  /** For what is nice to have, such as dust and flying earth. It has a part of its own, so it never takes the place of an explosion, and thins out evenly as that part fills up. */
+  extra(x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape = 0, later = 0): void {
     const used = (this.more.i - this.oldest + EXTRA) % EXTRA;
-    if (used < EXTRA - 1 && Math.random() < 2 - (2 * used) / EXTRA) this.put(this.more, x, y, z, vx, vy, vz, life, s0, s1, grav, r, g, b, additive, shape);
+    if (used < EXTRA - 1 && Math.random() < 2 - (2 * used) / EXTRA) this.put(this.more, x, y, z, vx, vy, vz, life, s0, s1, grav, r, g, b, additive, shape, later);
   }
   /** Steps over places where something is still alive: smoke lives much longer than sparks. @returns false if all places have been used since the last frame. */
   private free(): boolean {
@@ -136,24 +148,37 @@ export class Particles {
       f.i = (f.i + 1) % FIGHT;
     }
   }
-  private put(ring: { at: number; size: number; i: number }, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape: number): void {
+  private put(ring: { at: number; size: number; i: number }, x: number, y: number, z: number, vx: number, vy: number, vz: number, life: number, s0: number, s1: number, grav: number, r: number, g: number, b: number, additive: number, shape: number, later: number): void {
     const i = ring.at + ring.i;
-    this.a.setXYZW(i, x, y, z, this.uTime.value); this.b.setXYZW(i, vx, vy, vz, life);
+    this.a.setXYZW(i, x, y, z, this.uTime.value + later); this.b.setXYZW(i, vx, vy, vz, life);
     this.c.setXYZW(i, r, g, b, additive); this.d.setXYZW(i, s0, s1, grav, shape);
     ring.i = (ring.i + 1) % ring.size;
   }
 
-  /** `ground` is how high the land is there. */
-  muzzle(x: number, y: number, z: number, big: number, ground: number): void {
-    const s = 2 + big * 2.6;
+  /** A gun fires. ground: how high the land is there. way: which way the shot goes. cold: a beam, which makes light but no fire */
+  muzzle(x: number, y: number, z: number, big: number, ground: number, way?: Point, cold = false): void {
+    const s = 2 + big * 2.6, R = Math.random, low = y - ground;
+    if (cold) {
+      this.add(x, y, z, 0, 0, 0, 0.10, s * 0.8, s * 0.3, 0, 3.4, 5.6, 8.4, 1, 5);
+      if (low < 30) this.add(x, ground + 1, z, 0, 0, 0, 0.14, s * 3.2, s * 3.2, 0, 0.12, 0.22, 0.34, 1, 2);
+      return;
+    }
     this.add(x, y, z, 0, 0, 0, 0.09, s * 0.9, s * 0.4, 0, 9, 5.2, 1.9, 1, 5);
-    if (y - ground < 30) this.add(x, ground + 1, z, 0, 0, 0, 0.14, s * 3.6, s * 3.6, 0, 0.40, 0.24, 0.09, 1, 2);
-    if (big > 0.7) for (let i = 0; i < 2; i++) this.add(x, y, z, (Math.random() - 0.5) * 9, 3 + i * 2, (Math.random() - 0.5) * 9, 0.7 + Math.random() * 0.5, s * 0.3, s * 1.1, -0.8, 0.17, 0.165, 0.16, 0, 3);
+    if (low < 30) this.add(x, ground + 1, z, 0, 0, 0, 0.14, s * 3.6, s * 3.6, 0, 0.40, 0.24, 0.09, 1, 2);
+    if (way) {
+      const [a, b, c] = way, k = Math.hypot(a, c) || 1;
+      this.add(x, y, z, a, b, c, 0.12, s * 1.7, s * 2.6, 0, 1.2, 1, 0.9, 1, 7);
+      // the brake at the end of a big gun lets some of it out to the sides
+      if (big > 0.6) for (const side of [-1, 1]) this.add(x, y, z, (c / k) * side + a * 0.35, 0.1, (-a / k) * side + c * 0.35, 0.10, s * 0.9, s * 1.5, 0, 1.1, 0.95, 0.9, 1, 7);
+      if (big > 0.5) for (let i = 0, n = 2 + big * 2; i < n; i++) { const v = 8 + R() * 22; this.add(x + a * i, y + b * i, z + c * i, a * v + (R() - 0.5) * 7, b * v + 2 + R() * 3, c * v + (R() - 0.5) * 7, 0.6 + R() * 0.7, s * 0.25, s * (0.8 + R() * 0.5), -0.8, 0.17, 0.165, 0.16, 0, 3); }
+      // and blows dust off the ground under it
+      if (big > 0.6 && low < 14 && ground > 0) for (let i = 0; i < 6; i++) { const t = (i / 6) * 6.28 + R(), v = 9 + big * 9; this.extra(x + a * 2, ground + 0.8, z + c * 2, Math.sin(t) * v + a * v, 0.8 + R() * 2, Math.cos(t) * v + c * v, 0.6 + R() * 0.6, s * 0.3, s * (0.9 + R() * 0.5), -0.3, 0.16, 0.14, 0.105, 0, 3); }
+    }
   }
 
   /** `ground` is how high the land is there. */
   boom(x: number, y: number, z: number, big: number, ground: number): void {
-    const R = Math.random, s = big * 9;
+    const R = Math.random, s = big * 9, wet = ground < -0.6;
     this.add(x, y + s * 0.3, z, 0, 0, 0, 0.12 + big * 0.03, s * 1.1, s * 1.5, 0, 7, 4, 1.5, 1, 5);
     if (y - ground < s * 3) this.add(x, ground + 1, z, 0, 0, 0, 0.3 + big * 0.08, s * 3, s * 4, 0, 0.42, 0.21, 0.07, 1, 2); // lights up the ground
     if (big > 1) this.add(x, y + 1.5, z, 0, 0, 0, 0.35 + big * 0.1, s * 0.4, s * 4.2, 0, 0.10, 0.075, 0.05, 1, 1);
@@ -168,6 +193,45 @@ export class Particles {
     for (let i = 0, n = 2 + big * 3.5; i < n; i++) {
       const a = R() * 6.28, v = R() * s, g = 0.05 + R() * 0.08;
       this.add(x + Math.sin(a) * s * 0.3, y + 2, z + Math.cos(a) * s * 0.3, Math.sin(a) * v, s * (0.7 + R()), Math.cos(a) * v, 0.9 + R() * big * 0.9, s * 0.5, s * (1.4 + R()), -2, g, g * 0.95, g * 0.9, 0);
+    }
+    // what is large goes off again and again
+    if (big > 1.8) for (let i = 0, n = big * 1.6; i < n; i++) {
+      const a = R() * 6.28, d = R() * s * 0.7, px = x + Math.sin(a) * d, pz = z + Math.cos(a) * d, t = 0.10 + R() * 0.55, m = s * (0.22 + R() * 0.2);
+      this.add(px, y + 2, pz, 0, 0, 0, 0.12, m * 1.6, m * 2, 0, 6, 3.4, 1.3, 1, 5, t);
+      for (let k = 0; k < 4; k++) this.add(px, y + 1, pz, (R() - 0.5) * m * 4, m * (1.5 + R() * 2.5), (R() - 0.5) * m * 4, 0.35 + R() * 0.4, m * 0.5, m * (1 + R() * 0.5), 4, 1, 0.92 + R() * 0.16, 1, 1, 0, t);
+    }
+    if (big > 1) this.pieces(x, y, z, big, ground);
+    if (y - ground < 5 + big * 4) this.earth(x, ground, z, big, wet);
+  }
+
+  /** What a blast throws up from the ground: clods, jets of earth, and dust that rolls away from it. From a lake: spray. */
+  private earth(x: number, ground: number, z: number, big: number, wet: boolean): void {
+    const R = Math.random, s = 5 + big * 5.5, y = wet ? -0.5 : ground, tint = (k: number): Point => (wet ? [0.52 * k, 0.58 * k, 0.60 * k] : [0.105 * k, 0.080 * k, 0.054 * k]);
+    for (let i = 0, n = 5 + big * 9; i < n; i++) {
+      const a = R() * 6.28, v = R() * s * 1.7;
+      this.extra(x, y + 0.5, z, Math.sin(a) * v, s * (1.3 + R() * 2.7), Math.cos(a) * v, 0.7 + R() * 0.8, 0.30 + R() * 0.35 + big * 0.10, 0.25, 21, ...tint(0.5 + R() * 0.6), 0, 8);
+    }
+    for (let i = 0, n = 3 + big * 3; i < n; i++) {
+      const a = R() * 6.28, v = R() * s * 0.8;
+      this.extra(x, y + 0.5, z, Math.sin(a) * v, s * (1.2 + R() * 1.9), Math.cos(a) * v, 0.5 + R() * 0.5, s * 0.14, s * (0.34 + R() * 0.24), 10, ...tint(0.8 + R() * 0.5), 0);
+    }
+    if (big > 0.9) for (let i = 0, n = 7 + big * 4; i < n; i++) {
+      const a = ((i + R()) / n) * 6.28, v = s * (1.7 + R() * 0.9), k = 0.8 + R() * 0.4;
+      this.extra(x + Math.sin(a) * s * 0.4, y + 1, z + Math.cos(a) * s * 0.4, Math.sin(a) * v, 1 + R() * 2.5, Math.cos(a) * v, 0.9 + R(), s * 0.22, s * (0.6 + R() * 0.45), -0.3, ...(wet ? tint(0.7) : [0.16 * k, 0.14 * k, 0.105 * k] as const), 0, 3);
+    }
+  }
+
+  /** Burning pieces that fly far out, each with smoke behind it. */
+  private pieces(x: number, y: number, z: number, big: number, ground: number): void {
+    const R = Math.random, G = 15;
+    for (let i = 0, n = Math.min(9, 1.5 + big * 1.7); i < n; i++) {
+      const a = R() * 6.28, v = (1.5 + R() * 1.9) * (9 + big * 6), vx = Math.sin(a) * v, vz = Math.cos(a) * v, vy = (1.4 + R() * 1.2) * (10 + big * 6), life = 0.9 + R() * 0.7;
+      this.add(x, y + 1, z, vx, vy, vz, life, 0.8 + big * 0.12, 0.5, G, 5, 2, 0.5, 1, 4);
+      for (let k = 1; k < 9; k++) {
+        const t = (k * life) / 9, d = (1 - Math.exp(-2.2 * t)) / 2.2, h = y + 1 + vy * d - G * t * t, g = 0.05 + R() * 0.03; // the way the shader moves it
+        if (h < ground) break;
+        this.extra(x + vx * d, h, z + vz * d, vx * 0.05, 1.5, vz * 0.05, 0.5 + R() * 0.6, 0.7 + big * 0.12, (1.6 + big * 0.5) * (0.7 + R() * 0.6), -0.4, g, g * 0.96, g * 0.92, 0, 0, t);
+      }
     }
   }
 
