@@ -3,7 +3,7 @@ import { SkirmishAI } from "../src/ai/skirmish.ts";
 import { CELL, COLS, DEFS, WORLD } from "../src/sim/defs.ts";
 import { generateMap, heightAt } from "../src/sim/map.ts";
 import { Nav } from "../src/sim/nav.ts";
-import { Sim, type Order, type Unit } from "../src/sim/sim.ts";
+import { Sim, type Command, type Order, type Unit } from "../src/sim/sim.ts";
 
 const duel = (seed = 7) => new Sim(seed, [{ name: "A" }, { name: "B" }]);
 const run = (s: Sim, n: number) => { for (let i = 0; i < n; i++) s.step(); };
@@ -165,7 +165,8 @@ describe("war", () => {
     expect(b.dead).toBe(true);
     expect(s.players[0]!.energy).toBeLessThan(600);
     expect(s.over).toEqual({ winner: 0 });
-    expect(s.issue(1, { c: "stop", units: [1] })).toContain("over");
+    const all: Command[] = [{ c: "stop", units: [1] }, { c: "produce", factory: 1, def: "tank", count: 1 }, { c: "rally", factory: 1, x: 500, z: 500 }, { c: "repeat", factory: 1, on: true }, { c: "order", units: [1], order: { t: "move", x: 500, z: 500 } }];
+    for (const cmd of all) expect(s.issue(1, cmd)).toContain("over");
   });
 
   test("a big group arrives and spreads out", () => {
@@ -241,6 +242,23 @@ describe("whole matches", () => {
     clear();
     give([t, t, e], { t: "move", ...to }, true);
     expect([t.orders.length, e.orders.length]).toEqual([1, 1]);
+  });
+
+  test("a builder helps with what the one it guards or repairs has going", () => {
+    for (const t of ["guard", "repair"] as const) for (const what of ["site", "damaged", "factory", "builder at a site", "builder at a factory", "nothing"] as const) {
+      const s = duel(), b = boss(s), put = (id: "engineer" | "tank", dx: number) => { const q = free(s, b.x + dx, b.z + 90); return s.spawn(id, 0, q.x, q.z, 1); };
+      for (const p of s.players) Object.assign(p, { metal: 1e6, energy: 1e6 });
+      const at = s.findPlacement("land_factory", b.x + 60, b.z + 170)!, f = s.spawn("land_factory", 0, at.x, at.z, 1), e = put("engineer", 0), other = put("engineer", 30);
+      s.nav.setOccupied((f.cells = s["footprint"]("land_factory", at.x, at.z)!), f.id);
+      if (what.includes("site")) { f.progress = 0.01; f.hp = 10; }
+      if (what === "damaged") f.hp = 10;
+      if (what.includes("factory")) expect(s.issue(0, { c: "produce", factory: f.id, def: "tank", count: 1 })).toBeNull();
+      if (what.includes("builder")) s.issue(0, { c: "order", units: [other.id], order: { t: "guard", target: f.id } });
+      const kind = what.includes("site") ? "site" : what.includes("factory") ? "factory" : "repair", target = what.includes("builder") ? other : f;
+      expect(s.issue(0, { c: "order", units: [e.id], order: { t, target: target.id } })).toBeNull();
+      const works = until(s, () => !!e.job, 60);
+      expect([t, what, works && { ...e.job }]).toEqual([t, what, what === "nothing" ? false : { kind, id: f.id }]);
+    }
   });
 
   test("only three flow fields are brought up to date in one step", () => {

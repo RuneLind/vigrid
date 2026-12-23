@@ -1,8 +1,12 @@
 import { CELL, COLS, DEFS, type DefId } from "../sim/defs.ts";
 import { Nav } from "../sim/nav.ts";
-import { MAX_ORDERS, REACH, type Order, type Sim, type Unit } from "../sim/sim.ts";
+import { MAX_ORDERS, REACH, backOff, type Order, type Sim, type Unit } from "../sim/sim.ts";
 
 type Spot = { x: number; z: number };
+/** What the player knows of the thing an order is about. */
+type Known = Spot & { r: number; detected: boolean };
+/** Where a unit goes for it, and how near. `clear`: only until it is this far from there. */
+type Aim = { to: Spot; reach: number; clear?: { at: Spot; d: number } };
 type Walk = Extract<Order, { t: "move" | "attackMove" | "patrol" }>;
 /** The way from one stop to the next. */
 export interface Leg {
@@ -22,8 +26,6 @@ export interface Plan { legs: Leg[]; stops: Stop[] }
 const STEP = 8;
 /** Units closer together than this set off as one group. */
 const CLUMP = 72;
-/** A new patrol starts where the unit is at the click. The preview moves that place only when the unit has come this far, or every step would need new ways. */
-const DRIFT = 24;
 /** A unit rolls on a little after it has come within reach. */
 const BRAKE = 3;
 /** No more than this many legs at once. More is a tangle, and takes time to draw. */
@@ -31,7 +33,6 @@ const MAX_LEGS = 160;
 /** Radius of something that is only a dot on the radar: that of a tank, whatever it is. */
 const DOT = DEFS.tank.radius;
 const NONE: Plan = { legs: [], stops: [] };
-const goal = (q: Walk): Spot => ({ x: q.fx ?? q.x, z: q.fz ?? q.z });
 const d2 = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.z - b.z);
 
 /** Split into clumps. Two of them within `gap` of each other always share one. */
@@ -78,8 +79,6 @@ export class Routes {
   private ways = new Map<string, { pts: number[]; ok: boolean; version: number; used: number }>();
   /** the last way drawn in each place, shown until its replacement is ready */
   private shown = new Map<string, { pts: number[]; ok: boolean }>();
-  /** where a first patrol would start, per unit */
-  private starts = new Map<number, Spot>();
   private calls = 0;
 
   constructor(private sim: Sim) { this.nav = new Nav(sim.map.blocked); }
@@ -102,15 +101,15 @@ export class Routes {
       const share = sim.share(viewer, mobile, o, true, []); // no slots: the band leads to the middle of the group
       if (typeof share === "string") continue;
       const dot = "target" in o && this.dot(viewer, o.target); // what it is decides if they can hit it, and the player does not know that
-      for (const { u, orders, more } of share) { const c = chains.get(u)!; if (c.length < MAX_ORDERS || o.t === "patrol") c.push(...(dot ? orders.map((q) => (q.t === "attackMove" ? o : q)) : o.t === "patrol" && !more && orders.length > 1 ? [this.start(u), ...orders.slice(1)] : orders)); }
+      for (const { u, orders } of share) { const c = chains.get(u)!; if (c.length < MAX_ORDERS || o.t === "patrol") c.push(...(dot ? orders.map((q) => (q.t === "attackMove" ? o : q)) : orders)); }
     }
 
     /** One leg from a place to a stop, unless another group already drew the same. Returns where it ends. */
-    const go = (us: Unit[], from: Spot, k: number, to: Spot, reach: number, t: Order["t"], isNext: boolean, air: boolean): { end: Spot; ok: boolean } => {
+    const go = (us: Unit[], from: Spot, k: number, to: Spot, reach: number, t: Order["t"], isNext: boolean, air: boolean, clear?: Aim["clear"]): { end: Spot; ok: boolean } => {
       const stop = Math.max(0, reach - BRAKE), key = `${air ? "a" : "g"}${Math.round(from.x)},${Math.round(from.z)}>${Math.round(to.x)},${Math.round(to.z)}|${Math.round(reach)}`, place = `${us[0]!.id}/${k}/${t}`;
       let w = this.ways.get(key);
       if (!w || (w.version !== this.nav.version && !air)) {
-        if (performance.now() < until || !legs.length) this.ways.set(key, (w = { ...(d2(from, to) <= reach ? { pts: [from.x, from.z, from.x, from.z], ok: true } : air ? straight(from, to, stop) : this.drive(from, to, stop)), version: this.nav.version, used: 0 }));
+        if (performance.now() < until || !legs.length) this.ways.set(key, (w = { ...(d2(from, to) <= reach ? { pts: [from.x, from.z, from.x, from.z], ok: true } : air ? straight(from, to, stop) : this.drive(from, to, stop, clear)), version: this.nav.version, used: 0 }));
       }
       if (w) w.used = this.calls;
       const show = w ?? this.shown.get(place);
@@ -128,13 +127,15 @@ export class Routes {
       if (same) same.ok &&= s.ok; else { marked.set(key, s); stops.push(s); }
     };
 
+    /** the first stop of a patrol, as drawn */
+    const home = new Map<Unit, Spot>();
     // everybody's first stop, then everybody's second: when it gets too much, only the far end is missing
     const todo: { us: Unit[]; from: Spot; k: number; air: boolean }[] = [], follow = (us: Unit[], from: Spot, k: number, air: boolean) => { todo.push({ us, from, k, air }); };
     const visit = ({ us, from, k, air }: (typeof todo)[number]): void => {
       const parts = new Map<string, Unit[]>();
-      // a patrol starts over after its last stop
-      const ends = k > 1 ? us.filter((u) => chains.get(u)!.length === k && chains.get(u)!.some((q) => q.t === "patrol")) : [], back = (u: Unit) => goal(chains.get(u)!.find((q): q is Walk => q.t === "patrol")!);
-      if (ends.length) for (const c of clumps(ends, back, 48)) go(c, from, k, middle(c, back), 0, "patrol", k > c[0]!.orders.length, air);
+      // a patrol starts over after its last stop; those who have come here together also began it together
+      const ends = us.filter((u) => chains.get(u)!.length === k), back = k > 1 && ends.length && home.get(ends[0]!);
+      if (back) go(ends, from, k, back, 0, "patrol", k > ends[0]!.orders.length, air);
       for (const u of us) {
         const o = chains.get(u)![k];
         if (!o) continue;
@@ -144,26 +145,29 @@ export class Routes {
       for (const part of parts.values()) {
         const o = chains.get(part[0]!)![k]!, isNext = part[0]!.def.cls !== "building" && k >= part[0]!.orders.length, s = { n: part[0]!.def.cls === "building" ? 0 : k + 1, t: o.t, next: isNext, begun: false };
         if ("target" in o || o.t === "build") {
-          const at = "target" in o ? this.find(viewer, o) : { x: o.x, z: o.z };
+          const at = "target" in o ? this.find(viewer, o) : { x: o.x, z: o.z, r: DEFS[o.def].radius, detected: true };
           if (!at) { follow(part, from, k + 1, air); continue; }
-          const aims = new Map<string, { to: Spot; us: { u: Unit; reach: number }[] }>();
-          for (const u of part) { const { x, z, reach } = this.aim(viewer, u, o), id = `${x},${z}`, a = aims.get(id); if (a) a.us.push({ u, reach }); else aims.set(id, { to: { x, z }, us: [{ u, reach }] }); }
+          const aims = new Map<Spot, (Aim & { u: Unit })[]>(), idle: Unit[] = [];
+          for (const u of part) { const aim = this.aim(u, o, at, k ? from : u); if (!aim) { idle.push(u); continue; } const a = aims.get(aim.to); if (a) a.push({ u, ...aim }); else aims.set(aim.to, [{ u, ...aim }]); }
+          if (idle.length) follow(idle, from, k + 1, air);
+          if (!aims.size) continue;
           let ok = false, stand: Spot | undefined;
-          for (const { to, us: all } of aims.values()) {
+          for (const [to, all] of aims) {
             // those who can do it from where they are stay there, and the one that must go closest shows the way for the rest
-            const go1 = all.filter(({ u, reach }) => d2(k ? from : u, to) > reach), stay = all.length - go1.length, start = go1.length && !k ? middle(go1, (g) => g.u) : from;
-            const leg = go((go1.length ? go1 : all).map((g) => g.u), start, k, to, go1.length ? Math.min(...go1.map((g) => g.reach)) : Infinity, o.t, isNext, air), end = leg.ok ? leg.end : start;
-            if (leg.ok) stand = leg.end; else if (stay) stand ??= from;
-            ok ||= leg.ok || stay > 0;
-            if (stay && d2(from, end) > CLUMP) { follow(all.filter((g) => !go1.includes(g)).map((g) => g.u), from, k + 1, air); follow(go1.map((g) => g.u), end, k + 1, air); }
+            const go1 = all.filter(({ u, reach }) => d2(k ? from : u, to) > reach), stay = all.filter((g) => !go1.includes(g)), start = go1.length && !k ? middle(go1, (g) => g.u) : from;
+            const leg = go((go1.length ? go1 : all).map((g) => g.u), start, k, to, go1.length ? Math.min(...go1.map((g) => g.reach)) : Infinity, o.t, isNext, air, all[0]!.clear), end = leg.ok ? leg.end : start;
+            if (leg.ok) stand = leg.end; else if (stay.length) stand ??= k ? from : middle(stay, (g) => g.u);
+            ok ||= leg.ok || stay.length > 0;
+            if (stay.length && d2(from, end) > CLUMP) { follow(stay.map((g) => g.u), from, k + 1, air); follow(go1.map((g) => g.u), end, k + 1, air); }
             else follow(all.map((g) => g.u), end, k + 1, air);
           }
           mark({ ...s, x: at.x, z: at.z, ok, stand, def: o.t === "build" ? o.def : undefined, begun: o.t === "build" && sim.units.some((v) => !v.dead && v.owner === viewer && v.def.id === o.def && d2(v, o) < 2) });
         } else {
-          const to = (u: Unit) => goal(chains.get(u)![k] as Walk);
+          const to = (u: Unit) => { const q = chains.get(u)![k] as Walk; return { x: q.fx ?? q.x, z: q.fz ?? q.z }; };
           for (const c of clumps(part, to, 48)) {
             const leg = go(c, from, k, middle(c, to), 0, o.t, isNext, air);
             mark({ ...s, ...leg.end, ok: leg.ok });
+            if (o.t === "patrol") for (const u of c) if (!home.has(u)) home.set(u, leg.end);
             follow(c, leg.ok ? leg.end : from, k + 1, air);
           }
         }
@@ -177,12 +181,6 @@ export class Routes {
     if (this.ways.size > 500) for (const [k, w] of this.ways) if (w.used < this.calls - 60) this.ways.delete(k);
     if (this.shown.size > 500) this.shown.clear();
     return { legs, stops };
-  }
-
-  private start(u: Unit): Walk {
-    let p = this.starts.get(u.id);
-    if (!p || !u.orders.length || d2(p, u) > DRIFT) this.starts.set(u.id, (p = { x: u.x, z: u.z }));
-    return { t: "patrol", ...p };
   }
 
   /** Bring the buildings up to date with what this player knows. */
@@ -202,7 +200,7 @@ export class Routes {
   }
 
   /** Where the player believes the target of an order is, and how big. It may be gone by now, and the player must not learn that here. */
-  private find(viewer: number, o: Extract<Order, { target: number }>): (Spot & { r: number; detected: boolean }) | undefined {
+  private find(viewer: number, o: Extract<Order, { target: number }>): Known | undefined {
     const { sim } = this;
     if (o.t === "reclaim") { const w = sim.wrecks.get(o.target); return w && { x: w.x, z: w.z, r: w.def.radius, detected: true }; }
     const v = sim.get(o.target), g = sim.players[viewer]!.ghosts.get(o.target);
@@ -213,27 +211,30 @@ export class Routes {
   /** Is all the player knows of it a dot on the radar? */
   private dot(viewer: number, id: number): boolean { const v = this.sim.get(id); return !!v && !this.sim.sees(viewer, v) && !this.sim.players[viewer]!.ghosts.has(id); }
 
-  /** Where one unit goes for an order on something, and how near. */
-  private aim(viewer: number, u: Unit, o: Extract<Order, { target: number } | { t: "build" }>): Spot & { reach: number } {
-    if (o.t === "build") return { x: o.x, z: o.z, reach: REACH.build(u, DEFS[o.def].radius) };
-    const { x, z, r, detected } = this.find(viewer, o)!;
+  /** Where one unit goes from `p` for an order on something, and how near. Nothing if the match drops the order at once. */
+  private aim(u: Unit, o: Extract<Order, { target: number } | { t: "build" }>, at: Known, p: Spot): Aim | null {
+    const d = d2(p, at);
     switch (o.t) {
+      case "build": return { to: at, reach: REACH.build(u, at.r) };
       case "attack": {
-        if (u.def.cls === "air") return { x, z, reach: 0 };
-        const near = REACH.attack(u, r), look = REACH.look(u);
-        return { x, z, reach: detected ? near : Math.max(look, Math.min(near, u.def.vision)) };
+        if (u.def.cls === "air") return { to: at, reach: 0 };
+        const near = REACH.attack(u, at.r), least = REACH.tooNear(u);
+        if (d < least) return { to: backOff(p, at), reach: 0, clear: { at, d: least } };
+        return { to: at, reach: at.detected ? near : Math.max(REACH.look(u), Math.min(near, u.def.vision)) };
       }
-      case "overcharge": return { x, z, reach: REACH.overcharge(r) };
-      case "reclaim": return { x, z, reach: REACH.reclaim(u) };
+      case "overcharge": return at.detected || d < u.def.vision ? { to: at, reach: REACH.overcharge(at.r) } : null;
+      case "reclaim": return { to: at, reach: REACH.reclaim(u) };
       case "guard": case "repair": {
-        const v = this.sim.get(o.target)!, on = u.def.build && (this.sim.need(v)?.on ?? (o.t === "repair" ? v : undefined));
-        return on ? { x: on.x, z: on.z, reach: REACH.help(u, on.def.radius) } : { x, z, reach: REACH.guard(r) };
+        const v = this.sim.get(o.target)!, need = u.def.build && this.sim.need(v);
+        if (need) return { to: need.on, reach: REACH.help(u, need.on.def.radius) };
+        if (o.t === "guard") return { to: at, reach: REACH.guard(at.r) };
+        return v.def.build ? { to: at, reach: REACH.help(u, at.r) } : null; // a builder may get something to do later on
       }
     }
   }
 
   /** The same choices as `Sim.steer`, a few units at a time, but strict about corners. */
-  private drive(from: Spot, to: Spot, stop: number): { pts: number[]; ok: boolean } {
+  private drive(from: Spot, to: Spot, stop: number, clear?: Aim["clear"]): { pts: number[]; ok: boolean } {
     const { nav } = this;
     let p = { x: from.x, z: from.z };
     const pts = [p.x, p.z], step = (q: Spot, max = STEP) => { const d = d2(p, q), k = d > max ? max / d : 1; p = { x: p.x + (q.x - p.x) * k, z: p.z + (q.z - p.z) * k }; pts.push(p.x, p.z); };
@@ -244,7 +245,7 @@ export class Routes {
     if (!f || !nav.reachable(f, p.x, p.z)) return { ...straight(from, to, 0), ok: false };
     for (let n = 0; n < 3000; n++) {
       const d = d2(p, to);
-      if (d <= stop + 0.01) break;
+      if (d <= stop + 0.01 || (clear && d2(p, clear.at) >= clear.d)) break;
       if (d < 300 && this.sees(p, to)) { step(to, Math.min(STEP, d - stop)); continue; }
       const here = Nav.cell(p.x, p.z);
       let i = here, best = here;

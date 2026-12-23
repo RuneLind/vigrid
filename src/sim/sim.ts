@@ -68,13 +68,14 @@ export const angleDiff = (a: number, b: number) => {
   return d;
 };
 const turnTo = (a: number, b: number, max: number) => a + Math.max(-max, Math.min(max, angleDiff(a, b)));
-/** Distance to a unit counts from its body, not its centre. */
 /**
  * How near the middle of something a unit must come to do its work there: it halts as soon as it is.
  * `r` is the radius of the thing. The match and the route preview both go by these.
  */
 export const REACH = {
   attack: (u: Unit, r: number) => u.def.weapon!.range * 0.92 + r * 0.7,
+  /** closer than this to the middle and it backs off, towards `backOff`, until it is not */
+  tooNear: (u: Unit) => u.def.weapon!.minRange ?? 0,
   /** a building that is only remembered: closer, unless it comes into sight on the way */
   look: (u: Unit) => u.def.weapon!.range * 0.8,
   overcharge: (r: number) => OVERCHARGE.range + r * 0.7,
@@ -84,6 +85,12 @@ export const REACH = {
   help: (u: Unit, r: number) => u.def.build!.range + r * 0.7,
   guard: (r: number) => r + 48,
 };
+/** A place straight away from something, for whoever stands too near to it. */
+export function backOff(p: { x: number; z: number }, v: { x: number; z: number }): { x: number; z: number } {
+  const a = Math.atan2(p.x - v.x, p.z - v.z);
+  return { x: clampW(p.x + Math.sin(a) * 60), z: clampW(p.z + Math.cos(a) * 60) };
+}
+/** Distance to a unit counts from its body, not its centre. */
 const gap = (u: { x: number; z: number }, v: Unit) => dist(u.x - v.x, u.z - v.z) - v.def.radius * 0.7;
 
 /** Orders a unit can hold. */
@@ -668,9 +675,9 @@ export class Sim {
     const w = u.def.weapon!;
     if (u.def.cls === "air") return this.go(u, v.x, v.z, 0);
     if (dist(u.x - v.x, u.z - v.z) > REACH.attack(u, v.def.radius)) this.go(u, v.x, v.z, w.range * 0.85 + v.def.radius * 0.7);
-    else if (w.minRange && dist(u.x - v.x, u.z - v.z) < w.minRange) {
-      const a = Math.atan2(u.x - v.x, u.z - v.z);
-      this.go(u, clampW(u.x + Math.sin(a) * 60), clampW(u.z + Math.cos(a) * 60), 4);
+    else if (dist(u.x - v.x, u.z - v.z) < REACH.tooNear(u)) {
+      const to = backOff(u, v);
+      this.go(u, to.x, to.z, 4);
     } else u.hasGoal = false;
   }
 
