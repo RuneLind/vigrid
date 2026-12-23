@@ -7,7 +7,7 @@ import { Beams, Particles } from "./fx.ts";
 import { ICON_BLIP, ICON_SPOT, ICON_WRECK, Sprites, iconIndex, iconSize } from "./icons.ts";
 import { model } from "./models.ts";
 import { Routes, type Plan } from "./routes.ts";
-import { inSight } from "./sight.ts";
+import { building, inSight } from "./sight.ts";
 import { Terrain, shared } from "./terrain.ts";
 
 export const TEAM = ["#3fa9dc", "#ee6234"];
@@ -336,7 +336,7 @@ export class Scene3D {
       this.part(md.id, "body")!.put(o.matrix, col, pr, 0, md.height, 0);
       const mt = this.part(md.id, "turret");
       if (mt) { this.m2.makeTranslation(0, model(md.id).ty ?? 0, 0).premultiply(o.matrix); mt.put(this.m2, col, Math.max(0, pr * 2 - 1), 0, md.height, 0); }
-      if (this.sim.players[u.owner]!.eff > 0.02 && this.cam.dist < 700) for (const s of [-1, 1]) {
+      if (building(this.sim, u) && this.cam.dist < 700) for (const s of [-1, 1]) {
         const a = this.time * 3 + s;
         this.beams.put(x + s * d.radius * 0.6, y + 20, z + Math.sin(a) * 16, x + Math.sin(a * 1.7) * md.radius * 0.6, y + 6 + pr * md.height, z + 6 + Math.cos(a * 1.3) * md.radius * 0.6, 0.5, NANO, 0.55);
       }

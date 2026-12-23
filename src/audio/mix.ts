@@ -1,6 +1,6 @@
 import { DEFS, type WeaponKind } from "../sim/defs.ts";
 import type { Fx, News, Sim } from "../sim/sim.ts";
-import { inSight } from "../render/sight.ts";
+import { building, inSight } from "../render/sight.ts";
 
 export type SoundId =
   | "zap" | "lance" | "cannon" | "howitzer" | "rocket" | "bombs" | "overcharge"
@@ -90,7 +90,7 @@ export function listen(sim: Sim, viewer: number, ear: Ear, random: () => number)
   return out;
 }
 
-/** Below this many seconds, shots of one kind on one side of the screen count as one. Matters when the match runs at 4x. */
+/** Shots of one kind on one side of the screen, less than this many seconds after the last ones, are left out. Matters when the match runs at 4x. */
 const TOGETHER = 0.06;
 /** Leaves out what an earlier frame has just played. `last` remembers when that was. */
 export function fresh(cues: Cue[], last: Map<string, number>, now: number): Cue[] {
@@ -142,7 +142,7 @@ export class Voices {
 export function workshop(sim: Sim, viewer: number, ear: Ear): { gain: number; pan: number; far: number } {
   let sum = 0, pan = 0, near = Infinity;
   for (const u of sim.units) {
-    if (u.dead || (!u.job && !(u.making && u.def.cls === "building")) || !inSight(sim, viewer, u.x, u.z, u.owner)) continue;
+    if (u.dead || (!u.job && !building(sim, u)) || !inSight(sim, viewer, u.x, u.z, u.owner)) continue;
     const d = Math.hypot(u.x - ear.x, u.z - ear.z, ear.dist), g = falloff(d) ** 1.5;
     sum += g * g; pan += clamp((u.x - ear.x) / ear.wide, -1, 1) * g * g; near = Math.min(near, d);
   }

@@ -102,7 +102,7 @@ export class Sound {
     if (c.currentTime - this.humAt > 0.15 || !running) { this.humAt = c.currentTime; this.work(running ? workshop(sim, viewer, ear) : { gain: 0, pan: 0, far: 0 }); }
   }
 
-  /** Between two matches: nothing goes on from the old one, and the new one starts at tick 0. */
+  /** Between two matches: nothing goes on from the old one but its echo, and the new one starts at tick 0. */
   reset(): void {
     for (const p of this.playing) this.fade(p);
     this.playing.clear(); this.last.clear();

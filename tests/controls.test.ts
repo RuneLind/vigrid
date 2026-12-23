@@ -389,7 +389,15 @@ describe("what one hears", () => {
     expect(says(-1)).toEqual([["select"], [4]]);
     expect(says(99)).toEqual([["select"], [99]]);
     expect(says(1)).toEqual([["refused"], [99]]);
-    plant.queue = []; plant.making = { def: "tank", progress: 0.5 };
+    const other = s.spawn("land_factory", 0, b.x + 160, b.z, 1);
+    h.c.select([plant.id, other.id]);
+    expect([says(1), other.queue.map((q) => q.n)]).toEqual([[["select"], [99]], [1]]); // one of two is enough
+    other.queue = [{ def: "tank", n: 99 }]; plant.queue = [];
+    expect(says(1)).toEqual([["select"], [1]]);
+    h.c.select([plant.id]);
+    plant.queue = []; plant.making = { def: "scout", progress: 0.5 };
+    expect(says(-1)).toEqual([["refused"], []]); // it is making something else
+    plant.making = { def: "tank", progress: 0.5 };
     expect(says(-1)).toEqual([["select"], []]); // the one being made is called off
     expect(plant.making).toBeNull();
     s.over = { winner: 0 } as never;
