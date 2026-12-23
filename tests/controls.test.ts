@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Scene3D } from "../src/render/scene.ts";
 import { DEFS, type DefId } from "../src/sim/defs.ts";
 import { Nav } from "../src/sim/nav.ts";
-import { Sim, type Unit } from "../src/sim/sim.ts";
+import { MAX_ORDERS, Sim, type Unit } from "../src/sim/sim.ts";
 
 /** Something to listen to and shout at, instead of a browser. */
 const target = () => { const on: Record<string, ((e: unknown) => void)[]> = {}; return { addEventListener: (t: string, f: (e: unknown) => void) => { (on[t] ??= []).push(f); }, emit: (t: string, e: object = {}) => on[t]?.forEach((f) => f(e)), focus() {}, setPointerCapture() {} }; };
@@ -282,7 +282,7 @@ describe("what one hears", () => {
     h.click(good);
     expect(h.heard()).toEqual(["place"]);
     h.click(taken);
-    expect([e.orders.at(-1)!.t, h.heard()]).toEqual(["move", ["order"]]);
+    expect([e.orders.at(-1)!.t, h.heard()]).toEqual(["move", ["place"]]); // the same sound as for a free one: the ear must not find it
     // a line, and what a mode finds and does not find
     h.draw([0, 1, 2, 3].map((i) => ({ x: g.x + i * 20, z: g.z })), {});
     h.drop({ x: g.x + 60, z: g.z });
@@ -308,5 +308,60 @@ describe("what one hears", () => {
     h.heard();
     h.click(g);
     expect(h.heard()).toEqual(["refused"]);
+  });
+
+  test("an order that nobody takes is refused", async () => {
+    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e]), ground = Nav.center(s.nav.nearestFree(b.x + 80, b.z + 90));
+    h.heard();
+    for (const mode of ["guard", "repair"] as const) { h.c.setMode(mode); h.tap(e); expect([mode, h.heard(), e.orders]).toEqual([mode, ["refused"], []]); }
+    // with somebody else along, that one takes it
+    h.c.select([e.id, b.id]); h.c.setMode("guard"); h.heard(); h.tap(e);
+    expect([h.heard(), b.orders.length]).toEqual([["order"], 1]);
+    // one place left in the queue, and then none
+    h.c.select([e.id]); h.heard();
+    e.orders = Array.from({ length: MAX_ORDERS - 1 }, () => ({ t: "move" as const, ...ground }));
+    h.click(ground); h.click(ground);
+    expect([h.heard(), e.orders.length]).toEqual([["order", "refused"], MAX_ORDERS]);
+    h.c.select([e.id, b.id]); h.heard(); b.orders = e.orders.slice();
+    h.draw([0, 1, 2, 3].map((i) => ({ x: ground.x + i * 20, z: ground.z })), {}); h.drop({ x: ground.x + 60, z: ground.z });
+    expect(h.heard()).toEqual(["refused"]);
+    // a builder with a full queue: the tank beside it is not sent off instead, as it is when the match refuses to build
+    const tank = s.spawn("tank", 0, b.x + 40, b.z + 40, 1), [free, taken] = s.map.spots.filter((q) => !s.players.some((_, i) => s.sees(i, { owner: -1, x: q.x, z: q.z }))) as [typeof s.map.spots[0], typeof s.map.spots[0]];
+    s.players[0]!.explored.fill(1);
+    mex(s, 1, taken);
+    h.c.select([e.id, tank.id]); h.heard(); h.click(free);
+    expect([h.heard(), tank.orders]).toEqual([["refused"], []]);
+    h.click(taken); h.click(taken);
+    expect([h.heard(), tank.orders.map((o) => o.t)]).toEqual([["place", "place"], ["move", "move"]]);
+    // selecting nothing is silent
+    h.c.select([]); expect(h.heard()).toEqual([]);
+    // the units are gone, and the mode is still on
+    h.c.setMode("patrol"); h.c.overlay.selected.clear(); h.tap(ground);
+    expect(h.heard()).toEqual(["refused"]);
+  });
+
+  test("one click is one sound, however many answer", async () => {
+    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e]), ground = Nav.center(s.nav.nearestFree(b.x + 80, b.z + 90)), plants = [-1, 1].map((i) => s.spawn("land_factory", 0, b.x - 120, b.z + 60 * i, 1)), foe = s.spawn("tank", 1, b.x + 100, b.z, 1);
+    const free = s.map.spots.find((q) => !s.players.some((_, i) => s.sees(i, { owner: -1, x: q.x, z: q.z })))!;
+    s.step();
+    const all = () => { h.c.select([e.id, ...plants.map((f) => f.id)]); h.heard(); };
+    s.players[0]!.explored.fill(1);
+    all(); h.click(ground); expect(h.heard()).toEqual(["order"]);
+    all(); h.click(free); expect([h.heard(), plants.map((f) => f.rally && Math.round(f.rally.x))]).toEqual([["place"], plants.map(() => Math.round(free.x))]);
+    all(); h.click(foe); expect(h.heard()).toEqual(["refused"]); // an engineer cannot attack, and that counts for more than the rally point
+    h.c.select(plants.map((f) => f.id)); h.heard();
+    h.click(ground); expect(h.heard()).toEqual(["order"]);
+    h.c.queueUnit("tank", 1); expect([h.heard(), plants.map((f) => f.queue.length)]).toEqual([["select"], [1, 1]]);
+    // a building placed with Shift held
+    const site = [...Array(400).keys()].map((i) => s.snap("solar", b.x - 300 + (i % 20) * 30, b.z - 300 + Math.floor(i / 20) * 30)).find((q) => s.canPlace("solar", q.x, q.z))!;
+    for (const [orders, added, ids] of [[0, 1, ["place"]], [MAX_ORDERS, 0, ["refused"]]] as const) {
+      h.c.select([e.id]); e.orders = Array.from({ length: orders }, () => ({ t: "move" as const, ...ground })); h.c.startPlace("solar"); h.heard();
+      h.over(site); h.tap(site, { shiftKey: true });
+      expect([orders, e.orders.length - orders, h.heard()]).toEqual([orders, added, [...ids]]);
+    }
+    // and one that does not fit
+    h.c.select([e.id]); e.orders = []; h.c.startPlace("solar"); h.heard();
+    h.over(plants[0]!); h.tap(plants[0]!);
+    expect([e.orders, h.heard()]).toEqual([[], ["refused"]]);
   });
 });

@@ -188,25 +188,26 @@ export class Controls {
 
   // ------------------------------------------------------------------- orders
 
-  /** @param instead what to do if the match does not take the order */
-  private issue(order: Order, queue: boolean, slots?: { x: number; z: number }[], instead?: Order): void {
-    const units = this.selection.filter((u) => u.owner === this.me && u.def.cls !== "building").map((u) => u.id);
-    if (!units.length) return;
-    const give = (o: Order) => this.sim.issue(this.me, { c: "order", units, order: o, queue, slots });
-    let no = give(order);
-    if (no && instead) no = give(order = instead);
-    this.answer(no, order.t === "build" ? "place" : "order");
+  /**
+   * Gives the selected units an order. Returns how many took it, or null if the match refuses it.
+   * Nobody takes one that comes down to nothing: a unit told to guard itself, a full queue.
+   */
+  private issue(order: Order, queue: boolean, slots?: { x: number; z: number }[]): number | null {
+    const us = this.liners(), to = this.sim.share(this.me, us, order, queue, slots);
+    if (this.sim.issue(this.me, { c: "order", units: us.map((u) => u.id), order, queue, slots }) || typeof to === "string") return null;
+    return to.filter((q) => q.orders.length > 0).length;
   }
 
-  /** Lets the player hear if an order was taken. */
-  private answer(error: string | null, ok: SoundId): void { this.hooks.sound(error ? "refused" : ok); }
+  /** Lets the player hear if an order was taken: one sound for each click or key. */
+  private answer(taken: number | boolean | null, ok: SoundId = "order"): void { this.hooks.sound(taken ? ok : "refused"); }
 
   private context(px: number, py: number, queue: boolean): void {
     const o = this.orderAt(px, py), w = this.scene.cam.pick(px, py);
     if (this.me < 0) return;
-    for (const f of this.selection) if (f.owner === this.me && f.def.cls === "building" && f.def.build) this.answer(this.sim.issue(this.me, { c: "rally", factory: f.id, x: w.x, z: w.z }), "order");
-    // an extractor that cannot go here after all, because of something out of sight: go and look
-    if (o) this.issue(o, queue, undefined, o.t === "build" ? { t: "move", x: w.x, z: w.z } : undefined);
+    const rallied = this.selection.filter((f) => f.owner === this.me && f.def.cls === "building" && f.def.build).map((f) => !this.sim.issue(this.me, { c: "rally", factory: f.id, x: w.x, z: w.z }));
+    // an extractor that cannot go here after all, because of something out of sight: go and look, and let it sound the same
+    if (o && this.liners().length) this.answer(this.issue(o, queue) ?? (o.t === "build" && this.issue({ t: "move", x: w.x, z: w.z }, queue)), o.t === "build" ? "place" : "order");
+    else if (rallied.length) this.answer(rallied.includes(true));
   }
 
   /** What a two-finger click on this spot tells the selected units to do. */
@@ -234,8 +235,7 @@ export class Controls {
 
   private modeClick(e: PointerEvent): void {
     const o = this.modeOrder(e.clientX, e.clientY);
-    if (o) this.issue(o, e.shiftKey);
-    else this.hooks.sound("refused");
+    this.answer(o && this.issue(o, e.shiftKey));
     if (!e.shiftKey) this.setMode(null);
   }
 
@@ -247,7 +247,7 @@ export class Controls {
     return t ? { t: m, target: t.id } : null;
   }
 
-  /** Who takes part in a drawn line. It takes two. */
+  /** The player's selected units that can move. A drawn line takes two. */
   private liners(): Unit[] { return this.selection.filter((u) => u.owner === this.me && u.def.cls !== "building"); }
 
   /** Spread the group along a drawn line. */
@@ -260,7 +260,7 @@ export class Controls {
     const a = l[0]!, b = l[l.length - 1]!, along = (p: { x: number; z: number }) => (p.x - a.x) * (b.x - a.x) + (p.z - a.z) * (b.z - a.z);
     const order = us.map((_, i) => i).sort((i, j) => along(us[i]!) - along(us[j]!)), slots: { x: number; z: number }[] = [];
     order.forEach((ui, i) => { slots[ui] = spots[i]!; });
-    this.answer(this.sim.issue(this.me, { c: "order", units: us.map((u) => u.id), order: { t: e.altKey ? "attackMove" : "move", ...b }, queue: e.shiftKey, slots }), "order");
+    this.answer(this.issue({ t: e.altKey ? "attackMove" : "move", ...b }, e.shiftKey, slots));
   }
 
   // ---------------------------------------------------------------- placement
@@ -286,9 +286,9 @@ export class Controls {
   private placeNow(keep: boolean): void {
     const p = this.overlay.place!;
     this.preview();
-    let queued = keep, any = false;
-    p.at.forEach((q, i) => { if (p.ok[i]) { this.issue({ t: "build", def: p.def, ...q }, queued); queued = any = true; } });
-    if (!any) this.hooks.sound("refused");
+    let queued = keep, any = false, taken = 0;
+    p.at.forEach((q, i) => { if (p.ok[i]) { taken += this.issue({ t: "build", def: p.def, ...q }, queued) ?? 0; queued = any = true; } });
+    this.answer(taken, "place");
     if (any && !keep) this.cancel();
   }
 
@@ -340,9 +340,10 @@ export class Controls {
     else if (k === "d" && sel.some((u) => u.def.id === "commander")) this.setMode("overcharge");
   }
 
-  stop(): void { this.answer(this.sim.issue(this.me, { c: "stop", units: [...this.overlay.selected] }), "order"); }
+  stop(): void { this.answer(!this.sim.issue(this.me, { c: "stop", units: [...this.overlay.selected] })); }
   queueUnit(def: DefId, n: number): void {
-    for (const f of this.selection) if (f.owner === this.me && f.def.cls === "building" && f.def.build?.options.includes(def)) this.answer(this.sim.issue(this.me, { c: "produce", factory: f.id, def, count: n }), "select");
+    const made = this.selection.filter((f) => f.owner === this.me && f.def.cls === "building" && f.def.build?.options.includes(def)).map((f) => !this.sim.issue(this.me, { c: "produce", factory: f.id, def, count: n }));
+    if (made.length) this.answer(made.includes(true), "select");
     this.hooks.changed();
   }
 }
