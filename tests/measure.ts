@@ -1,4 +1,19 @@
+import * as THREE from "three";
 import type { V3 } from "../src/render/kit.ts";
+import { KINDS, growth, type Kind } from "../src/render/plants.ts";
+import type { Terrain } from "../src/render/terrain.ts";
+
+/** Something that grows or lies on the land. x, y, z: its root. up: where its top points. tall: how far that is from the root */
+export interface Thing { kind: Kind; x: number; y: number; z: number; up: THREE.Vector3; tall: number }
+/** What is drawn of all that now. */
+export function things(t: Terrain): Thing[] {
+  if (!t.woods.group.visible) return [];
+  return (t.woods.group.children as THREE.InstancedMesh[]).flatMap((m) => {
+    const kind = KINDS.find((k) => growth(k) === m.geometry)!, e = m.instanceMatrix.array, p = m.geometry.getAttribute("position");
+    let top = 0; for (let i = 0; i < p.count; i++) top = Math.max(top, p.getY(i));
+    return Array.from({ length: m.visible ? m.count : 0 }, (_, i) => { const up = new THREE.Vector3(e[i * 16 + 4], e[i * 16 + 5], e[i * 16 + 6]), tall = top * up.length(); return { kind, x: e[i * 16 + 12]!, y: e[i * 16 + 13]!, z: e[i * 16 + 14]!, up: up.normalize(), tall }; });
+  });
+}
 
 /** What a kit or a plant is made of: how much room it takes up, how large its surface is, how much of that is missing, and how many triangles face another way than the light on them says. */
 export function measure(k: { pos: number[]; nor: number[]; idx: number[] }): { room: number; area: number; gap: number; wrong: number } {

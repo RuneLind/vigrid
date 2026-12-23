@@ -263,7 +263,7 @@ export class Scene3D {
       this.terrain.setFog(ov.viewer < 0 ? null : sim.players[ov.viewer]!);
     }
     const view = cam.bounds(60), pxScale = 1 / cam.unitsPerPixel;
-    this.terrain.update(dt, sim.nav, cam.dist, view, this.passed);
+    this.terrain.update(dt, ov.viewer < 0 ? sim.nav : this.routes.known(ov.viewer), cam.dist, view, this.passed);
     this.cover.update(cam.x, cam.z, cam.dist, view);
     this.traces.frame(alpha, dt, ov.viewer);
 

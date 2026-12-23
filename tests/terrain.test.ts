@@ -1,25 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import * as THREE from "three";
-import { growth, KINDS, type Kind } from "../src/render/plants.ts";
+import type { Kind } from "../src/render/plants.ts";
 import { Terrain } from "../src/render/terrain.ts";
 import { WORLD } from "../src/sim/defs.ts";
 import { heightAt } from "../src/sim/map.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { Sim } from "../src/sim/sim.ts";
+import { things, type Thing } from "./measure.ts";
 
 const ALL = { x0: 0, x1: WORLD, z0: 0, z1: WORLD };
 type View = typeof ALL;
-/** Something that grows or lies on the land. up: where its top points */
-interface Thing { kind: Kind; x: number; y: number; z: number; up: THREE.Vector3 }
 
 /** The land of a match, and what is drawn on it. */
 function land(seed = 7) {
-  const s = new Sim(seed, [{ name: "a" }, { name: "b" }]), t = new Terrain(s.map), stands = t.woods.group.children as THREE.InstancedMesh[];
+  const s = new Sim(seed, [{ name: "a" }, { name: "b" }]), t = new Terrain(s.map);
   /** @param passed seconds of the match since the last time */
   const look = (view: View = ALL, dist = 300, passed = 0): Thing[] => {
     t.update(0, s.nav, dist, view, passed);
-    if (!t.woods.group.visible) return [];
-    return stands.flatMap((m) => { const kind = KINDS.find((k) => growth(k) === m.geometry)!, e = m.instanceMatrix.array; return Array.from({ length: m.visible ? m.count : 0 }, (_, i) => ({ kind, x: e[i * 16 + 12]!, y: e[i * 16 + 13]!, z: e[i * 16 + 14]!, up: new THREE.Vector3(e[i * 16 + 4], e[i * 16 + 5], e[i * 16 + 6]).normalize() })); });
+    return things(t);
   };
   return { s, t, look };
 }
@@ -54,15 +52,18 @@ describe("what grows and lies on the land", () => {
   });
 
   test("a tree that made way for a building does not grow back when the building falls, but the metal under a mine shows again", () => {
-    const { s, look } = land(), all = look(), tree = all.find((o) => TREES.includes(o.kind))!, ore = all.find((o) => o.kind === "ore")!, [a, b] = [Nav.cell(tree.x, tree.z), Nav.cell(ore.x, ore.z)], left = all.filter((o) => Nav.cell(o.x, o.z) !== a), at = (l: Thing[]) => l.map((o) => [o.kind, o.x, o.z]);
+    const { s, t, look } = land(), all = look(), tree = all.find((o) => TREES.includes(o.kind))!, ore = all.find((o) => o.kind === "ore")!, [a, b] = [Nav.cell(tree.x, tree.z), Nav.cell(ore.x, ore.z)], left = all.filter((o) => Nav.cell(o.x, o.z) !== a), at = (l: Thing[]) => l.map((o) => [o.kind, o.x, o.z]);
     s.nav.setOccupied([a, b], 99); expect(at(look())).toEqual(at(left.filter((o) => Nav.cell(o.x, o.z) !== b)));
     s.nav.setOccupied([a, b], 0); const now = look();
     expect([now.some((o) => o.kind === "ore" && o.x === ore.x && o.z === ore.z), now.some((o) => Nav.cell(o.x, o.z) === a)]).toEqual([true, false]);
     expect(now.filter((o) => TREES.includes(o.kind)).length).toBe(left.filter((o) => TREES.includes(o.kind) && Nav.cell(o.x, o.z) !== b).length);
+    const other = new Nav(s.map.blocked), c = Nav.cell(ore.x, ore.z); other.occupied[c] = 5; other.version = s.nav.version; // somebody else looks, who knows of a mine there
+    t.update(0, other, 300, ALL); expect(things(t).some((o) => o.kind === "ore" && o.x === ore.x && o.z === ore.z)).toBe(false);
   });
 
   test("a tree that is driven down falls the way it was pushed, as fast as the match goes, and stays where its root is", () => {
-    const { t, look } = land(), all = look(), tree = all.find((o) => TREES.includes(o.kind) && all.every((p) => p === o || Math.hypot(p.x - o.x, p.z - o.z) > 8))!, same = () => look().find((o) => o.kind === tree.kind && o.x === tree.x && o.z === tree.z)!;
+    const { s, t, look } = land(), all = look(), level = (o: Thing) => Array.from({ length: 36 }, (_, i) => heightAt(s.map, o.x + Math.sin(i) * (i % 3 + 1) * 8, o.z + Math.cos(i) * (i % 3 + 1) * 8) - o.y).every((d) => Math.abs(d) < 1.2);
+    const tree = all.find((o) => TREES.includes(o.kind) && level(o) && all.every((p) => p === o || Math.hypot(p.x - o.x, p.z - o.z) > 8))!, same = () => look().find((o) => o.kind === tree.kind && o.x === tree.x && o.z === tree.z)!;
     t.woods.fell(tree.x - 1, tree.z, 2, 1, 0);
     expect(same().up.y).toBeGreaterThan(0.999); // it has only just been hit
     look(ALL, 300, 0.4); const leans = same().up; expect([leans.x > 0.05, leans.y > 0.7]).toEqual([true, true]);
@@ -71,6 +72,19 @@ describe("what grows and lies on the land", () => {
     look(ALL, 300, 5); expect(same().up.toArray()).toEqual(lies.up.toArray());
     t.woods.fell(tree.x + 1, tree.z, 2, -1, 0); look(ALL, 300, 2); expect(same().up.toArray()).toEqual(lies.up.toArray()); // it cannot fall twice
     expect(look().length).toBe(all.length);
+  });
+
+  test("a felled tree comes to lie on the ground, on a slope and at the edge of a cliff too, and mostly the way it was pushed", () => {
+    for (const seed of [7, 3]) {
+      const { s, t, look } = land(seed), wood = look().filter((o) => TREES.includes(o.kind)), pushed = new Map(wood.map((o, i) => [`${o.x} ${o.z}`, i * 2.4]));
+      for (const o of wood) { const a = pushed.get(`${o.x} ${o.z}`)!; t.woods.fell(o.x - Math.sin(a), o.z - Math.cos(a), 1.01, Math.sin(a), Math.cos(a)); }
+      const lie = look(ALL, 300, 2).filter((o) => TREES.includes(o.kind)), over = (o: Thing, part: number) => { const d = o.tall * part, x = o.x + o.up.x * d, z = o.z + o.up.z * d; return o.y + o.up.y * d - heightAt(s.map, x, z); };
+      const least = (parts: number[]) => Math.min(...lie.flatMap((o) => parts.map((part) => over(o, part)))), hangs = lie.map((o) => over(o, 0.8)), turned = lie.map((o) => { const a = pushed.get(`${o.x} ${o.z}`)!; return (o.up.x * Math.sin(a) + o.up.z * Math.cos(a)) / Math.hypot(o.up.x, o.up.z); });
+      const share = (l: number[], f: (v: number) => boolean) => l.filter(f).length / l.length;
+      const out = lie.filter((o) => [o.x + o.up.x * o.tall * 0.8, o.z + o.up.z * o.tall * 0.8].some((v) => v < 0 || v > WORLD)).length; // over the edge of the map
+      expect([seed, out, lie.length === wood.length, share(hangs, (v) => v > 4) < 0.005, Math.max(...hangs) < 7, share(turned, (v) => v > 0.99) > 0.9]).toEqual([seed, 0, true, true, true, true]);
+      expect([least([0.45, 0.5, 0.6, 0.7, 0.8, 0.9, 1]) > 0.5, least([0.2, 0.3, 0.4]) > -1.5]).toEqual([true, true]); // its branches keep it off the ground. A bump close to the root may reach into it
+    }
   });
 
   test("an explosion pushes the trees around it over, away from it, and no others", () => {

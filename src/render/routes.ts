@@ -75,7 +75,7 @@ export class Routes {
   readonly nav: Nav;
   /** milliseconds one call may spend on new ways; the rest follow in the next frames */
   budget = 3;
-  private known = "";
+  private ids = "";
   private ways = new Map<string, { pts: number[]; ok: boolean; version: number; used: number }>();
   /** the last way drawn in each place, shown until its replacement is ready */
   private shown = new Map<string, { pts: number[]; ok: boolean }>();
@@ -91,7 +91,7 @@ export class Routes {
     const { sim } = this;
     if (viewer < 0 || !units.length) return NONE;
     this.calls++;
-    this.learn(viewer);
+    this.known(viewer);
     this.nav.beginTick(Infinity); // an outdated field would be drawn as if it were right; `budget` keeps the time down
     const until = performance.now() + this.budget, legs: Leg[] = [], stops: Stop[] = [], drawn = new Map<string, Leg>(), marked = new Map<string, Stop>();
     const chains = new Map<Unit, Order[]>(), mobile = units.filter((u) => u.def.cls !== "building");
@@ -187,20 +187,21 @@ export class Routes {
     return { legs, stops };
   }
 
-  /** Bring the buildings up to date with what this player knows. */
-  private learn(viewer: number): void {
+  /** The ground with the buildings on it that this player knows of. */
+  known(viewer: number): Nav {
     const { sim } = this, at: { id: number; def: DefId; x: number; z: number }[] = [];
     for (const u of sim.units) if (u.owner === viewer && u.cells && !u.dead) at.push({ id: u.id, def: u.def.id, x: u.x, z: u.z });
     for (const g of sim.players[viewer]!.ghosts.values()) at.push({ id: g.id, def: g.def.id, x: g.x, z: g.z });
-    const known = `${viewer}:${at.map((b) => b.id).join()}`;
-    if (known === this.known) return;
-    this.known = known;
+    const ids = `${viewer}:${at.map((b) => b.id).join()}`;
+    if (ids === this.ids) return this.nav;
+    this.ids = ids;
     this.nav.occupied.fill(0);
     this.nav.setOccupied([], 0);
     for (const b of at) {
       const n = DEFS[b.def].size, c0 = Math.round(b.x / CELL - n / 2), r0 = Math.round(b.z / CELL - n / 2);
       for (let r = r0; r < r0 + n; r++) for (let c = c0; c < c0 + n; c++) this.nav.occupied[r * COLS + c] = b.id;
     }
+    return this.nav;
   }
 
   /** Where the player believes the target of an order is, and how big. It may be gone by now, and the player must not learn that here. */

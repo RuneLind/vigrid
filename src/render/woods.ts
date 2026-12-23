@@ -15,10 +15,27 @@ const FULL = 220, FAIR = 500, SEEN = 1500;
 const STONY = new Set<Kind>(["rock", "slab", "crag", "ore"]), TREES = new Set<Kind>(["spruce", "tall", "young", "pine", "birch", "dead", "bush"]);
 /** Seconds a tree takes to fall. */
 const FALL = 1.3;
+/** How far to the side of where it was pushed a tree may fall. */
+const ASIDE = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6];
 
-/** One plant or stone. fall: when it was pushed over, and which way */
-interface One { cell: number; m: THREE.Matrix4; fall?: { t: number; x: number; z: number; was: THREE.Matrix4 } }
-interface Stand { kind: Kind; mesh: THREE.InstancedMesh; at: One[]; stale: boolean }
+/** One plant or stone. fall: when it was pushed over, which way, and how far it turns before it lies */
+interface One { cell: number; m: THREE.Matrix4; fall?: { t: number; x: number; z: number; turn: number; was: THREE.Matrix4 } }
+/** All of one kind. tall: how high they are, before each gets its own size */
+interface Stand { kind: Kind; mesh: THREE.InstancedMesh; at: One[]; stale: boolean; tall: number }
+
+/** How a tree of this height comes to lie when it is pushed that way. Where it would stick out over an edge, it falls to the side instead. land: how high the ground is, both seen from its root */
+function rest(land: (x: number, z: number) => number, tall: number, way: number): { x: number; z: number; turn: number } {
+  let best = { x: 0, z: 0, turn: 0 }, least = Infinity;
+  for (const aside of ASIDE) {
+    const x = Math.sin(way + aside), z = Math.cos(way + aside);
+    let up = -Infinity; // it lies on the highest point under its outer part
+    for (let i = 1; i <= 20; i++) { const s = (i / 20) * tall, h = land(x * s, z * s); if (Math.hypot(s, h) > tall * 0.4) up = Math.max(up, Math.atan2(h, s)); }
+    const s = tall * 0.8 * Math.cos(up), gap = tall * 0.8 * Math.sin(up) - land(x * s, z * s);
+    if (gap < least) { least = gap; best = { x, z, turn: Math.PI / 2 - up - 0.07 }; } // the branches keep the trunk off the ground
+    if (gap < 1.5) break;
+  }
+  return best;
+}
 
 /** Trees, bushes, dead wood and boulders. None of them is in anybody's way: units drive trees down, and what is built takes their place for good. */
 export class Woods {
@@ -30,7 +47,9 @@ export class Woods {
   private trees = new Map<number, { one: One; in: Stand }[]>();
   private falling: { one: One; in: Stand }[] = [];
   private now = 0;
-  private navVersion = -1;
+  /** the buildings this was last cleared for */
+  private built: Nav | null = null;
+  private version = -1;
   /** what is on the graphics card was picked for this */
   private shown = "";
   private q = new THREE.Quaternion();
@@ -91,7 +110,8 @@ export class Woods {
     }
     const leafy = leafMaterial(), depth = leafShadow(), stony = stoneMaterial();
     for (const [kind, at] of found) {
-      const stone = STONY.has(kind), mesh = new THREE.InstancedMesh(growth(kind), stone ? stony : leafy, at.length), stand: Stand = { kind, mesh, at, stale: true };
+      const stone = STONY.has(kind), mesh = new THREE.InstancedMesh(growth(kind), stone ? stony : leafy, at.length), p = mesh.geometry.getAttribute("position"), stand: Stand = { kind, mesh, at, stale: true, tall: 0 };
+      for (let i = 0; i < p.count; i++) stand.tall = Math.max(stand.tall, p.getY(i));
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
       if (!stone) mesh.customDepthMaterial = depth;
@@ -110,8 +130,9 @@ export class Woods {
       const left = l.filter((t) => {
         const e = t.one.m.elements, ax = e[12]! - x, az = e[14]! - z, d = Math.hypot(ax, az);
         if (d > r) return true;
-        const px = dx + (ax / (d || 1)) * 0.6, pz = dz + (az / (d || 1)) * 0.6, s = Math.hypot(px, pz) || 1;
-        t.one.fall = { t: this.now, x: px / s, z: pz / s, was: t.one.m.clone() };
+        const px = dx + (ax / (d || 1)) * 0.6, pz = dz + (az / (d || 1)) * 0.6;
+        const land = (lx: number, lz: number) => { const gx = e[12]! + lx, gz = e[14]! + lz; return (gx < 0 || gz < 0 || gx > WORLD || gz > WORLD ? -90 : heightAt(this.map, gx, gz)) - e[13]!; };
+        t.one.fall = { t: this.now, ...rest(land, t.in.tall * Math.hypot(e[4]!, e[5]!, e[6]!), Math.atan2(px, pz)), was: t.one.m.clone() };
         this.falling.push(t);
         return false;
       });
@@ -122,25 +143,25 @@ export class Woods {
   /** Leans the trees that are on their way down a little further. */
   private topple(): void {
     this.falling = this.falling.filter(({ one, in: stand }) => {
-      const { t, x, z, was } = one.fall!, k = Math.min(1, (this.now - t) / FALL), e = was.elements, bounce = k > 0.72 ? Math.sin((k - 0.72) * 11.2) * 0.05 * (1 - k) * 3.6 : 0;
-      this.turn.makeRotationFromQuaternion(this.q.setFromAxisAngle(this.axis.set(z, 0, -x), Math.min(1, (k / 0.72) ** 2.4) * 1.50 - bounce));
+      const { t, x, z, turn, was } = one.fall!, k = Math.min(1, (this.now - t) / FALL), e = was.elements, bounce = k > 0.72 ? Math.sin((k - 0.72) * 11.2) * 0.05 * (1 - k) * 3.6 : 0;
+      this.turn.makeRotationFromQuaternion(this.q.setFromAxisAngle(this.axis.set(z, 0, -x), Math.min(1, (k / 0.72) ** 2.4) * turn - bounce));
       one.m.copy(was).setPosition(0, 0, 0).premultiply(this.turn).setPosition(e[12]!, e[13]! + 0.4 * k, e[14]!);
       stand.stale = true;
       return k < 1;
     });
   }
 
-  /** @param view the part of the land that is on the screen. What stands outside it is left out. dt: seconds of the match since the last frame */
-  update(dt: number, nav: Nav, dist: number, view: { x0: number; x1: number; z0: number; z1: number }): void {
+  /** @param built the buildings that the player knows of. What makes way for others would give them away. view: the part of the land that is on the screen. What stands outside it is left out. dt: seconds of the match since the last frame */
+  update(dt: number, built: Nav, dist: number, view: { x0: number; x1: number; z0: number; z1: number }): void {
     this.now += dt;
     if (this.falling.length) this.topple();
     const seen = (this.group.visible = dist < SEEN);
     // from so far outside towards the sun shadows can fall into the picture. In steps, so that it is not done in every frame
-    const [x0, x1, z0, z1] = [view.x0 - 45, view.x1 + 12, view.z0 - 45, view.z1 + 12].map((v, i) => (i % 2 ? Math.ceil(v / 40) : Math.floor(v / 40)) * 40) as [number, number, number, number], q = dist < FULL ? 2 : dist < FAIR ? 1 : 0, now = `${nav.version} ${q} ${x0} ${x1} ${z0} ${z1}`;
-    if (nav.version !== this.navVersion) { // cleared for good where something was built. The metal is still there
-      this.navVersion = nav.version;
-      for (const s of this.stands) if (s.kind !== "ore") s.at = s.at.filter((o) => !nav.occupied[o.cell]);
-      for (const c of [...this.trees.keys()]) if (nav.occupied[c]) this.trees.delete(c);
+    const [x0, x1, z0, z1] = [view.x0 - 45, view.x1 + 12, view.z0 - 45, view.z1 + 12].map((v, i) => (i % 2 ? Math.ceil(v / 40) : Math.floor(v / 40)) * 40) as [number, number, number, number], q = dist < FULL ? 2 : dist < FAIR ? 1 : 0, now = `${q} ${x0} ${x1} ${z0} ${z1}`, fresh = built !== this.built || built.version !== this.version;
+    if (fresh) { // cleared for good where something was built. The metal is still there
+      this.built = built; this.version = built.version; this.shown = "";
+      for (const s of this.stands) if (s.kind !== "ore") s.at = s.at.filter((o) => !built.occupied[o.cell]);
+      for (const c of [...this.trees.keys()]) if (built.occupied[c]) this.trees.delete(c);
     }
     if (!seen) return;
     const all = now !== this.shown;
@@ -150,7 +171,7 @@ export class Woods {
       s.stale = false;
       const { mesh, at } = s, to = mesh.instanceMatrix, list = to.array, g = mesh.geometry, lod = g.userData.lod as { start: number; count: number }[], pick = (k: number) => g.setDrawRange(lod[k]!.start, lod[k]!.count);
       let n = 0;
-      for (const { m, cell } of at) { const x = m.elements[12]!, z = m.elements[14]!; if (x > x0 && x < x1 && z > z0 && z < z1 && !(s.kind === "ore" && nav.occupied[cell])) list.set(m.elements, n++ * 16); }
+      for (const { m, cell } of at) { const x = m.elements[12]!, z = m.elements[14]!; if (x > x0 && x < x1 && z > z0 && z < z1 && !(s.kind === "ore" && built.occupied[cell])) list.set(m.elements, n++ * 16); }
       mesh.count = n; mesh.visible = n > 0;
       to.clearUpdateRanges(); to.addUpdateRange(0, n * 16); to.needsUpdate = true;
       pick(q);

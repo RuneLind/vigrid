@@ -116,12 +116,12 @@ export class Terrain {
     this.soil.wear(x, z, r * 1.25 + 3);
   }
 
-  /** @param view the part of the land that is on the screen. What stands outside it is left out. passed: seconds of the match since the last frame */
-  update(dt: number, nav: Nav, dist: number, view: { x0: number; x1: number; z0: number; z1: number }, passed = 0): void {
+  /** @param built the buildings that the player knows of. view: the part of the land that is on the screen. What stands outside it is left out. passed: seconds of the match since the last frame */
+  update(dt: number, built: Nav, dist: number, view: { x0: number; x1: number; z0: number; z1: number }, passed = 0): void {
     const k = Math.min(1, dt * 7), a = this.fogData, b = this.fogGoal;
     for (let i = 0; i < a.length; i++) { const d = b[i]! - a[i]!; if (d) { a[i] = a[i]! + (Math.abs(d) < 5 ? d : Math.trunc(d * k) || Math.sign(d)); this.fogMoved = true; } }
     this.relief.look(dist, view);
-    this.woods.update(passed, nav, dist, view);
+    this.woods.update(passed, built, dist, view);
   }
 
   /** What has to be painted before the land can be drawn. */
