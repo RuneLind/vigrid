@@ -1,0 +1,266 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { Scene3D } from "../src/render/scene.ts";
+import { DEFS, type DefId } from "../src/sim/defs.ts";
+import { Nav } from "../src/sim/nav.ts";
+import { Sim, type Unit } from "../src/sim/sim.ts";
+
+/** Something to listen to and shout at, instead of a browser. */
+const target = () => { const on: Record<string, ((e: unknown) => void)[]> = {}; return { addEventListener: (t: string, f: (e: unknown) => void) => { (on[t] ??= []).push(f); }, emit: (t: string, e: object = {}) => on[t]?.forEach((f) => f(e)), focus() {}, setPointerCapture() {} }; };
+const win = target(), page = target();
+const browser = { innerWidth: 800, innerHeight: 600, window: win, document: page };
+beforeAll(() => { Object.assign(globalThis, browser); });
+afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Record<string, unknown>)[k]; }); // other test files share this process
+
+/** The player's hands on a map seen from straight above, where one pixel is one unit of ground. */
+async function hands(s: Sim, sel: Unit[]) {
+  const { Controls } = await import("../src/input/controls.ts"), canvas = target();
+  const cam = { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false }) };
+  const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, 0, {} as never, { speed() {}, pause() {}, help() {}, changed() {} });
+  c.select(sel.map((u) => u.id));
+  const at = (p: { x: number; z: number }, more = {}) => ({ clientX: p.x, clientY: p.z, shiftKey: true, altKey: false, target: canvas, pointerId: 1, ...more });
+  return {
+    c,
+    /** what the preview shows with Shift held and the cursor there */
+    over(p: { x: number; z: number }) { win.emit("pointermove", at(p)); c.update(0); return c.overlay.next; },
+    /** a line drawn with two fingers, not let go of yet */
+    draw(path: { x: number; z: number }[], more: object) { canvas.emit("pointerdown", at(path[0]!, { button: 2, ...more })); for (const p of path.slice(1)) win.emit("pointermove", at(p, more)); c.update(0); return c.overlay.next; },
+    pull(path: { x: number; z: number }[]) { for (const p of path) win.emit("pointermove", at(p)); },
+    drop(p: { x: number; z: number }, more = {}) { win.emit("pointerup", at(p, { button: 2, ...more })); },
+    /** a button that is down and stays down */
+    hold(p: { x: number; z: number }, button: number) { canvas.emit("pointerdown", at(p, { button })); c.update(0); },
+    /** a click with two fingers */
+    click(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 2, ...more })); win.emit("pointerup", at(p, { button: 2, ...more })); },
+  };
+}
+const setup = () => { const s = new Sim(7, [{ name: "A" }, { name: "B" }]), b = s.commander(0)!, p = Nav.center(s.nav.nearestFree(b.x + 60, b.z + 60)), e = s.spawn("engineer", 0, p.x, p.z, 1); s.step(); return { s, e }; };
+/** An extractor that holds its metal spot, as one built in a match does. */
+const mex = (s: Sim, owner: number, p: { id: string; x: number; z: number }) => { const m = s.spawn("mex", owner, p.x, p.z, 1); (s as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
+const far = (s: Sim) => s.commander(1)!;
+
+describe("a line drawn with two fingers", () => {
+  test("previews the order that letting go will give", async () => {
+    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e, b]), solar = s.spawn("solar", 0, b.x - 150, b.z, 1), path = [0, 1, 2, 3, 4].map((i) => ({ x: b.x + 60 + i * 20, z: b.z + 120 }));
+    for (const altKey of [false, true]) {
+      expect(h.draw(path, { altKey })).toEqual([{ t: altKey ? "attackMove" : "move", ...path[2]! }]);
+      h.drop(path.at(-1)!, { altKey, shiftKey: false });
+      expect([e, b].map((u) => u.orders.map((o) => o.t))).toEqual([[altKey ? "attackMove" : "move"], [altKey ? "attackMove" : "move"]]);
+    }
+    // the key alone changes it too
+    h.draw(path, {});
+    win.emit("keydown", { key: "Alt", altKey: true, shiftKey: true, target: {} });
+    h.c.update(0);
+    expect(h.c.overlay.next).toMatchObject([{ t: "attackMove" }]);
+    win.emit("keyup", { key: "Alt", altKey: false, shiftKey: true });
+    h.c.update(0);
+    expect(h.c.overlay.next).toMatchObject([{ t: "move" }]);
+    h.drop(path.at(-1)!);
+    // and so does Alt pressed while Command is down
+    h.draw(path, {});
+    win.emit("keydown", { key: "Alt", altKey: true, shiftKey: true, metaKey: true, target: {} });
+    h.c.update(0);
+    expect(h.c.overlay.next).toMatchObject([{ t: "attackMove" }]);
+    win.emit("keyup", { key: "Alt", altKey: false, shiftKey: true });
+    h.drop(path.at(-1)!);
+    // while something else is about to be ordered, letting go only calls that off
+    for (const begin of [() => h.c.setMode("patrol"), () => h.c.startPlace("solar")]) for (const late of [false, true]) {
+      for (const u of [e, b]) u.orders = [];
+      if (!late) begin();
+      h.draw(path, {});
+      if (late) { begin(); h.c.update(0); }
+      expect(h.c.overlay.next).toEqual([]);
+      expect(h.c.overlay.line).toBeNull();
+      h.drop(path.at(-1)!);
+      expect([e.orders, b.orders, h.c.mode, h.c.overlay.place]).toEqual([[], [], null, null]);
+    }
+    // one unit and a building make no line
+    e.orders = [];
+    const foe = s.spawn("tank", 1, b.x + 30, b.z + 30, 1);
+    for (const more of [solar, foe]) {
+      h.c.select([e.id, more.id]);
+      expect(h.draw(path, {})).toEqual([]);
+      h.drop(path.at(-1)!);
+    }
+    expect(e.orders).toEqual([]);
+  });
+});
+
+describe("a line, and something else before letting go", () => {
+  const press = (key: string, more = {}) => win.emit("keydown", { key, code: "", shiftKey: true, target: {}, preventDefault() {}, ...more });
+  test("letting go goes by what is active then, and the preview says the same", async () => {
+    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e, b]), { c } = h, us = [e, b];
+    const curve = Array.from({ length: 13 }, (_, i) => ({ x: b.x + 60 + i * 12, z: b.z + 120 + 40 * Math.sin(i / 4) })), half = curve.slice(0, 7), on = curve.slice(7);
+    press("2", { code: "Digit2", altKey: true });
+    const run = (first: () => void, then: () => void, rest: boolean) => {
+      c.select(us.map((u) => u.id));
+      for (const u of us) u.orders = [];
+      first();
+      h.draw(half, {});
+      then();
+      press("Shift");
+      if (rest) h.pull(on);
+      c.update(0);
+      const next = c.overlay.next, line = c.overlay.line?.length ?? 0;
+      h.drop((rest ? on : half).at(-1)!, { shiftKey: false });
+      return { next, line, got: us.map((u) => u.orders.map((o) => ({ t: o.t, ...("fx" in o ? { x: o.fx, z: o.fz } : {}) }))) };
+    };
+    const nothing = () => {}, mode = () => press("p"), place = () => c.startPlace("solar"), escape = () => press("Escape"), keys = () => press("b");
+    let seen = 0;
+    for (const rest of [false, true]) {
+      const line = run(nothing, nothing, rest), off = { next: [], line: 0, got: [[], []] };
+      // it is a line indeed: each its own place on it, at either end
+      expect(line.next).toMatchObject([{ t: "move" }]);
+      expect(line.line).toBeGreaterThan(rest ? 9 : 4);
+      expect(new Set(line.got.flat().map((o) => `${o.t}${o.x}`)).size).toBe(2);
+      for (const first of [nothing, mode, place]) {
+        const cases: [string, () => void, typeof line | typeof off][] = [
+          ["nothing", nothing, first === nothing ? line : off],
+          ["a mode", mode, off],
+          ["a placement", place, off],
+          ["a mode and Escape", () => { mode(); escape(); }, line],
+          ["Escape", escape, first === nothing ? off : line], // with nothing to call off, Escape lets go of the units
+          ["B", keys, line],
+          ["B and Escape", () => { keys(); escape(); }, line],
+          ["a group", () => press("2", { code: "Digit2", shiftKey: false }), line],
+          ["stop", () => press("s"), first === nothing ? line : off],
+        ];
+        for (const [name, then, want] of cases) { expect([first.name, name, rest, run(first, then, rest)]).toEqual([first.name, name, rest, want]); seen++; c.cancel(); }
+      }
+    }
+    expect(seen).toBe(54);
+    // the window loses the keyboard: whatever was begun is over
+    h.draw(half, {});
+    win.emit("blur");
+    for (const u of us) u.orders = [];
+    h.drop(half.at(-1)!);
+    c.update(0);
+    expect([e.orders, b.orders, c.overlay.line]).toEqual([[], [], null]);
+    // also when the button was let go of over another window
+    h.draw(half, {});
+    win.emit("blur");
+    h.draw(on, {});
+    expect(c.overlay.line![0]).toEqual(on[0]!);
+    h.drop(on.at(-1)!);
+  });
+
+  test("Command belongs to the browser, and only the button that calls a mode off hides what it would do", async () => {
+    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e, b]), { c } = h, g = { x: b.x + 90, z: b.z + 90 };
+    for (const k of ["a", "p", "s", "g", "b", "m", "c", "x", "Escape", "Tab"]) {
+      e.orders = [{ t: "move", ...g }];
+      win.emit("keydown", { key: k, code: "", metaKey: true, shiftKey: false, target: {}, preventDefault() {} });
+      expect([k, c.mode, c.buildKeys, c.selection.length, e.orders.length]).toEqual([k, null, false, 2, 1]);
+    }
+    c.overlay.showOrders = false;
+    win.emit("keydown", { key: "Shift", metaKey: true, shiftKey: true, target: {} });
+    expect(c.overlay.showOrders).toBe(true);
+    c.setMode("attackMove");
+    expect(h.over(g)).toEqual([{ t: "attackMove", ...g }]);
+    h.hold(g, 0);
+    expect(c.overlay.next).toEqual([{ t: "attackMove", ...g }]);
+    h.drop(g, { button: 0 });
+    c.setMode("attackMove");
+    h.hold(g, 2);
+    expect(c.overlay.next).toEqual([]);
+    h.drop(g);
+    c.startPlace("solar");
+    const site = s.findPlacement("solar", b.x + 60, b.z)!;
+    expect(h.over(site)).toMatchObject([{ t: "build" }]);
+    h.hold(site, 2);
+    expect(c.overlay.next).toEqual([]);
+    h.drop(site);
+  });
+});
+
+describe("what the cursor gives away", () => {
+  test("a wreck nobody of yours has been near", async () => {
+    const { s, e } = setup(), h = await hands(s, [e]), p = Nav.center(s.nav.nearestFree(far(s).x + 90, far(s).z - 90)), cell = Nav.cell(p.x, p.z);
+    s.wrecks.set(9999, { id: 9999, def: DEFS.tank, ...p, heading: 0, metal: 50, full: 50 });
+    expect(s.players[0]!.explored[cell]).toBe(0);
+    expect(h.over(p)).toEqual([{ t: "move", ...p }]);
+    h.c.setMode("reclaim");
+    expect(h.over(p)).toEqual([]);
+    h.c.setMode(null);
+    s.players[0]!.explored[cell] = 1;
+    expect(h.over(p)).toEqual([{ t: "reclaim", target: 9999 }]);
+  });
+
+  test("an extractor the enemy has built out of sight", async () => {
+    const { s, e } = setup(), h = await hands(s, [e]), p = s.map.spots.filter((q) => !s.players[0]!.explored[Nav.cell(q.x, q.z)]).at(-1)!, spot = { x: p.x, z: p.z };
+    const free = h.over(spot);
+    expect(free).toEqual([{ t: "build", def: "mex", ...spot }]);
+    const m = mex(s, 1, p);
+    for (let i = 0; i < 4; i++) s.step();
+    expect(s.spotOwner(p.id)).toBe(1);
+    s.players[0]!.ghosts.set(1, { id: 1, def: m.def, owner: 1, x: p.x + 200, z: p.z }); // knowing of another one says nothing
+    expect(h.over(spot)).toEqual(free);
+    // the click still sends the engineer there, as it always has
+    h.click(spot, { shiftKey: false });
+    expect(e.orders).toMatchObject([{ t: "move", fx: p.x, fz: p.z }]);
+    // seen once, it is remembered, also after somebody else has destroyed it
+    s.players[0]!.ghosts.set(m.id, { id: m.id, def: m.def, owner: 1, x: m.x, z: m.z });
+    expect(h.over(spot)).toEqual([{ t: "move", ...spot }]);
+    m.dead = true;
+    expect(h.over(spot)).toEqual([{ t: "move", ...spot }]);
+  });
+
+  test("a remembered building that has been destroyed out of sight", async () => {
+    const kinds = (Object.keys(DEFS) as DefId[]).filter((id) => DEFS[id].cls === "building");
+    expect(kinds.length).toBe(12);
+    for (const id of kinds) for (const older of [false, true]) {
+      const { s, e } = setup(), h = await hands(s, [e]), me = s.players[0]!, p = s.map.spots.filter((q) => !me.explored[Nav.cell(q.x, q.z)]).at(-1)!, at = id === "mex" ? p : s.findPlacement(id, p.x + 90, p.z)!, spot = { x: at.x, z: at.z };
+      const wreck = (x: number, z: number) => { const n = s["nextId"]++; s.wrecks.set(n, { id: n, def: DEFS.tank, x, z, heading: 0, metal: 50, full: 50 }); return n; }, hover = () => { const plain = h.over(spot); h.c.setMode("reclaim"); const reclaim = h.over(spot); h.c.setMode(null); return { plain, reclaim }; };
+      const old = older ? wreck(at.x, at.z) : 0, m = id === "mex" ? mex(s, 1, p) : s.spawn(id, 1, at.x, at.z, 1);
+      me.explored.fill(1);
+      me.ghosts.set(m.id, { id: m.id, def: m.def, owner: 1, x: m.x, z: m.z });
+      const alive = hover();
+      // what was there before the building is no secret, and still there to take
+      expect(alive.reclaim).toEqual(older ? [{ t: "reclaim", target: old }] : []);
+      s["kill"](m, 0);
+      const own = [...s.wrecks.values()].find((w) => w.id !== old && w.x === m.x && w.z === m.z)!.id;
+      expect(hover()).toEqual(alive);
+      // another wreck beside it is offered, also when the search comes to it after the hidden one
+      const beside = wreck(at.x + 30, at.z);
+      expect(h.over({ x: at.x + 30, z: at.z })).toEqual([{ t: "reclaim", target: beside }]);
+      s.wrecks.delete(beside);
+      // once somebody has been there, the wreck is there to take, whatever else one remembers
+      me.ghosts.delete(m.id);
+      for (const [n, x, z] of [[1, m.x + 200, m.z], [2, m.x, m.z + 200]] as const) me.ghosts.set(n, { id: n, def: m.def, owner: 1, x, z });
+      s.wrecks.delete(old);
+      expect(hover()).toEqual({ plain: [{ t: "reclaim", target: own }], reclaim: [{ t: "reclaim", target: own }] });
+    }
+  });
+
+  test("your own extractor is no place for another", async () => {
+    const { s, e } = setup(), h = await hands(s, [e]), p = s.map.spots.filter((q) => s.spotOwner(q.id) === undefined).at(-1)!, m = mex(s, 0, p);
+    expect(h.over({ x: p.x + 1, z: p.z })).toEqual([{ t: "repair", target: m.id }]);
+    h.c.select([e.id, m.id]);
+    expect(h.over(p)).toEqual([{ t: "move", x: p.x, z: p.z }]);
+  });
+});
+
+describe("an order the match refuses", () => {
+  test("becomes a move only when it was to build something", async () => {
+    const { s, e } = setup(), h = await hands(s, [e]), [p, q] = s.map.spots.filter((v) => !s.players[0]!.explored[Nav.cell(v.x, v.z)] && s.spotOwner(v.id) === undefined).slice(-2) as [{ id: string; x: number; z: number }, { id: string; x: number; z: number }];
+    // taken as it is
+    h.click(p, { shiftKey: false });
+    expect(e.orders).toMatchObject([{ t: "build", def: "mex", x: p.x, z: p.z }]);
+    // and put after the others only with Shift
+    const [v, w] = [60, 90].map((dz) => Nav.center(s.nav.nearestFree(e.x + 40, e.z + dz))) as [{ x: number; z: number }, { x: number; z: number }];
+    h.click(v);
+    expect(e.orders.map((o) => o.t)).toEqual(["build", "move"]);
+    h.click(w, { shiftKey: false });
+    expect(e.orders).toMatchObject([{ t: "move", fx: w.x, fz: w.z }]);
+    h.click(p, { shiftKey: false });
+    // refused, and put after what is already queued
+    mex(s, 1, q);
+    h.click(q);
+    expect(e.orders).toMatchObject([{ t: "build" }, { t: "move", fx: q.x, fz: q.z }]);
+    h.click(q, { shiftKey: false });
+    expect(e.orders).toMatchObject([{ t: "move", fx: q.x, fz: q.z }]);
+    // somebody without a gun does not walk up to the enemy
+    const at = Nav.center(s.nav.nearestFree(e.x + 60, e.z)), foe = s.spawn("tank", 1, at.x, at.z, 1), before = [...e.orders];
+    s["updateFog"]();
+    expect(h.over(foe)).toEqual([{ t: "attack", target: foe.id }]);
+    h.click(foe, { shiftKey: false });
+    expect(e.orders).toEqual(before);
+  });
+});

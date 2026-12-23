@@ -3,7 +3,7 @@ import { SkirmishAI } from "../src/ai/skirmish.ts";
 import { CELL, COLS, DEFS, WORLD } from "../src/sim/defs.ts";
 import { generateMap, heightAt } from "../src/sim/map.ts";
 import { Nav } from "../src/sim/nav.ts";
-import { Sim, type Unit } from "../src/sim/sim.ts";
+import { MAX_ORDERS, Sim, type Command, type Order, type Unit } from "../src/sim/sim.ts";
 
 const duel = (seed = 7) => new Sim(seed, [{ name: "A" }, { name: "B" }]);
 const run = (s: Sim, n: number) => { for (let i = 0; i < n; i++) s.step(); };
@@ -165,7 +165,8 @@ describe("war", () => {
     expect(b.dead).toBe(true);
     expect(s.players[0]!.energy).toBeLessThan(600);
     expect(s.over).toEqual({ winner: 0 });
-    expect(s.issue(1, { c: "stop", units: [1] })).toContain("over");
+    const all: Command[] = [{ c: "stop", units: [1] }, { c: "produce", factory: 1, def: "tank", count: 1 }, { c: "rally", factory: 1, x: 500, z: 500 }, { c: "repeat", factory: 1, on: true }, { c: "order", units: [1], order: { t: "move", x: 500, z: 500 } }];
+    for (const cmd of all) expect(s.issue(1, cmd)).toContain("over");
   });
 
   test("a big group arrives and spreads out", () => {
@@ -186,4 +187,125 @@ describe("whole matches", () => {
     expect(a.over).not.toBeNull();
     expect(a.hash()).toBe(b.hash());
   }, 30000);
+
+});
+
+describe("orders", () => {
+  test("what an order makes a unit do", () => {
+    const s = duel(), b = boss(s), put = (id: "tank" | "engineer", o: number, dx: number) => { const q = Nav.center(s.nav.nearestFree(b.x + dx, b.z + 60)); return s.spawn(id, o, q.x, q.z, 1); }, t = put("tank", 0, 0), e = put("engineer", 0, 30), foe = put("tank", 1, 60);
+    s["updateFog"]();
+    const give = (us: Unit[], order: Order, queue = false, slots?: { x: number; z: number }[]) => s.issue(0, { c: "order", units: us.map((u) => u.id), order, queue, slots }), to = { x: b.x + 40, z: b.z + 200 };
+    const clear = () => { for (const u of [t, e, b]) Object.assign(u, { orders: [], target: 0, job: null, stuck: 0 }); };
+    // a new order drops the old ones and what the unit was at; a queued one does not
+    const busy = () => { clear(); expect(give([t], { t: "attack", target: foe.id })).toBeNull(); Object.assign(t, { target: foe.id, job: { kind: "repair", id: e.id }, stuck: 3, arrived: true, hasWay: true, lastD: 5 }); };
+    busy();
+    expect(give([t], { t: "move", ...to }, true)).toBeNull();
+    expect(t.orders.map((o) => o.t)).toEqual(["attack", "move"]);
+    expect(t).toMatchObject({ target: foe.id, job: { id: e.id }, stuck: 0, arrived: false, hasWay: false, lastD: 1e9 });
+    busy();
+    expect(give([t], { t: "move", ...to })).toBeNull();
+    expect(t.orders).toMatchObject([{ t: "move", fx: to.x, fz: to.z }]);
+    expect(t).toMatchObject({ target: 0, job: null, stuck: 0, arrived: false, hasWay: false, lastD: 1e9 });
+    // the first patrol starts where the unit is; another adds a stop, queued or not, and the unit goes on with what it does
+    clear();
+    const from = { x: t.x, z: t.z };
+    give([t], { t: "patrol", ...to });
+    expect(t.orders).toMatchObject([{ t: "patrol", ...from }, { t: "patrol", fx: to.x, fz: to.z }]);
+    for (const queue of [true, false]) {
+      Object.assign(t, { target: foe.id, stuck: 3, arrived: true, hasWay: true, lastD: 5 });
+      give([t], { t: "patrol", x: to.x + 50, z: to.z }, queue);
+      expect(t).toMatchObject({ target: foe.id, stuck: 3, arrived: true, hasWay: true, lastD: 5 });
+    }
+    expect(t.orders.map((o) => o.t)).toEqual(["patrol", "patrol", "patrol", "patrol"]);
+    // a click gives everybody a place beside the others, and one goal to find the way to
+    give([t, e], { t: "move", ...to });
+    expect([t, e].map((u) => u.orders)).toMatchObject([[{ fx: to.x, fz: to.z }], [{ fx: to.x, fz: to.z }]]);
+    expect(new Set([t, e].map((u) => { const o = u.orders[0] as { x: number; z: number }; return `${o.x},${o.z}`; })).size).toBe(2);
+    // a drawn line gives them a goal each, too
+    const line = [{ x: to.x - 40, z: to.z }, { x: to.x + 40, z: to.z }];
+    give([t, e], { t: "move", ...to }, false, line);
+    expect([t, e].map((u) => u.orders)).toMatchObject(line.map((p) => [{ t: "move", ...p, fx: p.x, fz: p.z }]));
+    // nobody guards themselves, and only the commander has the overcharge gun
+    clear();
+    expect(give([t, e], { t: "guard", target: t.id })).toBeNull();
+    expect([t.orders.length, e.orders.length]).toEqual([0, 1]);
+    expect(give([t], { t: "overcharge", target: foe.id })).toBe("those units cannot attack");
+    expect(give([t, b], { t: "overcharge", target: foe.id })).toBeNull();
+    expect([t.orders.length, b.orders.length]).toEqual([0, 1]);
+    // a building needs room, unless it is the same one of your own that is going up there
+    clear();
+    const at = s.findPlacement("solar", b.x - 80, b.z)!, own = s.spawn("solar", 0, at.x, at.z, 1), solar = { t: "build", def: "solar", ...at } as const;
+    s.nav.setOccupied((own.cells = s["footprint"]("solar", at.x, at.z)!), own.id);
+    for (const def of ["radar", "bastion"] as const) expect(give([e], { ...solar, def })).toBe(`${def} does not fit there`);
+    expect(e.orders).toEqual([]);
+    expect(give([e], solar)).toBeNull();
+    own.owner = 1;
+    expect(give([e], solar)).toBe("solar does not fit there");
+    // a unit that is named twice gets the order once
+    clear();
+    give([t, t, e], { t: "move", ...to }, true);
+    expect([t.orders.length, e.orders.length]).toEqual([1, 1]);
+  });
+
+  test("what an order does not do", () => {
+    const s = duel(), b = boss(s), put = (dx: number) => { const q = free(s, b.x + dx, b.z + 60); return s.spawn("tank", 0, q.x, q.z, 1); }, t = put(0), mate = put(40), to = { x: b.x + 40, z: b.z + 200 }, half = s.spawn("tank", 0, b.x, b.z + 90, 0.5), tower = s.spawn("laser_tower", 0, b.x - 90, b.z, 1);
+    const give = (us: Unit[], order: Order, queue = false) => s.issue(0, { c: "order", units: us.map((u) => u.id), order, queue });
+    // neither a building nor what is still being made takes one
+    for (const u of [half, tower]) expect(give([u], { t: "move", ...to })).toBe("no such units");
+    // nobody shoots at their own
+    for (const kind of ["attack", "overcharge"] as const) expect(give([t, b], { t: kind, target: mate.id })).toBe("no such enemy in sight");
+    // a full queue takes no more, but a new order still replaces it
+    for (let i = 0; i < MAX_ORDERS + 3; i++) give([t], { t: "move", x: to.x + i, z: to.z }, true);
+    expect(t.orders.length).toBe(MAX_ORDERS);
+    expect(give([t], { t: "attackMove", ...to })).toBeNull();
+    expect(t.orders.map((o) => o.t)).toEqual(["attackMove"]);
+    // stop means everything
+    Object.assign(t, { target: 5, job: { kind: "repair", id: mate.id } });
+    expect(s.issue(0, { c: "stop", units: [t.id] })).toBeNull();
+    expect(t).toMatchObject({ orders: [], target: 0, job: null });
+    // your own building of that type stands somewhere else: that is no reason to build on top of this one
+    const [here, there] = [-80, -200].map((dx) => s.findPlacement("solar", b.x + dx, b.z)!) as [{ x: number; z: number }, { x: number; z: number }];
+    s.spawn("solar", 0, there.x, there.z, 1);
+    s.nav.setOccupied(s["footprint"]("solar", here.x, here.z)!, tower.id);
+    expect(give([b], { t: "build", def: "solar", ...here })).toBe("solar does not fit there");
+  });
+
+  test("nobody is given a place on blocked ground", () => {
+    const s = duel(), wet = [...s.map.blocked.keys()].filter((i) => s.map.blocked[i]).map((i) => Nav.center(i)).find((p) => p.x > 200 && p.x < WORLD - 200 && p.z > 200 && p.z < WORLD - 200 && s.nav.nearestFree(p.x, p.z) >= 0)!;
+    const us = Array.from({ length: 12 }, (_, i) => { const q = free(s, wet.x + 200 + (i % 4) * 20, wet.z + i * 6); return s.spawn("tank", 0, q.x, q.z, 1); });
+    expect(s.issue(0, { c: "order", units: us.map((u) => u.id), order: { t: "move", x: wet.x, z: wet.z }, queue: false })).toBeNull();
+    for (const u of us) { const o = u.orders[0] as { x: number; z: number }; expect(s.nav.blockedAt(o.x, o.z)).toBe(false); }
+  });
+
+  test("a builder helps with what the one it guards or repairs has going", () => {
+    for (const t of ["guard", "repair"] as const) for (const what of ["site", "damaged", "factory", "builder at a site", "builder at a factory", "nothing"] as const) {
+      const s = duel(), b = boss(s), put = (id: "engineer" | "tank", dx: number) => { const q = free(s, b.x + dx, b.z + 90); return s.spawn(id, 0, q.x, q.z, 1); };
+      for (const p of s.players) Object.assign(p, { metal: 1e6, energy: 1e6 });
+      const at = s.findPlacement("land_factory", b.x + 60, b.z + 170)!, f = s.spawn("land_factory", 0, at.x, at.z, 1), e = put("engineer", 0), other = put("engineer", 30);
+      s.nav.setOccupied((f.cells = s["footprint"]("land_factory", at.x, at.z)!), f.id);
+      if (what.includes("site")) { f.progress = 0.01; f.hp = 10; }
+      if (what === "damaged") f.hp = 10;
+      if (what.includes("factory")) expect(s.issue(0, { c: "produce", factory: f.id, def: "tank", count: 1 })).toBeNull();
+      if (what.includes("builder")) s.issue(0, { c: "order", units: [other.id], order: { t: "guard", target: f.id } });
+      const kind = what.includes("site") ? "site" : what.includes("factory") ? "factory" : "repair", target = what.includes("builder") ? other : f;
+      expect(s.issue(0, { c: "order", units: [e.id], order: { t, target: target.id } })).toBeNull();
+      const works = until(s, () => !!e.job, 60);
+      expect([t, what, works && { ...e.job }]).toEqual([t, what, what === "nothing" ? false : { kind, id: f.id }]);
+    }
+  });
+
+  test("only three flow fields are brought up to date in one step", () => {
+    const s = duel(), n = new Nav(s.map.blocked), goals = s.map.spots.slice(0, 5).map((p) => Nav.cell(p.x, p.z)), fresh = () => goals.map((g) => n.field(g).version === n.version).filter(Boolean).length;
+    expect(fresh()).toBe(5);
+    n.setOccupied([Nav.cell(1024, 1024)], 1);
+    n.beginTick();
+    expect([fresh(), fresh()]).toEqual([3, 3]); // the match depends on it
+    // a way to somewhere new does not count
+    n.setOccupied([Nav.cell(1024, 1024)], 0);
+    n.beginTick();
+    n.field(Nav.cell(s.map.spots[7]!.x, s.map.spots[7]!.z));
+    expect(fresh()).toBe(3);
+    n.beginTick(Infinity);
+    expect(fresh()).toBe(5);
+  });
 });

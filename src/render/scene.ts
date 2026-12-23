@@ -1,10 +1,12 @@
 import * as THREE from "three";
 import { DEFS, WORLD, type DefId } from "../sim/defs.ts";
 import type { Order, Sim, Unit } from "../sim/sim.ts";
+import { Bands } from "./bands.ts";
 import { StrategicCamera, FOV } from "./camera.ts";
 import { Beams, Particles } from "./fx.ts";
 import { ICON_BLIP, ICON_SPOT, ICON_WRECK, Sprites, iconIndex, iconSize } from "./icons.ts";
 import { model } from "./models.ts";
+import { Routes, type Plan } from "./routes.ts";
 import { Terrain, shared } from "./terrain.ts";
 
 export const TEAM = ["#3fa9dc", "#ee6234"];
@@ -22,7 +24,10 @@ export interface Overlay {
   hover: number;
   place: { def: DefId; at: { x: number; z: number }[]; ok: boolean[] } | null;
   line: { x: number; z: number }[] | null;
+  /** Shift is held: show every queued order, not only the current one */
   showOrders: boolean;
+  /** what the next click would add to the queue */
+  next: Order[];
 }
 
 function unitMaterial(): THREE.Material {
@@ -54,7 +59,7 @@ class Batch {
   private team!: THREE.InstancedBufferAttribute;
   private info!: THREE.InstancedBufferAttribute;
   n = 0;
-  constructor(private geo: THREE.BufferGeometry, private mat: THREE.Material, private scene: THREE.Scene, private cap = 32) { this.mesh = this.alloc(); }
+  constructor(private geo: THREE.BufferGeometry, private mat: THREE.Material, private scene: THREE.Scene, private shadow: boolean, private cap = 32) { this.mesh = this.alloc(); }
   private alloc(): THREE.InstancedMesh {
     const g = this.geo.clone();
     this.team = new THREE.InstancedBufferAttribute(new Float32Array(this.cap * 3), 3);
@@ -64,7 +69,7 @@ class Batch {
     g.setAttribute("iInfo", this.info);
     const m = new THREE.InstancedMesh(g, this.mat, this.cap);
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    m.castShadow = m.receiveShadow = true;
+    m.castShadow = m.receiveShadow = this.shadow;
     m.frustumCulled = false;
     this.scene.add(m);
     return m;
@@ -94,7 +99,7 @@ class Batch {
 
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 const lerpA = (a: number, b: number, k: number) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * k; };
-const ORDER_COLOR: Record<Order["t"], number> = { move: 0x7fd6ff, attackMove: 0xff8a5c, patrol: 0xb3a1ff, attack: 0xff4a3a, overcharge: 0xffd23a, guard: 0x8fe0a8, repair: 0x7dffb0, reclaim: 0xd6e07a, build: 0x7dffb0 };
+export const ORDER_COLOR: Record<Order["t"], number> = { move: 0x7fd6ff, attackMove: 0xff8a5c, patrol: 0xb3a1ff, attack: 0xff4a3a, overcharge: 0xffd23a, guard: 0x8fe0a8, repair: 0x7dffb0, reclaim: 0xd6e07a, build: 0x7dffb0 };
 
 export class Scene3D {
   readonly cam: StrategicCamera;
@@ -105,6 +110,10 @@ export class Scene3D {
   private camera = new THREE.PerspectiveCamera(FOV, 1, 5, 8000);
   private sun = new THREE.DirectionalLight(0xfff0d8, 3.6);
   private terrain: Terrain;
+  private routes: Routes;
+  private bands: Bands;
+  /** the routes on screen, for the stop badges */
+  plan: Plan = { legs: [], stops: [] };
   private parts = new Map<string, Batch>();
   private mat = unitMaterial();
   private fx = new Particles();
@@ -142,7 +151,9 @@ export class Scene3D {
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 1.2;
     this.terrain = new Terrain(sim.map);
-    this.scene.add(this.terrain.group, this.fx.mesh, this.beams.mesh, this.icons.mesh, this.bars.mesh);
+    this.routes = new Routes(sim);
+    this.bands = new Bands((x, z) => sim.height(x, z));
+    this.scene.add(this.terrain.group, this.bands.group, this.fx.mesh, this.beams.mesh, this.icons.mesh, this.bars.mesh);
     const ring = new THREE.RingGeometry(0.93, 1.06, 40).rotateX(-Math.PI / 2);
     this.rings = new THREE.InstancedMesh(ring, new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false, depthTest: false }), 700);
     this.rings.setColorAt(0, this.c);
@@ -172,13 +183,14 @@ export class Scene3D {
 
   dispose(): void { this.gl.dispose(); }
 
-  private part(id: DefId, which: "body" | "turret"): Batch | null {
-    const key = id + which;
+  /** @param sketch a see-through model, which throws no shadow */
+  private part(id: DefId, which: "body" | "turret", sketch = false): Batch | null {
+    const key = id + which + sketch;
     let b = this.parts.get(key);
     if (!b) {
       const g = model(id)[which];
       if (!g) return null;
-      this.parts.set(key, (b = new Batch(g, this.mat, this.scene)));
+      this.parts.set(key, (b = new Batch(g, this.mat, this.scene, !sketch)));
     }
     return b;
   }
@@ -265,7 +277,6 @@ export class Scene3D {
         }
       }
       if (u.job && near) this.nano(u, x, y, z);
-      if (sel && u.owner === ov.viewer) this.orderLines(u, x, y, z, ov.showOrders);
     }
 
     if (ov.viewer >= 0) for (const g of sim.players[ov.viewer]!.ghosts.values()) {
@@ -278,6 +289,7 @@ export class Scene3D {
     }
 
     this.drawProjectiles(alpha, ov.viewer, inView);
+    this.drawRoutes(ov, near);
     if (ov.place) this.drawPlacement(ov.place, ov.viewer);
     if (ov.line && ov.line.length > 1) for (let i = 1; i < ov.line.length; i++) { const a = ov.line[i - 1]!, b = ov.line[i]!; this.seg(a.x, sim.height(a.x, a.z) + 2, a.z, b.x, sim.height(b.x, b.z) + 2, b.z, 0x9fe8ff); }
     if (ov.selected.size <= 12) for (const id of ov.selected) { const u = sim.get(id); if (u?.def.weapon && (u.def.cls === "building" || ov.selected.size === 1)) this.circle(u.x, u.z, u.def.weapon.range, 0x8a3b2c); }
@@ -364,32 +376,39 @@ export class Scene3D {
     this.sim.fx.length = 0;
   }
 
-  private orderLines(u: Unit, x: number, y: number, z: number, all: boolean): void {
-    let px = x, py = y + 2, pz = z, n = 0;
-    for (const o of u.orders) {
-      if (n++ > (all ? 30 : 2)) break;
-      const t = "target" in o ? (o.t === "reclaim" ? this.sim.wrecks.get(o.target) : this.sim.get(o.target)) : o;
-      if (!t) continue;
-      const ty = this.sim.height(t.x, t.z) + 2;
-      this.seg(px, py, pz, t.x, ty, t.z, ORDER_COLOR[o.t]);
-      if (o.t === "build") { const s = DEFS[o.def].size * 8; for (const [a, b, c, d] of [[-s, -s, s, -s], [s, -s, s, s], [s, s, -s, s], [-s, s, -s, -s]] as const) this.seg(o.x + a, ty, o.z + b, o.x + c, ty, o.z + d, ORDER_COLOR.build); }
-      px = t.x; py = ty; pz = t.z;
+  /** The way ahead of the selected units: all of it with Shift held, else a faint line to the current order. */
+  private drawRoutes(ov: Overlay, near: boolean): void {
+    const mine: Unit[] = [], full = ov.showOrders;
+    for (const id of ov.selected) { const u = this.sim.get(id); if (u && u.owner === ov.viewer) mine.push(u); }
+    this.plan = this.routes.plan(ov.viewer, mine, full ? ov.next : [], full);
+    const px = this.cam.unitsPerPixel;
+    this.bands.begin(this.time, Math.max(full ? 4.2 : 1.3, px * (full ? 7 : 2)), px, full);
+    for (const l of this.plan.legs) this.bands.put(l, ORDER_COLOR[l.t]);
+    if (full) for (const s of this.plan.stops) for (const p of s.stands) this.bands.link(p, s, ORDER_COLOR[s.t]);
+    this.bands.end();
+    if (full) for (const s of this.plan.stops) if (s.def && !s.next && !s.begun) this.sketch(s.def, s, teamColor[ov.viewer]!, ORDER_COLOR.build, near);
+  }
+
+  /** See-through model on its footprint, for a building that is only planned. */
+  private sketch(id: DefId, at: { x: number; z: number }, team: THREE.Color, outline: number, near = true): void {
+    const d = DEFS[id], s = d.size * 8, y = this.sim.height(at.x, at.z);
+    if (near) {
+      this.o.position.set(at.x, y + 0.5, at.z); this.o.rotation.set(0, 0, 0); this.o.scale.setScalar(1); this.o.updateMatrix();
+      this.part(id, "body", true)!.put(this.o.matrix, team, 0.0001, 0, d.height, 0);
+      const t = this.part(id, "turret", true), ty = model(id).ty ?? 0;
+      if (t) { this.m2.makeTranslation(0, ty, 0).premultiply(this.o.matrix); t.put(this.m2, team, 0.0001, 0, d.height - ty, 0); }
     }
-    if (u.rally) this.seg(x, y + 4, z, u.rally.x, this.sim.height(u.rally.x, u.rally.z) + 2, u.rally.z, 0x7fd6ff);
+    for (const [a, b, c, e] of [[-s, -s, s, -s], [s, -s, s, s], [s, s, -s, s], [-s, s, -s, -s]] as const) this.seg(at.x + a, y + 2, at.z + b, at.x + c, y + 2, at.z + e, outline);
   }
 
   private drawPlacement(p: NonNullable<Overlay["place"]>, viewer: number): void {
-    const d = DEFS[p.def], s = d.size * 8;
+    const d = DEFS[p.def];
     p.at.forEach((a, i) => {
-      const y = this.sim.height(a.x, a.z), col = p.ok[i] ? 0x7dffb0 : 0xff4a3a;
-      this.o.position.set(a.x, y + 0.5, a.z); this.o.rotation.set(0, 0, 0); this.o.scale.setScalar(1); this.o.updateMatrix();
-      this.part(d.id, "body")!.put(this.o.matrix, p.ok[i] ? teamColor[Math.max(0, viewer)]! : HP[0]!, 0.0001, 0, d.height, 0);
-      for (const [a0, b0, c0, d0] of [[-s, -s, s, -s], [s, -s, s, s], [s, s, -s, s], [-s, s, -s, -s]] as const) this.seg(a.x + a0, y + 2, a.z + b0, a.x + c0, y + 2, a.z + d0, col);
+      this.sketch(p.def, a, p.ok[i] ? teamColor[Math.max(0, viewer)]! : HP[0]!, p.ok[i] ? 0x7dffb0 : 0xff4a3a);
       if (i === 0 && d.weapon) this.circle(a.x, a.z, d.weapon.range, 0xff8a5c);
       if (i === 0 && d.radar) this.circle(a.x, a.z, d.radar, 0x57c4ff);
     });
   }
-
 
   private placeCamera(dt: number): void {
     const c = this.cam, p = c.position();

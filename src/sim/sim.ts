@@ -68,9 +68,33 @@ export const angleDiff = (a: number, b: number) => {
   return d;
 };
 const turnTo = (a: number, b: number, max: number) => a + Math.max(-max, Math.min(max, angleDiff(a, b)));
+/**
+ * How near the middle of something a unit must come to do its work there: it halts as soon as it is.
+ * `r` is the radius of the thing. The match and the route preview both go by these.
+ */
+export const REACH = {
+  attack: (u: Unit, r: number) => u.def.weapon!.range * 0.92 + r * 0.7,
+  /** closer than this to the middle and it backs off, towards `backOff`, until it is not */
+  tooNear: (u: Unit) => u.def.weapon!.minRange ?? 0,
+  /** a building that is only remembered: closer, unless it comes into sight on the way */
+  look: (u: Unit) => u.def.weapon!.range * 0.8,
+  overcharge: (r: number) => OVERCHARGE.range + r * 0.7,
+  build: (u: Unit, r: number) => u.def.build!.range + r,
+  reclaim: (u: Unit) => u.def.build!.range,
+  /** repair, or help with the work */
+  help: (u: Unit, r: number) => u.def.build!.range + r * 0.7,
+  guard: (r: number) => r + 48,
+};
+/** A place straight away from something, for whoever stands too near to it. */
+export function backOff(p: { x: number; z: number }, v: { x: number; z: number }): { x: number; z: number } {
+  const a = Math.atan2(p.x - v.x, p.z - v.z);
+  return { x: clampW(p.x + Math.sin(a) * 60), z: clampW(p.z + Math.cos(a) * 60) };
+}
 /** Distance to a unit counts from its body, not its centre. */
 const gap = (u: { x: number; z: number }, v: Unit) => dist(u.x - v.x, u.z - v.z) - v.def.radius * 0.7;
 
+/** Orders a unit can hold. */
+export const MAX_ORDERS = 40;
 const GRID = 64, GW = WORLD / GRID;
 
 export class Sim {
@@ -190,6 +214,11 @@ export class Sim {
     const u = this.get(this.spotTaken.get(id) ?? 0);
     return u?.owner;
   }
+  /** Is this metal spot free, as far as the player knows? An enemy extractor nobody has seen does not count. */
+  spotLooksFree(player: number, s: { id: string; x: number; z: number }): boolean {
+    for (const g of this.players[player]!.ghosts.values()) if (g.def.id === "mex" && dist(g.x - s.x, g.z - s.z) < CELL) return false;
+    return this.spotOwner(s.id) !== player;
+  }
 
   canPlace(def: DefId, x: number, z: number, margin = 0): boolean {
     const cells = this.footprint(def, x, z, margin);
@@ -227,7 +256,8 @@ export class Sim {
 
   /** The only way anyone (human, script, LLM) changes the game. Returns an error text or null. */
   issue(player: number, cmd: Command): string | null {
-    if (this.over || !this.players[player]?.alive) return "the match is over for you";
+    const over = this.overFor(player);
+    if (over) return over;
     if (cmd.c === "produce" || cmd.c === "repeat" || cmd.c === "rally") {
       const f = this.get(cmd.factory);
       if (!f || f.owner !== player || !f.def.build || f.def.cls !== "building") return "not your factory";
@@ -253,29 +283,47 @@ export class Sim {
       }
       return null;
     }
-    const us = cmd.units.map((id) => this.get(id)).filter((u): u is Unit => !!u && u.owner === player && u.def.cls !== "building" && u.progress >= 1);
+    const us = [...new Set(cmd.units)].map((id) => this.get(id)).filter((u): u is Unit => !!u && u.owner === player && u.def.cls !== "building" && u.progress >= 1);
     if (!us.length) return "no such units";
     if (cmd.c === "stop") {
       for (const u of us) { u.orders = []; u.target = 0; u.job = null; this.rest(u); }
       return null;
     }
-    const o = cmd.order;
-    const give = (u: Unit, ord: Order) => {
-      if (!cmd.queue) { u.orders = []; u.target = 0; u.job = null; }
-      if (u.orders.length < 40) u.orders.push(ord);
-      u.arrived = false; u.stuck = 0; u.lastD = 1e9; u.hasWay = false;
-    };
+    const o = cmd.order, share = this.share(player, us, o, cmd.queue, cmd.slots);
+    if (typeof share === "string") return share;
+    if (o.t === "build") {
+      const p = this.siteOf(o)!, same = this.units.find((v) => !v.dead && v.owner === player && v.def.id === o.def && dist(v.x - p.x, v.z - p.z) < 2);
+      if (!same && !this.canPlace(o.def, p.x, p.z)) return `${o.def} does not fit there`;
+    }
+    for (const { u, orders, more } of share) {
+      if (!more) {
+        if (!cmd.queue) { u.orders = []; u.target = 0; u.job = null; }
+        u.arrived = false; u.stuck = 0; u.lastD = 1e9; u.hasWay = false;
+      }
+      u.orders.push(...orders);
+    }
+    return null;
+  }
+
+  private overFor(player: number): string { return this.over || !this.players[player]?.alive ? "the match is over for you" : ""; }
+
+  /**
+   * What an order comes down to for each unit that takes it. A text says why nobody does.
+   * It changes nothing, so the route preview asks here too. It does not say if a building
+   * fits: that can depend on something the player has not seen. With an empty list of slots
+   * everyone goes to the same place.
+   */
+  share(player: number, us: Unit[], o: Order, queue = false, slots?: { x: number; z: number }[]): string | { u: Unit; orders: Order[]; /** adds a point to a patrol that goes on */ more: boolean }[] {
+    const over = this.overFor(player);
+    if (over) return over;
+    const give = (u: Unit, ...orders: Order[]) => ({ u, orders: queue && u.orders.length >= MAX_ORDERS ? orders.slice(1) : orders, more: false });
     switch (o.t) {
       case "build": {
-        const p = this.snap(o.def, o.x, o.z);
-        const spot = o.def === "mex" ? this.spotAt(o.x, o.z, 40) : undefined;
-        if (o.def === "mex") { if (!spot) return "an extractor needs a metal spot"; p.x = spot.x; p.z = spot.z; }
+        const p = this.siteOf(o);
+        if (!p) return "an extractor needs a metal spot";
         const bs = us.filter((u) => u.def.build?.options.includes(o.def));
         if (!bs.length) return `those units cannot build ${o.def}`;
-        const same = this.units.find((v) => !v.dead && v.owner === player && v.def.id === o.def && dist(v.x - p.x, v.z - p.z) < 2);
-        if (!same && !this.canPlace(o.def, p.x, p.z)) return `${o.def} does not fit there`;
-        for (const u of bs) give(u, { t: "build", def: o.def, x: p.x, z: p.z });
-        return null;
+        return bs.map((u) => give(u, { t: "build", def: o.def, x: p.x, z: p.z }));
       }
       case "attack": case "overcharge": {
         const v = this.get(o.target);
@@ -283,36 +331,35 @@ export class Sim {
         if (!v || !known || v.owner === player) return "no such enemy in sight";
         const able = us.filter((u) => u.def.weapon && (o.t === "attack" || u.def.id === "commander"));
         if (!able.length) return "those units cannot attack";
-        for (const u of able) give(u, canHit(u, v) ? { ...o } : { t: "attackMove", x: v.x, z: v.z });
-        return null;
+        return able.map((u) => give(u, canHit(u, v) ? { ...o } : { t: "attackMove", x: v.x, z: v.z }));
       }
       case "guard": case "repair": {
         const v = this.get(o.target);
         if (!v || v.owner !== player) return "no such unit of yours";
-        for (const u of us) if (u !== v) give(u, { t: u.def.build ? o.t : "guard", target: v.id });
-        return null;
+        return us.filter((u) => u !== v).map((u) => give(u, { t: u.def.build ? o.t : "guard", target: v.id }));
       }
       case "reclaim": {
         if (!this.wrecks.has(o.target)) return "no such wreck";
         const bs = us.filter((u) => u.def.build);
         if (!bs.length) return "only builders reclaim";
-        for (const u of bs) give(u, { ...o });
-        return null;
+        return bs.map((u) => give(u, { ...o }));
       }
       default: {
-        const x = clampW(o.x), z = clampW(o.z);
-        const slots = cmd.slots ?? this.formation(us, x, z);
-        us.forEach((u, i) => {
-          const s = slots[i] ?? { x, z };
-          if (o.t === "patrol" && !u.orders.some((q) => q.t === "patrol")) {
-            give(u, { t: "patrol", x: u.x, z: u.z });
-            u.orders.push({ t: "patrol", x: s.x, z: s.z, fx: x, fz: z });
-          } else if (o.t === "patrol") u.orders.push({ t: "patrol", x: s.x, z: s.z, fx: x, fz: z });
-          else give(u, { t: o.t, x: s.x, z: s.z, fx: cmd.slots ? s.x : x, fz: cmd.slots ? s.z : z });
+        const x = clampW(o.x), z = clampW(o.z), at = slots ?? this.formation(us, x, z);
+        return us.map((u, i) => {
+          const s = at[i] ?? { x, z };
+          if (o.t !== "patrol") return give(u, { t: o.t, x: s.x, z: s.z, fx: slots ? s.x : x, fz: slots ? s.z : z });
+          const to: Order = { t: "patrol", x: s.x, z: s.z, fx: x, fz: z };
+          return u.orders.some((q) => q.t === "patrol") ? { u, orders: [to], more: true } : give(u, { t: "patrol", x: u.x, z: u.z }, to);
         });
-        return null;
       }
     }
+  }
+
+  /** Where the building of an order goes: on the grid, and an extractor on the metal spot nearby. */
+  private siteOf(o: Extract<Order, { t: "build" }>): { x: number; z: number } | undefined {
+    const s = o.def === "mex" ? this.spotAt(o.x, o.z, 40) : this.snap(o.def, o.x, o.z);
+    return s && { x: s.x, z: s.z };
   }
 
   /** One slot per unit in a block around the goal, matched so paths do not cross. */
@@ -530,7 +577,7 @@ export class Sim {
         if (this.detects(u.owner, v)) this.engage(u, v);
         else {
           const g = this.players[u.owner]!.ghosts.get(v.id);
-          if (g) this.go(u, g.x, g.z, u.def.weapon!.range * 0.8);
+          if (g) this.go(u, g.x, g.z, REACH.look(u));
           else if (!u.hasGoal || u.arrived) return this.done(u); // lost it: finish the walk to where it was
         }
         return;
@@ -538,8 +585,7 @@ export class Sim {
       case "overcharge": {
         const v = this.get(o.target);
         if (!v || !this.detects(u.owner, v)) return this.done(u);
-        const g = gap(u, v);
-        if (g > OVERCHARGE.range) return this.go(u, v.x, v.z, OVERCHARGE.range * 0.9);
+        if (dist(u.x - v.x, u.z - v.z) > REACH.overcharge(v.def.radius)) return this.go(u, v.x, v.z, OVERCHARGE.range * 0.9);
         u.hasGoal = false;
         const p = this.players[u.owner]!;
         if (u.overcharge > 0 || p.energy < OVERCHARGE.energy) return;
@@ -557,15 +603,14 @@ export class Sim {
         if (u.def.build && this.assist(u, v)) return;
         const e = u.def.weapon ? this.get(u.target) : undefined;
         if (e && u.def.cls === "ground" && gap(v, e) < 260) return this.engage(u, e);
-        const keep = v.def.radius + 34;
-        if (dist(u.x - v.x, u.z - v.z) > keep + 14) this.go(u, v.x, v.z, keep);
+        if (dist(u.x - v.x, u.z - v.z) > REACH.guard(v.def.radius)) this.go(u, v.x, v.z, v.def.radius + 34);
         else u.hasGoal = false;
         return;
       }
       case "repair": {
         const v = this.get(o.target);
         if (!v || !u.def.build) return this.done(u);
-        if (!this.assist(u, v)) { if (v.def.build) { if (gap(u, v) > u.def.build.range) this.go(u, v.x, v.z, u.def.build.range * 0.8 + v.def.radius); else u.hasGoal = false; } else this.done(u); }
+        if (!this.assist(u, v)) { if (v.def.build) { if (dist(u.x - v.x, u.z - v.z) > REACH.help(u, v.def.radius)) this.go(u, v.x, v.z, u.def.build.range * 0.8 + v.def.radius); else u.hasGoal = false; } else this.done(u); }
         return;
       }
       case "reclaim": {
@@ -578,7 +623,7 @@ export class Sim {
           u.orders[0] = { t: "reclaim", target: best.id };
           return;
         }
-        if (dist(w.x - u.x, w.z - u.z) > u.def.build!.range) this.go(u, w.x, w.z, u.def.build!.range * 0.85);
+        if (dist(w.x - u.x, w.z - u.z) > REACH.reclaim(u)) this.go(u, w.x, w.z, u.def.build!.range * 0.85);
         else { u.hasGoal = false; u.job = { kind: "reclaim", id: w.id }; }
         return;
       }
@@ -587,12 +632,12 @@ export class Sim {
   }
 
   private build(u: Unit, o: Extract<Order, { t: "build" }>): void {
-    const def = DEFS[o.def], b = u.def.build!;
+    const def = DEFS[o.def];
     if (o.site) {
       const s = this.get(o.site);
       if (!s || s.progress >= 1) return this.done(u);
     }
-    const reach = b.range + def.radius;
+    const reach = REACH.build(u, def.radius);
     if (dist(u.x - o.x, u.z - o.z) > reach) return this.go(u, o.x, o.z, reach * 0.88);
     u.hasGoal = false;
     if (!o.site) {
@@ -610,26 +655,29 @@ export class Sim {
 
   /** Put a builder to work on whatever this friendly unit needs. False when it needs nothing. */
   private assist(u: Unit, v: Unit): boolean {
-    const b = u.def.build!;
-    let kind: "site" | "repair" | "factory" | null = null, on = v;
-    if (v.progress < 1) kind = "site";
-    else if (v.hp < v.def.hp - 1) kind = "repair";
-    else if (v.making) kind = "factory";
-    else if (v.job && (v.job.kind === "site" || v.job.kind === "factory")) { const t = this.get(v.job.id); if (t) { on = t; kind = v.job.kind; } }
-    if (!kind) return false;
-    if (gap(u, on) > b.range) this.go(u, on.x, on.z, b.range * 0.85 + on.def.radius * 0.7);
+    const need = this.need(v);
+    if (!need) return false;
+    const { kind, on } = need;
+    if (dist(u.x - on.x, u.z - on.z) > REACH.help(u, on.def.radius)) this.go(u, on.x, on.z, u.def.build!.range * 0.85 + on.def.radius * 0.7);
     else { u.hasGoal = false; u.job = { kind, id: on.id }; }
     return true;
+  }
+  /** What a builder finds to do at a unit of its own side: on the unit itself, or on what that one is building. */
+  need(v: Unit): { kind: "site" | "repair" | "factory"; on: Unit } | null {
+    if (v.progress < 1) return { kind: "site", on: v };
+    if (v.hp < v.def.hp - 1) return { kind: "repair", on: v };
+    if (v.making) return { kind: "factory", on: v };
+    const on = v.job && (v.job.kind === "site" || v.job.kind === "factory") ? this.get(v.job.id) : undefined;
+    return on ? { kind: v.job!.kind as "site" | "factory", on } : null;
   }
 
   private engage(u: Unit, v: Unit): void {
     const w = u.def.weapon!;
     if (u.def.cls === "air") return this.go(u, v.x, v.z, 0);
-    const g = gap(u, v);
-    if (g > w.range * 0.92) this.go(u, v.x, v.z, w.range * 0.85 + v.def.radius * 0.7);
-    else if (w.minRange && dist(u.x - v.x, u.z - v.z) < w.minRange) {
-      const a = Math.atan2(u.x - v.x, u.z - v.z);
-      this.go(u, clampW(u.x + Math.sin(a) * 60), clampW(u.z + Math.cos(a) * 60), 4);
+    if (dist(u.x - v.x, u.z - v.z) > REACH.attack(u, v.def.radius)) this.go(u, v.x, v.z, w.range * 0.85 + v.def.radius * 0.7);
+    else if (dist(u.x - v.x, u.z - v.z) < REACH.tooNear(u)) {
+      const to = backOff(u, v);
+      this.go(u, to.x, to.z, 4);
     } else u.hasGoal = false;
   }
 

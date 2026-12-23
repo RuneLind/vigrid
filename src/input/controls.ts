@@ -1,4 +1,5 @@
 import { CELL, DEFS, type DefId } from "../sim/defs.ts";
+import { Nav } from "../sim/nav.ts";
 import type { Order, Sim, Unit } from "../sim/sim.ts";
 import type { Overlay, Scene3D } from "../render/scene.ts";
 import { readWheel, type WheelPrefs } from "./wheel.ts";
@@ -16,16 +17,20 @@ export class Controls {
   buildKeys = false;
   mx = innerWidth / 2; my = innerHeight / 2;
   box: { x0: number; y0: number; x1: number; y1: number } | null = null;
+  /** the line being drawn with the right button, whether or not it will be used */
+  private stroke: { x: number; z: number }[] | null = null;
   private down: { b: number; x: number; y: number; world: { x: number; z: number }; moved: boolean } | null = null;
   private groups = new Map<string, number[]>();
   private keys = new Set<string>();
   private lastClick = { t: 0, id: 0 };
   private idleAt = 0;
   private gesture = 1;
+  private onMap = false;
+  private alt = false;
   private off = new AbortController();
 
   constructor(private sim: Sim, private scene: Scene3D, private canvas: HTMLCanvasElement, readonly me: number, private prefs: WheelPrefs, private hooks: Hooks) {
-    this.overlay = { viewer: me, selected: new Set(), hover: 0, place: null, line: null, showOrders: false };
+    this.overlay = { viewer: me, selected: new Set(), hover: 0, place: null, line: null, showOrders: false, next: [] };
     const o = { signal: this.off.signal }, np = { signal: this.off.signal, passive: false };
     canvas.addEventListener("wheel", (e) => this.wheel(e), np);
     // the page itself must never zoom or swipe back, wherever the cursor is
@@ -36,8 +41,8 @@ export class Controls {
     window.addEventListener("pointerup", (e) => this.release(e), o);
     canvas.addEventListener("contextmenu", (e) => e.preventDefault(), o);
     window.addEventListener("keydown", (e) => this.key(e), o);
-    window.addEventListener("keyup", (e) => { this.keys.delete(e.key); this.overlay.showOrders = e.shiftKey; }, o);
-    window.addEventListener("blur", () => { this.keys.clear(); this.down = this.box = this.overlay.line = null; }, o);
+    window.addEventListener("keyup", (e) => { this.keys.delete(e.key); this.overlay.showOrders = e.shiftKey; this.alt = e.altKey; }, o);
+    window.addEventListener("blur", () => { this.keys.clear(); this.down = this.box = this.stroke = this.overlay.line = null; this.overlay.showOrders = false; }, o);
   }
   dispose(): void { this.off.abort(); }
 
@@ -62,6 +67,18 @@ export class Controls {
     const over = this.down ? null : this.unitAt(this.mx, this.my);
     this.overlay.hover = over?.id ?? 0;
     if (this.overlay.place) this.preview();
+    this.overlay.line = this.stroke && !this.mode && !this.overlay.place && this.liners().length > 1 ? this.stroke : null; // if letting go now would use it
+    this.overlay.next = this.overlay.showOrders ? this.upcoming() : [];
+  }
+
+  /** The orders a click here and now would queue, to preview the way there. */
+  private upcoming(): Order[] {
+    const { place: p, line } = this.overlay;
+    if (this.me < 0 || !this.onMap || this.box || (this.down?.b === 2 && (this.mode || p || (this.stroke?.length ?? 0) > 1) && !line)) return [];
+    if (p) return p.at.filter((_, i) => p.ok[i]).map((q) => ({ t: "build", def: p.def, ...q }));
+    if (line && line.length > 1) return [{ t: this.alt ? "attackMove" : "move", ...line[line.length >> 1]! }];
+    const o = this.mode ? this.modeOrder(this.mx, this.my) : this.orderAt(this.mx, this.my);
+    return o ? [o] : [];
   }
 
   // -------------------------------------------------------------- wheel, pinch
@@ -95,6 +112,9 @@ export class Controls {
   private move(e: PointerEvent): void {
     const px = this.mx, py = this.my;
     this.mx = e.clientX; this.my = e.clientY;
+    this.onMap = e.target === this.canvas;
+    this.alt = e.altKey;
+    this.overlay.showOrders = e.shiftKey; // the key may have changed while another window had the keyboard
     const d = this.down;
     if (!d) return;
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > DRAG) d.moved = true;
@@ -102,14 +122,14 @@ export class Controls {
     if (d.b === 1) this.scene.cam.pan(px - e.clientX, py - e.clientY);
     else if (d.b === 0 && !this.overlay.place && !this.mode) this.box = { x0: d.x, y0: d.y, x1: e.clientX, y1: e.clientY };
     else if (d.b === 2 && this.overlay.selected.size > 1 && this.me >= 0) {
-      const w = this.scene.cam.pick(e.clientX, e.clientY), l = (this.overlay.line ??= [d.world]), last = l[l.length - 1]!;
+      const w = this.scene.cam.pick(e.clientX, e.clientY), l = (this.stroke ??= [d.world]), last = l[l.length - 1]!;
       if (Math.hypot(w.x - last.x, w.z - last.z) > 8) l.push(w);
     }
   }
 
   private release(e: PointerEvent): void {
-    const d = this.down, box = this.box, line = this.overlay.line;
-    this.down = null; this.box = null; this.overlay.line = null;
+    const d = this.down, box = this.box, line = this.stroke;
+    this.down = null; this.box = null; this.stroke = null;
     if (!d) return;
     if (d.b === 2) {
       if (this.overlay.place || this.mode) return this.cancel();
@@ -165,46 +185,63 @@ export class Controls {
 
   // ------------------------------------------------------------------- orders
 
-  private issue(order: Order, queue: boolean, slots?: { x: number; z: number }[]): void {
+  /** @returns why the units do not take the order, if they do not */
+  private issue(order: Order, queue: boolean, slots?: { x: number; z: number }[]): string | null {
     const units = this.selection.filter((u) => u.owner === this.me && u.def.cls !== "building").map((u) => u.id);
-    if (units.length) this.sim.issue(this.me, { c: "order", units, order, queue, slots });
+    return units.length ? this.sim.issue(this.me, { c: "order", units, order, queue, slots }) : null;
   }
 
   private context(px: number, py: number, queue: boolean): void {
+    const o = this.orderAt(px, py), w = this.scene.cam.pick(px, py);
     if (this.me < 0) return;
+    for (const f of this.selection) if (f.owner === this.me && f.def.cls === "building" && f.def.build) this.sim.issue(this.me, { c: "rally", factory: f.id, x: w.x, z: w.z });
+    // an extractor that cannot go here after all, because of something out of sight: go and look
+    if (o && this.issue(o, queue) && o.t === "build") this.issue({ t: "move", x: w.x, z: w.z }, queue);
+  }
+
+  /** What a two-finger click on this spot tells the selected units to do. */
+  private orderAt(px: number, py: number): Order | null {
     const sel = this.selection.filter((u) => u.owner === this.me);
-    if (!sel.length) return;
+    if (this.me < 0 || !sel.length) return null;
     const w = this.scene.cam.pick(px, py), t = this.unitAt(px, py), builders = sel.some((u) => u.def.build && u.def.cls !== "building");
-    for (const f of sel) if (f.def.cls === "building" && f.def.build) this.sim.issue(this.me, { c: "rally", factory: f.id, x: w.x, z: w.z });
-    if (t && t.owner !== this.me) return this.issue({ t: "attack", target: t.id }, queue);
-    if (t && !sel.includes(t)) return this.issue({ t: builders ? "repair" : "guard", target: t.id }, queue);
+    if (t && t.owner !== this.me) return { t: "attack", target: t.id };
+    if (t && !sel.includes(t)) return { t: builders ? "repair" : "guard", target: t.id };
     if (builders) {
       const wreck = this.wreckAt(w.x, w.z);
-      if (wreck) return this.issue({ t: "reclaim", target: wreck }, queue);
+      if (wreck) return { t: "reclaim", target: wreck };
       const spot = this.sim.spotAt(w.x, w.z, Math.max(18, 12 * this.scene.cam.unitsPerPixel));
-      if (spot && this.sim.spotOwner(spot.id) === undefined) return this.issue({ t: "build", def: "mex", x: spot.x, z: spot.z }, queue);
+      if (spot && this.sim.spotLooksFree(this.me, spot)) return { t: "build", def: "mex", x: spot.x, z: spot.z };
     }
-    this.issue({ t: "move", x: w.x, z: w.z }, queue);
+    return { t: "move", x: w.x, z: w.z };
   }
 
   private wreckAt(x: number, z: number): number {
     let best = 0, bd = Math.max(16, 12 * this.scene.cam.unitsPerPixel);
-    for (const w of this.sim.wrecks.values()) { const d = Math.hypot(w.x - x, w.z - z) - w.def.radius * 0.5; if (d < bd) { bd = d; best = w.id; } }
+    const { explored, ghosts } = this.sim.players[this.me]!, stands = (w: { id: number; x: number; z: number }) => { for (const g of ghosts.values()) if (g.x === w.x && g.z === w.z && g.id < w.id) return true; return false; }; // as far as the player knows; an older wreck was there before the building
+    for (const w of this.sim.wrecks.values()) { if (!explored[Nav.cell(w.x, w.z)] || stands(w)) continue; const d = Math.hypot(w.x - x, w.z - z) - w.def.radius * 0.5; if (d < bd) { bd = d; best = w.id; } }
     return best;
   }
 
   private modeClick(e: PointerEvent): void {
-    const m = this.mode!, w = this.scene.cam.pick(e.clientX, e.clientY), t = this.unitAt(e.clientX, e.clientY);
-    if (m === "attackMove" && t && t.owner !== this.me) this.issue({ t: "attack", target: t.id }, e.shiftKey);
-    else if (m === "attackMove" || m === "patrol" || m === "move") this.issue({ t: m, x: w.x, z: w.z }, e.shiftKey);
-    else if (m === "reclaim") { const id = this.wreckAt(w.x, w.z); if (id) this.issue({ t: "reclaim", target: id }, e.shiftKey); }
-    else if (t) this.issue({ t: m, target: t.id }, e.shiftKey);
+    const o = this.modeOrder(e.clientX, e.clientY);
+    if (o) this.issue(o, e.shiftKey);
     if (!e.shiftKey) this.setMode(null);
   }
 
+  private modeOrder(px: number, py: number): Order | null {
+    const m = this.mode!, w = this.scene.cam.pick(px, py), t = this.unitAt(px, py);
+    if (m === "attackMove" && t && t.owner !== this.me) return { t: "attack", target: t.id };
+    if (m === "attackMove" || m === "patrol" || m === "move") return { t: m, x: w.x, z: w.z };
+    if (m === "reclaim") { const id = this.wreckAt(w.x, w.z); return id ? { t: "reclaim", target: id } : null; }
+    return t ? { t: m, target: t.id } : null;
+  }
+
+  /** Who takes part in a drawn line. It takes two. */
+  private liners(): Unit[] { return this.selection.filter((u) => u.owner === this.me && u.def.cls !== "building"); }
+
   /** Spread the group along a drawn line. */
   private orderLine(l: { x: number; z: number }[], e: PointerEvent): void {
-    const us = this.selection.filter((u) => u.owner === this.me && u.def.cls !== "building");
+    const us = this.liners();
     if (us.length < 2) return;
     const len = l.slice(1).map((p, i) => Math.hypot(p.x - l[i]!.x, p.z - l[i]!.z)), total = len.reduce((a, b) => a + b, 0);
     const at = (d: number) => { let i = 0; while (i < len.length - 1 && d > len[i]!) d -= len[i++]!; const a = l[i]!, b = l[i + 1]!, k = len[i] ? d / len[i]! : 0; return { x: a.x + (b.x - a.x) * k, z: a.z + (b.z - a.z) * k }; };
@@ -246,9 +283,11 @@ export class Controls {
   // ----------------------------------------------------------------- keyboard
 
   private key(e: KeyboardEvent): void {
-    if ((e.target as HTMLElement).closest?.("input, textarea, select, dialog") || e.metaKey) return;
+    if ((e.target as HTMLElement).closest?.("input, textarea, select, dialog")) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     this.overlay.showOrders = e.shiftKey;
+    this.alt = e.altKey;
+    if (e.metaKey) return;
     if (k.startsWith("Arrow") || k === "+" || k === "=" || k === "-") { this.keys.add(k); e.preventDefault(); return; }
     if (e.repeat) return;
     const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
