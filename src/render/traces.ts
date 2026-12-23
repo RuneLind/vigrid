@@ -27,6 +27,7 @@ export class Traces {
   private passed = 0;
   /** The same, but never more than the real time, so that a match at high speed does not drown in dust. */
   private dt = 0;
+  private viewer = -1;
 
   constructor(private sim: Sim, private fx: Particles) {}
   dispose(): void { this.marks.dispose(); }
@@ -37,6 +38,7 @@ export class Traces {
     this.passed = this.now < 0 ? 0 : Math.max(0, now - this.now);
     this.now = now;
     this.dt = Math.min(dt, this.passed);
+    this.viewer = viewer;
     if (this.sim.tick === this.lastTick) return;
     this.lastTick = this.sim.tick;
     this.leaveMarks(viewer);
@@ -84,8 +86,8 @@ export class Traces {
   }
 
   /** How hot a wreck still is: 1 when it has just been hit, 0 when it has burnt out. Also 0 where the viewer does not see it now, or it would tell of a fight that nobody saw. */
-  heat(w: Wreck, viewer = -1): number {
-    if (viewer >= 0 && !this.sim.sees(viewer, { owner: -1, x: w.x, z: w.z })) return 0;
+  heat(w: Wreck): number {
+    if (this.viewer >= 0 && !this.sim.sees(this.viewer, { owner: -1, x: w.x, z: w.z })) return 0;
     return Math.max(0, 1 - (this.sim.tick - (this.burning.get(w.id) ?? -1e9)) / (BURN * 10));
   }
 

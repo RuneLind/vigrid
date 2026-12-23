@@ -1,18 +1,23 @@
 import * as THREE from "three";
+import type { StrategicCamera } from "./camera.ts";
 import { behind } from "./frame.ts";
+
+/** How far out from a ring its dark rim goes, in CSS pixels. */
+export const RIM = 4;
 
 /** Rings round what is selected. The line is as wide on the screen at every distance and on every screen, with a faint glow inside it. */
 export class Rings {
   readonly mesh: THREE.InstancedMesh;
   private n = 0;
   private o = new THREE.Matrix4();
-  constructor(private max: number) {
-    this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(2.3, 2.3).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+  constructor(private max: number, private cam: Pick<StrategicCamera, "project">) {
+    this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
       transparent: true, depthTest: false, depthWrite: false, uniforms: { uView: behind.uView, uScreen: behind.uScreen },
-      vertexShader: "varying vec2 vP; varying vec3 vC; void main(){ vP = position.xz; vC = instanceColor; gl_Position = projectionMatrix*viewMatrix*instanceMatrix*vec4(position, 1.); }",
+      // an instance is as wide as its square, and as high as the radius of the ring on it
+      vertexShader: "varying vec2 vP; varying vec3 vC; void main(){ vP = position.xz*instanceMatrix[0].x/instanceMatrix[1].y; vC = instanceColor; gl_Position = projectionMatrix*viewMatrix*instanceMatrix*vec4(position, 1.); }",
       fragmentShader: /* glsl */ `varying vec2 vP; varying vec3 vC; uniform vec2 uView, uScreen;
-        void main(){ float r = length(vP), px = max(1e-4, fwidth(r)*uScreen.y/uView.y), off = abs(r - 1.); // one CSS pixel
-          float line = 1. - smoothstep(px*1.2, px*2.1, off), dark = 1. - smoothstep(px*2., px*4., off), glow = step(r, 1.)*pow(r, 7.)*.30;
+        void main(){ float r = length(vP), px = max(1e-4, length(vec2(dFdx(r), dFdy(r)))*uScreen.y/uView.y), off = abs(r - 1.); // one CSS pixel. fwidth would make the line thicker on the diagonals
+          float line = 1. - smoothstep(px*1.2, px*2.1, off), dark = 1. - smoothstep(px*2., px*${RIM.toFixed(1)}, off), glow = step(r, 1.)*pow(r, 7.)*.30;
           gl_FragColor = vec4(vC*max(line, glow*(1. - dark)), max(line*.95, max(glow, dark*.38)));
           #include <colorspace_fragment>
         }`,
@@ -24,7 +29,9 @@ export class Rings {
   begin(): void { this.n = 0; }
   put(x: number, y: number, z: number, r: number, color: THREE.Color): void {
     if (this.n >= this.max) return;
-    this.mesh.setMatrixAt(this.n, this.o.makeScale(r, r, r).setPosition(x, y + 1, z)); this.mesh.setColorAt(this.n++, color);
+    // the radius in CSS pixels, where it gets the fewest: on the far side or to the side. The square ends where the rim does
+    const at = (dx: number, dz: number) => this.cam.project(x + dx, y + 1, z + dz), s = r * 1.1, px = Math.min(at(0, -r).y - at(0, -s).y, at(s, 0).x - at(r, 0).x) * 10, half = r * (1 + RIM / Math.max(1, px));
+    this.mesh.setMatrixAt(this.n, this.o.makeScale(half, r, half).setPosition(x, y + 1, z)); this.mesh.setColorAt(this.n++, color);
   }
   end(): void {
     this.mesh.count = this.n;

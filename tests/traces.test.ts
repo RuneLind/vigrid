@@ -80,15 +80,22 @@ describe("what driving and fighting leave behind", () => {
     }
   });
 
-  test("a wreck glows less and less, and not at all where the player does not see it", () => {
+  test("a wreck glows and burns less and less, and not at all where the player does not see it", () => {
     const m = show(), v = m.s.spawn("tank", 1, m.b.x + 60, m.b.z, 1);
     (m.s as unknown as { hurt(v: Unit, dmg: number, by: number): void }).hurt(v, 1e6, 0);
     m.run(0.2);
-    const w = [...m.s.wrecks.values()][0]!, see = (on: boolean) => { m.s.players[0]!.visible.fill(on ? 1 : 0); };
-    see(true); expect(m.t.heat(w, 0)).toBeGreaterThan(0.97);
-    see(false); expect([m.t.heat(w, 0), m.t.heat(w, -1) > 0.97]).toEqual([0, true]); // whoever watches both sides sees all of it
-    m.run(11); see(true); expect(Math.abs(m.t.heat(w, 0) - 0.5)).toBeLessThan(0.03);
-    m.run(12); see(true); expect(m.t.heat(w, 0)).toBe(0);
+    const w = [...m.s.wrecks.values()][0]!;
+    /** Seconds of the match, seen by a player or by one who watches both sides (-1): how hot the wreck is after them, and how much fire and smoke came from it. */
+    const watch = (viewer: number, sees: boolean, seconds: number) => {
+      const was = m.n.dust;
+      for (let i = 0; i < seconds * 10; i++) { m.s.tick++; m.s.players[0]!.visible.fill(sees ? 1 : 0); m.t.frame(0, 0.1, viewer); m.t.fire(w, 0); }
+      return [m.t.heat(w), m.n.dust - was] as [number, number];
+    };
+    const [fresh, much] = watch(0, true, 2); expect([Math.abs(fresh - 0.9) < 0.02, much > 20]).toEqual([true, true]);
+    expect(watch(0, false, 2)).toEqual([0, 0]);
+    const [both, some] = watch(-1, false, 2); expect([Math.abs(both - 0.72) < 0.02, some > 15]).toEqual([true, true]);
+    expect(watch(0, true, 17)[0]).toBe(0);
+    expect(watch(0, true, 2)).toEqual([0, 0]); // burnt out
   });
 
   test("a burning wreck has flames, smoke and a glow on the ground", () => {

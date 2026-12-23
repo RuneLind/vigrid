@@ -131,7 +131,7 @@ export class Scene3D {
   private cover: Cover;
   private icons = new Sprites("icons", 2600);
   private bars = new Sprites("bars", 900);
-  private rings = new Rings(700);
+  private rings: Rings;
   private lines = new Lines(30000);
   private fogVersion = -1;
   private fogViewer = -2;
@@ -150,6 +150,7 @@ export class Scene3D {
 
   constructor(private canvas: HTMLCanvasElement, private sim: Sim) {
     this.cam = new StrategicCamera((x, z) => sim.height(x, z));
+    this.rings = new Rings(700, this.cam);
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, powerPreference: "high-performance" }); // `Frame` has both of its own
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
     this.gl.toneMappingExposure = 1.12;
@@ -240,11 +241,10 @@ export class Scene3D {
       if (near) {
         const y = sim.height(w.x, w.z);
         this.o.position.set(w.x, y - (w.def.cls === "building" ? 0 : w.def.height * 0.18), w.z); const flat = w.def.cls === "building"; this.o.rotation.set(flat ? 0 : 0.12, w.heading, flat ? 0 : 0.16, "YXZ"); this.o.scale.set(1, flat ? 0.45 : 0.7, 1); this.o.updateMatrix();
-        const hot = this.traces.heat(w, ov.viewer);
-        this.part(w.def.id, "body")!.put(this.o.matrix, GREY, 1, 0, WRECKED + hot);
+        this.part(w.def.id, "body")!.put(this.o.matrix, GREY, 1, 0, WRECKED + this.traces.heat(w));
         // on the ground, although the wreck itself has sunk into it askew
         this.contact(w.def, this.m3.compose(this.v.set(w.x, y, w.z), this.lie(w.x, w.z, w.def.radius, w.heading), ONE));
-        if (cam.dist < 900 && hot > 0) this.traces.fire(w, y);
+        if (cam.dist < 900) this.traces.fire(w, y);
       } else if (w.full > 80) this.icons.put(w.x, sim.height(w.x, w.z), w.z, WRECK, ICON_WRECK, 5, strat * 0.55);
     }
 

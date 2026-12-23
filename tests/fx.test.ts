@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import * as THREE from "three";
 import { ICON_FROM, ICON_FULL } from "../src/render/camera.ts";
 import { Beams, Particles } from "../src/render/fx.ts";
+import { RIM } from "../src/render/signs.ts";
 import { sameLuck } from "./luck.ts";
 
 sameLuck();
@@ -49,7 +50,7 @@ describe("the shaders keep to what GLSL defines", () => {
       const edges: string[] = [];
       for (let i = m.index + m[0].length, from = i, deep = 0; edges.length < 2; i++) { const c = text[i]; if (c === "(" || c === "{") deep++; else if (c === ")" || c === "}") deep--; else if (c === "," && !deep) { edges.push(text.slice(from, i)); from = i + 1; } }
       // work both out for small and large values of everything they are made of; one that is not listed here fails
-      const make = new Function("px", "size", "BARE", "min", "max", `const aa = px, w = size, small = size, pr = { x: size && 1, y: 0 }, vC = { x: 0, y: size }, ICON_FROM = ${ICON_FROM}, ICON_FULL = ${ICON_FULL}; return [${edges.map((e) => e.replace(/\$\{(.*?)\}/g, "+($1)")).join(", ")}];`) as (...a: unknown[]) => [number, number];
+      const make = new Function("px", "size", "BARE", "min", "max", `const aa = px, w = size, small = size, pr = { x: size && 1, y: 0 }, vC = { x: 0, y: size }, ICON_FROM = ${ICON_FROM}, ICON_FULL = ${ICON_FULL}, RIM = ${RIM}; return [${edges.map((e) => e.replace(/\$\{(.*?)\}/g, "+($1)")).join(", ")}];`) as (...a: unknown[]) => [number, number];
       seen++;
       for (const px of [1e-4, 0.05, 3]) for (const size of [0, 0.5, 60]) { const [a, b] = make(px, size, 9, Math.min, Math.max); if (!(+a < +b)) { wrong.push(`${f}: ${m[0]}${edges}`); break; } }
     }
@@ -58,7 +59,7 @@ describe("the shaders keep to what GLSL defines", () => {
   });
 
   test("the width of a pixel is never taken for nothing where an edge is made from it", () => {
-    const widths = files.flatMap(([f, text]) => [...text.matchAll(/\b(px|aa) = (?:max\([^;]*?|[^;,]*)fwidth[^;]*;/g)].map((m) => ({ f, name: m[1], text: m[0], used: new RegExp(`smoothstep\\([^;]*[+-] ?${m[1]}\\b`).test(text) })));
+    const widths = files.flatMap(([f, text]) => [...text.matchAll(/\b(px|aa) = (?:max\([^;]*?|[^;,]*)(?:fwidth|dFdx)[^;]*;/g)].map((m) => ({ f, name: m[1], text: m[0], used: new RegExp(`smoothstep\\((?:[^;]*[+-] ?)?${m[1]}\\b`).test(text) })));
     expect(widths.length).toBeGreaterThan(3);
     for (const w of widths) if (w.used) expect(w.text).toContain("max(1e-4, ");
   });
