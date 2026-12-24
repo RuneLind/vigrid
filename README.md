@@ -36,7 +36,7 @@ It works for the script AI too, and in a match you play yourself, where it spoil
 
 ## Watching a match
 
-If no side is yours, you start with both sides in sight and no fog. **O**, or "Fog of war", lays the fog where neither side sees.
+If no side is yours, you start with both sides in sight and no fog. **O**, or "Fog of war", lays the fog where neither side sees. Through one side's eyes you always have the fog of that side.
 
 **T**, or "Graphs", shows and hides four graphs of how each side has done since the start: metal and energy per second, what its army is worth, and what it has destroyed. Point at a graph to read the numbers of that moment. After a match you played yourself, you can have both too.
 

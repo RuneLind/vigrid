@@ -365,6 +365,14 @@ test("after the match the panel tells of a unit, but offers no orders that nobod
   h.ctl.selection = [f]; h.draw(); expect(h.all().length).toBe(0);
 });
 
+test("the tips of the first two graphs name all that makes metal and energy", async () => {
+  const { s } = setup(); await panel(s, [], { ...WATCH, overlay: { viewer: ALL, place: null, showOrders: false, plans: false } });
+  const tip = (i: number) => $("graphs").children[i]!.title.toLowerCase(), makers = (what: "metal" | "energy") => Object.values(DEFS).filter((d) => d.makes?.[what] || (what === "metal" && d.convert)).map((d) => d.id === "commander" ? d.id : d.name.toLowerCase());
+  expect(makers("metal").length).toBeGreaterThan(2);
+  expect(makers("metal").filter((n) => !tip(1).includes(n))).toEqual([]);
+  expect(makers("energy").filter((n) => !tip(2).includes(n))).toEqual([]);
+});
+
 test("both lines of a graph share an axis that ends at a round number", async () => {
   const { s } = setup(), h = await panel(s, [], { ...WATCH, overlay: { viewer: ALL, place: null, showOrders: false, plans: false } }), { roof } = await import("../src/ui/graphs.ts"), cv = $("graphs").children[1]!.children[1]!;
   expect([0, 3, 10, 10.1, 20, 21, 31, 51, 100, 101, 999, 1000, 4229, 88000].map(roof)).toEqual([10, 10, 10, 20, 20, 30, 50, 100, 100, 200, 1000, 1000, 5000, 100000]);
