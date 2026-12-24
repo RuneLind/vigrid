@@ -83,7 +83,10 @@ export class Controls {
     if (k.has("+") || k.has("=")) this.scene.cam.zoom(Math.exp(-dt * 2.4), this.mx, this.my);
     if (k.has("-")) this.scene.cam.zoom(Math.exp(dt * 2.4), this.mx, this.my);
     for (const id of this.overlay.selected) if (!this.sim.get(id)) this.overlay.selected.delete(id);
-    if (this.buildKeys && !this.selection.some((u) => u.def.build && u.def.cls !== "building")) this.cancel(); // the last builder died
+    if ((this.buildKeys || this.overlay.place) && !this.selection.some((u) => u.def.build && u.def.cls !== "building")) { // the last builder died
+      if (this.overlay.place) this.down = this.stroke = null; // letting go would select or order something else instead
+      this.cancel();
+    }
     const over = this.down ? null : this.unitAt(this.mx, this.my);
     this.overlay.hover = over?.id ?? 0;
     if (this.overlay.place) this.preview();

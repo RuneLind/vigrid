@@ -20,6 +20,7 @@ class El {
   remove() { const up = this.up; if (up) up.kids.splice(up.kids.indexOf(this), 1); this.up = null; }
   replaceWith(e: El) { const up = this.up!; up.kids[up.kids.indexOf(this)] = e; e.up = up; this.up = null; }
   get children(): El[] { return this.kids.filter((e): e is El => e instanceof El); }
+  get firstChild(): El | string | null { return this.kids[0] ?? null; }
   get lastElementChild(): El | null { return this.children.at(-1) ?? null; }
   get textContent(): string { return this.kids.map((e) => (e instanceof El ? e.textContent : e)).join(""); }
   set textContent(t: string) { this.replaceChildren(t); }
@@ -259,12 +260,17 @@ test("what one was told stays on show when the fog lifts, and goes when another 
 
 test("text one has marked in a model's report stays marked, and the new report comes when it no longer is", async () => {
   const { s } = setup(), d = { side: 1, status: "", error: "", busy: false, turns: 0, log: [], report: "REPORT 1" }, h = await panel(s, [], { me: -1, side: -1, eyes: -1, overlay: { viewer: -1, place: null, showOrders: false, plans: false } }, [d]);
-  const fold = $("llms").children[0]!.children.find((e) => e.tag === "details")!, page = fold.children[1]!, mark = (isCollapsed: boolean, at: El) => { Object.assign(globalThis, { getSelection: () => ({ isCollapsed, containsNode: (n: El, part: boolean) => part && n === at }) }); }; // the text itself is marked, not all of the report
+  const fold = $("llms").children[0]!.children.find((e) => e.tag === "details")!, page = fold.children[1]!;
+  /** Marks from one letter of the report to another. Below 0 is before the report, above 8 after it. */
+  const mark = (from: number, to: number) => { Object.assign(globalThis, { getSelection: () => ({ isCollapsed: from === to, rangeCount: 1, getRangeAt: () => ({ comparePoint: (t: unknown, i: number) => { expect([t, i >= 0 && i <= 8]).toEqual([page.firstChild, true]); return i < from ? -1 : i > to ? 1 : 0; } }) }) }); };
   const next = (n: number) => { d.report = `REPORT ${n}`; h.draw(); return page.textContent; };
-  mark(false, page); fold.open = true; expect(next(2)).toBe("REPORT 1");
+  fold.open = true;
+  for (const [from, to] of [[2, 5], [0, 1], [7, 8], [-9, 1], [7, 99], [-9, 99]] as const) { mark(from, to); expect([from, to, next(2)]).toEqual([from, to, "REPORT 1"]); }
   fold.open = false; expect(next(2)).toBe("REPORT 2"); fold.open = true; // nobody can copy from a closed one
-  mark(false, new El("p")); expect(next(3)).toBe("REPORT 3"); // something else is marked
-  mark(true, page); expect(next(4)).toBe("REPORT 4"); // a click there marks nothing
+  // what ends where the report begins, starts where it ends, or is no more than a click, marks nothing in it
+  let n = 3; for (const [from, to] of [[-9, -5], [-9, 0], [8, 99], [20, 99], [4, 4]] as const) { mark(from, to); expect([from, to, next(n)]).toEqual([from, to, `REPORT ${n++}`]); }
+  Object.assign(globalThis, { getSelection: () => ({ isCollapsed: true, rangeCount: 0, getRangeAt: () => { throw new Error("nothing is marked"); } }) }); expect(next(8)).toBe("REPORT 8");
+  Object.assign(globalThis, { getSelection: () => null }); expect(next(9)).toBe("REPORT 9");
 });
 
 test("one is asked about a model's plans only where the answer counts", async () => {

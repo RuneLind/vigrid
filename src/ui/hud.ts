@@ -18,8 +18,11 @@ export const el = (tag: string, props: Record<string, unknown> = {}, ...kids: (N
 export const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const num = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
 
-/** Whether text in there is marked, perhaps to be copied. New text would undo that. */
-const marked = (e: HTMLElement) => { const s = getSelection(); return !!s && !s.isCollapsed && s.containsNode(e, true); };
+/** Whether any of the text in there is marked, perhaps to be copied. New text would undo that. */
+const marked = (e: HTMLElement) => {
+  const s = getSelection(), t = e.firstChild as Text | null, r = s && !s.isCollapsed ? s.getRangeAt(0) : null;
+  return !!r && !!t?.length && r.comparePoint(t, 1) < 1 && r.comparePoint(t, t.length - 1) > -1; // it ends after the first letter and starts before the last. What only touches the text marks none of it
+};
 
 /** Flat picture of the terrain for the minimap and the start screen. */
 export function drawMap(c: CanvasRenderingContext2D, map: GameMap, size: number): void {
@@ -149,7 +152,7 @@ export class Hud {
     this.llm();
   }
 
-  /** Something else is on show. What was told to one side is not for another, but it stays when only the fog lifts. */
+  /** Something else is on show. What was told to one side is not for another, but it stays as long as that side's news is on show. */
   private look(): void {
     this.viewer = this.ctl.overlay.viewer;
     if (this.ctl.eyes !== this.told) { this.told = this.ctl.eyes; this.newsAt = this.sim.tick; this.lastToast.clear(); $("toasts").replaceChildren(); }

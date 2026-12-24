@@ -486,6 +486,22 @@ describe("through the eyes of the other side", () => {
     press("b"); lose(e); expect(h.c.buildKeys).toBe(true);
     lose(other); expect([h.c.selection.map((u) => u.id), h.c.buildKeys]).toEqual([[tank.id], false]);
     press("v"); expect(h.c.overlay.viewer).toBe(1);
+    // a factory puts up no buildings, and units that never could keep what they are about to do
+    h.c.look(0); const third = s.spawn("engineer", 0, 1024, 1024, 1), f = s.spawn("land_factory", 0, 900, 1100, 1);
+    h.c.select([third.id, f.id]); press("b"); lose(third); expect(h.c.buildKeys).toBe(false);
+    h.c.select([tank.id]); press("a"); h.c.update(0); expect(h.c.mode).toBe("attackMove");
+  });
+
+  test("a building about to be placed is called off when the last builder dies, and letting go then does nothing", async () => {
+    for (const button of [0, 2]) {
+      const { s, e } = setup(), tank = s.spawn("tank", 0, 1100, 1024, 1), two = s.spawn("tank", 0, 1130, 1024, 1), h = await hands(s, [e, tank, two]), p = { x: 1024, z: 900 };
+      press("b"); press("v"); h.c.update(0); expect(h.c.overlay.place?.def).toBe(DEFS.engineer.build!.options[11]);
+      h.hold(p, button); h.pull([{ x: p.x + 60, z: p.z }]);
+      s["hurt"](e, 1e6, 1); s.step(); h.c.update(0); expect([h.c.overlay.place, h.c.overlay.line]).toEqual([null, null]);
+      h.pull([{ x: p.x + 90, z: p.z }]); h.c.update(0); expect(h.c.overlay.line).toBeNull(); h.drop({ x: p.x + 90, z: p.z }, { button, shiftKey: false });
+      expect([h.c.selection.map((u) => u.id), tank.orders, two.orders, h.c.box]).toEqual([[tank.id, two.id], [], [], null]);
+      press("v"); expect(h.c.overlay.viewer).toBe(1);
+    }
   });
 
   test("after the match one can look at everything, and draw a box there", async () => {
