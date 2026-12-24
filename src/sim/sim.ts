@@ -121,6 +121,8 @@ export class Sim {
   private head = new Int32Array(GW * GW);
   private next = new Int32Array(1024);
   private spotTaken = new Map<string, number>();
+  /** the one that stands in each ring of units that follow each other */
+  private anchors = new Set<Unit>();
 
   constructor(readonly seed: number, players: { name: string; incomeMul?: number }[]) {
     this.map = generateMap(seed);
@@ -413,6 +415,7 @@ export class Sim {
     this.nav.beginTick();
     this.rebuildGrid();
     for (const u of this.units) { u.px = u.x; u.pz = u.z; u.py = u.y; u.pheading = u.heading; u.pturret = u.turret; }
+    this.findRings();
     for (const u of this.units) {
       if (u.dead || u.progress < 1) continue;
       if (u.def.cls === "building") { if (u.def.build) this.stepFactory(u); }
@@ -575,6 +578,26 @@ export class Sim {
     u.hasGoal = true; u.gx = x; u.gz = z; u.fx = fx; u.fz = fz; u.stop = stop;
   }
 
+  /** Whom a unit goes after for as long as both live. */
+  private leader(u: Unit): Unit | undefined { const o = u.orders[0]; return o?.t === "guard" || o?.t === "repair" ? this.get(o.target) : undefined; }
+  /** In a ring everybody ahead walks, so nobody would ever get there. One of each ring stands and the others gather around it: one that needs repair, so that its builder gets to it, or else the oldest. */
+  private findRings(): void {
+    this.anchors.clear();
+    const from = new Map<Unit, Unit>(); // each unit looked at, and where that walk along the orders began
+    for (const u of this.units) {
+      let v: Unit | undefined = u, w: Unit | undefined;
+      while (v && !from.has(v) && (w = this.leader(v))) { from.set(v, u); v = w; }
+      if (!v || from.get(v) !== u) continue;
+      const ring = [v];
+      for (w = this.leader(v)!; w !== v; w = this.leader(w)!) ring.push(w);
+      this.anchors.add(ring.reduce((a, b) => (+(b.hp < b.def.hp - 1) - +(a.hp < a.def.hp - 1) || a.id - b.id) > 0 ? b : a));
+    }
+  }
+  private follow(u: Unit, v: Unit, stop: number): void {
+    if (!this.anchors.has(u)) this.go(u, v.x, v.z, stop);
+    else if (u.hasGoal) this.rest(u);
+  }
+
   private think(u: Unit): void {
     const o = u.orders[0];
     u.job = null;
@@ -625,14 +648,14 @@ export class Sim {
         if (u.def.build && this.assist(u, v)) return;
         const e = u.def.weapon ? this.get(u.target) : undefined;
         if (e && u.def.cls === "ground" && gap(v, e) < 260) return this.engage(u, e);
-        if (dist(u.x - v.x, u.z - v.z) > REACH.guard(v.def.radius)) this.go(u, v.x, v.z, v.def.radius + 34);
+        if (dist(u.x - v.x, u.z - v.z) > REACH.guard(v.def.radius)) this.follow(u, v, v.def.radius + 34);
         else u.hasGoal = false;
         return;
       }
       case "repair": {
         const v = this.get(o.target);
         if (!v || !u.def.build) return this.done(u);
-        if (!this.assist(u, v)) { if (v.def.build) { if (dist(u.x - v.x, u.z - v.z) > REACH.help(u, v.def.radius)) this.go(u, v.x, v.z, u.def.build.range * 0.8 + v.def.radius); else u.hasGoal = false; } else this.done(u); }
+        if (!this.assist(u, v)) { if (v.def.build) { if (dist(u.x - v.x, u.z - v.z) > REACH.help(u, v.def.radius)) this.follow(u, v, u.def.build.range * 0.8 + v.def.radius); else u.hasGoal = false; } else this.done(u); }
         return;
       }
       case "reclaim": {
@@ -684,8 +707,10 @@ export class Sim {
     const need = this.need(v);
     if (!need) return false;
     const { kind, on } = need;
-    if (dist(u.x - on.x, u.z - on.z) > REACH.help(u, on.def.radius)) this.go(u, on.x, on.z, u.def.build!.range * 0.85 + on.def.radius * 0.7);
-    else { u.hasGoal = false; u.job = { kind, id: on.id }; }
+    if (dist(u.x - on.x, u.z - on.z) > REACH.help(u, on.def.radius)) {
+      const stop = u.def.build!.range * 0.85 + on.def.radius * 0.7;
+      if (on === v) this.follow(u, v, stop); else this.go(u, on.x, on.z, stop);
+    } else { u.hasGoal = false; u.job = { kind, id: on.id }; }
     return true;
   }
   /** What a builder finds to do at a unit of its own side: on the unit itself, or on what that one is building. */

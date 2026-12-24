@@ -565,6 +565,64 @@ describe("following something that moves", () => {
     }
     expect(lost).toEqual([]);
   });
+
+  /** Units of these kinds in a circle, each told to guard the next one, and the last one the first. */
+  const ring = (seed: number, r: number, ids: DefId[]) => {
+    const s = duel(seed), put = (id: DefId, dx: number, dz: number) => { const q = free(s, WORLD / 2 + dx, WORLD / 2 + dz); return s.spawn(id, 0, q.x, q.z, 1); };
+    const us = ids.map((id, i) => put(id, Math.cos((i / ids.length) * Math.PI * 2) * r, Math.sin((i / ids.length) * Math.PI * 2) * r));
+    const follow = (u: Unit, v: Unit) => expect(s.issue(0, { c: "order", units: [u.id], order: { t: "repair", target: v.id } })).toBeNull(); // who builds nothing guards
+    us.forEach((u, i) => follow(u, us[(i + 1) % us.length]!));
+    /** whether everybody stands within two minutes, and stays there for one more */
+    const rests = (all = us) => {
+      run(s, 1200);
+      const was = all.map((u) => ({ x: u.x, z: u.z }));
+      let most = 0;
+      for (let i = 0; i < 600; i++) { s.step(); all.forEach((u, k) => { most = Math.max(most, Math.hypot(u.x - was[k]!.x, u.z - was[k]!.z)); }); }
+      return most < 20;
+    };
+    return { s, us, put, follow, rests };
+  };
+  const many = (n: number, id: DefId = "tank") => Array<DefId>(n).fill(id);
+
+  test("units that guard each other in a ring come to rest", () => {
+    const walk: string[] = [];
+    for (const [name, r, ids] of [["2 tanks", 200, many(2)], ["4 tanks", 100, many(4)], ["12 tanks", 200, many(12)], ["6 builders", 200, many(6, "engineer")]] as const) for (const seed of [2, 5, 7]) if (!ring(seed, r, ids).rests()) walk.push(`${name} map ${seed}`);
+    expect(walk).toEqual([]);
+  });
+
+  test("whoever guards one of the ring comes to rest there too", () => {
+    for (const seed of [2, 5, 7]) {
+      const t = ring(seed, 100, many(4)), tail = t.put("tank", 250, 0);
+      t.follow(tail, t.us[0]!);
+      expect([seed, t.rests([...t.us, tail]), Math.hypot(tail.x - t.us[0]!.x, tail.z - t.us[0]!.z) < 80]).toEqual([seed, true, true]);
+    }
+  });
+
+  test("a ring is one only while it is closed: who leaves it is followed, also by the one that stood still", () => {
+    for (const seed of [2, 5, 7]) for (const k of [0, 1, 2, 3]) {
+      const t = ring(seed, 100, many(4)), out = t.us[k]!, far = free(t.s, WORLD / 2, WORLD / 2 + 500), gap = (u: Unit, v: { x: number; z: number }) => Math.hypot(u.x - v.x, u.z - v.z);
+      run(t.s, 300);
+      t.s.issue(0, { c: "order", units: [out.id], order: { t: "move", ...far } });
+      run(t.s, 600);
+      for (let i = 1; i < 4; i++) expect([seed, k, i, gap(t.us[(k + 4 - i) % 4]!, t.us[(k + 5 - i) % 4]!) < 80]).toEqual([seed, k, i, true]);
+      expect([seed, k, gap(out, far) < 60]).toEqual([seed, k, true]);
+      t.follow(out, t.us[(k + 1) % 4]!); // closed again
+      expect([seed, k, t.rests()]).toEqual([seed, k, true]);
+      t.s["hurt"](out, 1e9, 1);
+      t.s.step();
+      const left = t.us.filter((u) => u !== out);
+      t.follow(t.us[(k + 3) % 4]!, t.us[(k + 1) % 4]!); // and once more without the one that died
+      expect([seed, k, t.rests(left)]).toEqual([seed, k, true]);
+    }
+  });
+
+  test("builders in a ring repair each other", () => {
+    for (const seed of [2, 5, 7]) {
+      const t = ring(seed, 200, many(6, "engineer"));
+      for (const u of t.us) u.hp = u.def.hp / 2;
+      expect([seed, t.rests(), t.us.filter((u) => u.hp < u.def.hp - 1).length]).toEqual([seed, true, 0]);
+    }
+  });
 });
 
 describe("the script's builders", () => {
@@ -668,11 +726,11 @@ describe("the script's upgrades", () => {
     expect(goes.map(([id]) => [id, ...holds([id], 350, true)])).toEqual(goes.map(([id, on]) => [id, on, on]));
   });
 
-  test("on radar alone it cannot tell one thing from another, so a single dot stops no upgrade and an army does", () => {
+  test("on radar alone it cannot tell one thing from another, so two dots stop no upgrade and three do", () => {
     const ids = ["scout", "tank", "fighter", "heavy_tank", "engineer", "aa_tower"] as const, all = (n: number, far: number) => ids.map((id) => [id, ...holds(Array<DefId>(n).fill(id), far, false)]);
-    expect(all(1, 350)).toEqual(ids.map((id) => [id, true, true]));
-    expect(all(4, 350)).toEqual(ids.map((id) => [id, false, false]));
-    expect(all(4, 480)).toEqual(ids.map((id) => [id, true, true]));
+    expect(all(2, 350)).toEqual(ids.map((id) => [id, true, true]));
+    expect(all(3, 350)).toEqual(ids.map((id) => [id, false, false]));
+    expect(all(3, 480)).toEqual(ids.map((id) => [id, true, true]));
   });
 
   test("a tower it has seen counts for what it is, also when it is on radar alone", () => {
@@ -708,6 +766,12 @@ describe("the script's upgrades", () => {
       expect([level, reclaiming(level, 9, null).asks() === "land_factory_2"]).toEqual([level, true]); // 29 that lasts
       expect([level, reclaiming(level, 9, "commander").asks() === "land_factory_2"]).toEqual([level, true]);
     }
+    // two at it at the same time: 20 that lasts and 37.5 for now
+    const t = reclaiming("normal", 6, "commander"), e = t.s.units.find((u) => u.owner === 0 && u.def.id === "engineer")!;
+    t.s.issue(0, { c: "order", units: [e.id], order: { t: "reclaim", target: 9999 } });
+    run(t.s, 40);
+    expect([t.p.incM, t.p.wreckM].map((v) => Math.round(v * 10) / 10)).toEqual([57.5, 37.5]);
+    expect(t.asks()).not.toBe("land_factory_2");
   });
 
   test("a wreck makes no side fall between the rule for upgrades and the one for aircraft", () => {
@@ -740,6 +804,13 @@ describe("the script's upgrades", () => {
     for (let i = 0; i < 24; i++) t.s.spawn("mex", 0, t.b.x, t.b.z, 1);
     for (let i = 0; i < 3; i++) near(t, "bomber", 560, true, i * 25);
     for (let n = 0; n <= 3; n++) { expect([n, t.asks()]).toEqual([n, n < 3 ? "flak" : "land_factory_2"]); t.put("flak"); }
+  });
+
+  test("a factory with no upgrade ahead makes a Skjold for each aircraft on radar too", () => {
+    const t = base(3); // no army for an upgrade, with the Skjolds either
+    t.put("scout");
+    for (let i = 0; i < 3; i++) near(t, "bomber", 480, false, i * 25);
+    for (let n = 0; n <= 3; n++) { expect([n, t.asks() === "flak"]).toEqual([n, n < 3]); t.put("flak"); }
   });
 
   /** A base with the Jarl, some Brokks and nothing the script would build, except an extractor on each of `spots` metal spots. */
@@ -783,6 +854,8 @@ describe("the script's upgrades", () => {
     g.making = { def: "tank", progress: 0.1 };
     t.look();
     expect([t.at(), t.at(g)]).toEqual([3, 2]);
+    const crew = () => t.us.filter((u) => (u.orders[0] as { target?: number }).target === t.f.id).map((u) => u.id), first = crew();
+    for (let i = 0; i < 100; i++) { t.look(); expect(crew()).toEqual(first); } // those at the upgrade stay with it when their time there is up
   });
 
   test("when it is done or called off, its builders are free at the next look", () => {
@@ -898,6 +971,14 @@ describe("the script's upgrades", () => {
     expect(n).toBe(12); // it goes on for as long as they come
   });
 
+  test("a Berserk that stays in sight gets no second Ull while the first one lives", () => {
+    const t = shown();
+    for (let n = 0; n < 2; n++) { // the second one gets its own
+      const b = t.s.spawn("heavy_tank", 1, WORLD / 2 + 20 * n, WORLD / 2, 1);
+      expect([n, t.ulls(60), t.s.sees(0, b)]).toEqual([n, 1, true]);
+    }
+  });
+
   test("a Berserk that dies out of sight changes nothing it does", () => {
     const runs = [false, true].map((dies) => {
       const t = shown(), bs = t.show(3), made: DefId[] = t.out();
@@ -915,7 +996,11 @@ describe("the script's upgrades", () => {
       for (let i = 0; i < 4; i++) t.put("tank", 0, -40);
       t.ai.tick();
       expect([lead, a.orders[0]!.t]).toEqual([lead, "attackMove"]);
-      for (const v of [u, g]) expect(v.orders[0]).toMatchObject(lead === "tank" ? { t: "attackMove" } : { t: "guard", target: a.id });
+      const stay = () => { for (const v of [u, g]) expect(v.orders[0]).toMatchObject(lead === "tank" ? { t: "attackMove" } : { t: "guard", target: a.id }); };
+      stay();
+      u.target = g.target = t.put("tank", 1, 0, 90).id; // they shoot from there
+      t.ai["fight"](t.s.units.filter((v) => v.owner === 0), []);
+      stay();
     }
   });
 
@@ -948,6 +1033,23 @@ describe("the script's upgrades", () => {
       t.ai.tick();
       for (const g of [...guns, ...tanks]) expect([others, late, g.def.id, g.orders[0]?.t]).toEqual([others, late, g.def.id, "attackMove"]);
       for (const g of guns) expect(g.orders[0]).toMatchObject({ x: t.ai["aim"]!.x, z: t.ai["aim"]!.z });
+    }
+  });
+
+  test("when the last Berserk dies just as others join the attack, its guns go with those", () => {
+    for (const late of [1, 0]) {
+      const t = base(0), lead = t.put("heavy_tank"), guns = [t.put("sniper", 0, 20), t.put("artillery", 0, 40)];
+      for (let i = 0; i < 4; i++) t.put("tank", 0, -40);
+      t.ai.tick();
+      expect(guns.map((g) => g.orders[0])).toEqual(guns.map(() => ({ t: "guard", target: lead.id })));
+      t.s["hurt"](lead, 1e9, 1);
+      if (late) t.s.step();
+      while (t.s.tick % 10) t.s.tick++;
+      const joins = t.put("tank", 0, -40);
+      t.ai["waveAt"] = 0;
+      t.ai.tick();
+      expect(t.ai["attacking"].has(joins.id)).toBe(true);
+      for (const g of [...guns, joins]) expect([late, g.def.id, g.orders[0]?.t]).toEqual([late, g.def.id, "attackMove"]);
     }
   });
 
