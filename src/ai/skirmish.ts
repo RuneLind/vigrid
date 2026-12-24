@@ -1,5 +1,5 @@
 import { WORLD, wasOnce, type DefId } from "../sim/defs.ts";
-import type { Player, Sim, Unit } from "../sim/sim.ts";
+import { onOrder, type Player, type Sim, type Unit } from "../sim/sim.ts";
 import { Rng } from "../sim/rng.ts";
 
 export type Level = "easy" | "normal" | "hard";
@@ -10,7 +10,7 @@ const LEVELS: Record<Level, { every: number; engineers: number; wave: number; in
   normal: { every: 10, engineers: 9, wave: 1, income: 1, help: 600, upgrade: 28, air: 40 },
   hard: { every: 5, engineers: 12, wave: 1, income: 1.35, help: 2400, upgrade: 28, air: 40 },
 };
-/** Fighting units it wants before a factory stands still for an upgrade, how near to a land factory an enemy stops one, how many dots on the radar are an army, and how many builders help. */
+/** Fighting units it wants before a factory stands still for an upgrade, how near to a land factory an enemy stops one, how many dots on the radar are an army, and how many builders help at most. */
 const UPGRADE = { army: 7, near: 400, dots: 3, crew: 3 };
 /** How near a Berserk has to be for a gun of the attack to follow it. */
 const FOLLOW = 300;
@@ -33,8 +33,10 @@ export class SkirmishAI {
   private behind = new Set<number>();
   private aim: { x: number; z: number } | null = null;
   private scoutLeg = 0;
-  /** the most enemy Berserks it has seen at a time */
+  /** enemy Berserks it has seen and still wants an Ull for */
   private berserks = 0;
+  /** the factory that is being upgraded, or 0 */
+  private upgrading = 0;
   /** when each builder at a factory has helped long enough */
   private helpUntil = new Map<number, number>();
   private home: { x: number; z: number };
@@ -56,9 +58,13 @@ export class SkirmishAI {
     const n = (id: DefId) => mine.filter((u) => wasOnce(u.def, id)).length;
     const foes = sim.units.filter((u) => u.owner !== me && !u.dead && sim.detects(me, u));
     // radar shows where something is, not what it is
-    this.berserks = Math.max(this.berserks, foes.filter((f) => f.def.id === "heavy_tank" && sim.sees(me, f)).length);
+    const seen = foes.filter((f) => f.def.id === "heavy_tank" && sim.sees(me, f)).length;
+    // Ordering an Ull settles one Berserk, also if the Ull is lost: it cannot know whether one out of sight still lives. The next it sees count again.
+    this.berserks = Math.max(this.berserks, seen - n("sniper") - ready.filter((f) => onOrder(f, "sniper")).length);
+    this.crew(ready);
     this.build(mine, ready, n, foes);
     this.produce(ready, n, foes);
+    this.crew(ready); // an upgrade ordered or called off just now
     this.fight(ready, foes);
   }
 
@@ -90,9 +96,9 @@ export class SkirmishAI {
       const poor = p.metal < 80 && p.eff < 0.6;
       const factories = has("land_factory"), solars = has("solar"), mex = has("mex");
 
-      if (upgrading && d2(upgrading, b) < 400 && ready.filter((u) => u.orders[0]?.t === "repair" && u.orders[0].target === upgrading.id).length < UPGRADE.crew) { this.assist(b, upgrading); continue; }
       if (mex < 3 && spot()) continue;
       if (solars < 2 && nearHome("solar")) continue;
+      if (upgrading && d2(upgrading, b) < 400 && this.at(upgrading.id, ready).length < UPGRADE.crew) { this.assist(b, upgrading); continue; }
       if (factories < 1 && order("land_factory", this.home.x + (WORLD / 2 - this.home.x) * 0.13, this.home.z + (WORLD / 2 - this.home.z) * 0.13)) continue;
       if (p.incM > 34 && has("fusion") < 1 + Math.floor(p.incM / 70) && p.metal > 500 && nearHome("fusion")) continue;
       if (lowE && planned("solar") < (boss ? 2 : 1) && solars < 34 && nearHome("solar")) continue;
@@ -125,9 +131,21 @@ export class SkirmishAI {
     const { sim, me } = this;
     const wreck = [...sim.wrecks.values()].filter((w) => sim.sees(me, { owner: -1, x: w.x, z: w.z }) && d2(w, b) < 300).sort((a, c) => d2(a, b) - d2(c, b))[0];
     if (wreck) { sim.issue(me, { c: "order", units: [b.id], order: { t: "reclaim", target: wreck.id } }); return; }
-    const f = ready.filter((u) => u.making).sort((a, c) => d2(a, b) - d2(c, b))[0];
+    const room = (f: Unit) => f.id !== this.upgrading || this.at(f.id, ready).filter((u) => u !== b).length < UPGRADE.crew;
+    const f = ready.filter((u) => u.making && room(u)).sort((a, c) => d2(a, b) - d2(c, b))[0];
     if (!f || sim.players[me]!.eff <= 0.7) return;
     this.assist(b, f);
+  }
+
+  /** the builders that help this factory */
+  private at(factory: number, ready: Unit[]): Unit[] { return ready.filter((u) => u.orders[0]?.t === "repair" && u.orders[0].target === factory); }
+
+  /** Lets builders go: those whose upgrade is over, and those too many, who helped the factory with something else before. */
+  private crew(ready: Unit[]): void {
+    const f = ready.find((u) => onOrder(u, "land_factory_2")), go = f ? this.at(f.id, ready).sort((a, c) => d2(a, f) - d2(c, f)).slice(UPGRADE.crew) : [];
+    if (this.upgrading !== (f?.id ?? 0)) go.push(...this.at(this.upgrading, ready));
+    this.upgrading = f?.id ?? 0;
+    if (go.length) this.sim.issue(this.me, { c: "stop", units: go.map((u) => u.id) });
   }
 
   private assist(b: Unit, f: Unit): void {
@@ -168,7 +186,7 @@ export class SkirmishAI {
       if (short(airThreat)) { make("flak"); continue; }
       if (f.def.id === "land_factory_2") {
         // an Ull is no use against anything but Berserks
-        if (n("sniper") < this.berserks) { make("sniper"); continue; }
+        if (this.berserks > 0) { this.berserks--; make("sniper"); continue; }
         const mix = this.rng.next();
         if (mix < 0.75) { make(mix < 0.6 ? "heavy_tank" : "artillery"); continue; }
       }

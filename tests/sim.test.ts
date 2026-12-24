@@ -741,11 +741,73 @@ describe("the script's upgrades", () => {
     for (let n = 0; n <= 3; n++) { expect([n, t.asks()]).toEqual([n, n < 3 ? "flak" : "land_factory_2"]); t.put("flak"); }
   });
 
-  test("three builders help with it, whatever else there is to build", () => {
-    const t = base(7, "normal", 0), us = [t.b, ...[0, 1, 2, 3].map((i) => t.put("engineer", 0, 40 + i * 14, -40))];
+  /** A base with the Jarl, some Brokks and nothing the script would build, except an extractor on each of `spots` metal spots. */
+  const crewed = (level: Level = "normal", spots = 0, brokks = 4) => {
+    const t = base(7, level, brokks), us = t.s.units.filter((u) => u.owner === 0 && u.def.build && u.def.cls !== "building");
+    const by = [...t.s.map.spots].sort((a, c) => Math.hypot(a.x - t.b.x, a.z - t.b.z) - Math.hypot(c.x - t.b.x, c.z - t.b.z));
+    for (const at of by.slice(spots)) t.s["spotTaken"].set(at.id, t.f.id);
+    for (let i = 0; i < 5; i++) for (const id of ["mex", "solar"] as const) t.s.spawn(id, 0, t.b.x, t.b.z, 1);
+    t.s.spawn("radar", 0, t.b.x, t.b.z, 1);
+    Object.assign(t.p, { metal: 100, incE: 900 });
+    /** the script's next look, with nothing done in between */
+    const look = () => { t.s.tick += { easy: 40, normal: 10, hard: 5 }[level]; t.ai.tick(); };
+    return { ...t, us, look, at: (f = t.f) => us.filter((u) => u.orders[0]?.t === "repair" && u.orders[0].target === f.id).length };
+  };
+
+  test("three builders help with it and no more, whether or not there is anything else to do", () => {
+    for (const level of ["easy", "normal", "hard"] as const) for (const spots of [0, 8]) {
+      const t = crewed(level, spots), most: number[] = [];
+      expect(t.us.length).toBe(5);
+      t.f.making = { def: "land_factory_2", progress: 0.1 };
+      for (let i = 0; i < 1000; i++) { t.look(); most.push(t.at()); } // longer than a builder helps before it looks around
+      expect([level, spots, most[0], Math.max(...most)]).toEqual([level, spots, 3, 3]);
+      if (spots) expect(t.us.filter((u) => u.orders[0]?.t === "build").length).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  test("who already helped the factory counts too, and any number helps with a unit", () => {
+    const t = crewed();
+    t.f.making = { def: "tank", progress: 0.1 };
+    t.look();
+    expect(t.at()).toBe(5);
+    t.f.making = null;
+    t.p.incM = 40;
+    t.look();
+    expect([t.f.queue[0]?.def, t.at()]).toEqual(["land_factory_2", 3]);
+  });
+
+  test("a builder with no room at the upgrade helps the other factory", () => {
+    const t = crewed(), g = t.s.spawn("land_factory", 0, t.b.x - 200, t.b.z, 1);
     t.f.making = { def: "land_factory_2", progress: 0.1 };
-    t.ai.tick();
-    expect(us.map((u) => u.orders[0]!.t === "repair" && u.orders[0]!.target === t.f.id)).toEqual([true, true, true, false, false]);
+    g.making = { def: "tank", progress: 0.1 };
+    t.look();
+    expect([t.at(), t.at(g)]).toEqual([3, 2]);
+  });
+
+  test("when it is done or called off, its builders are free at the next look", () => {
+    for (const level of ["normal", "hard"] as const) for (const end of ["done", "called off"] as const) {
+      const t = crewed(level, 0, 2);
+      t.f.making = { def: "land_factory_2", progress: 0.1 };
+      t.look();
+      expect(t.at()).toBe(3);
+      if (end === "done") { t.f.making.progress = 1; t.s["finishUnit"](t.f); }
+      else { near(t, "tank", 350, true); t.look(); }
+      expect([level, end, !t.f.making, t.f.def.id]).toEqual([level, end, true, end === "done" ? "land_factory_2" : "land_factory"]);
+      t.s["spotTaken"].clear();
+      t.look();
+      expect([level, end, t.at(), t.us.some((u) => u.orders[0]?.t === "build")]).toEqual([level, end, 0, true]);
+    }
+  });
+
+  test("the first three extractors and two solar arrays come before helping with it", () => {
+    for (const [id, left, first] of [["mex", 2, 1], ["mex", 3, 0], ["solar", 1, 1], ["solar", 2, 0]] as const) {
+      const t = crewed("normal", 8);
+      let n = 0;
+      for (const u of t.s.units) if (u.def.id === id && ++n > left) u.dead = true;
+      t.f.making = { def: "land_factory_2", progress: 0.1 };
+      t.look();
+      expect([id, left, t.us.slice(0, first).map((u) => (u.orders[0]?.t === "build" ? u.orders[0].def : "")), t.us.slice(first, first + 3).map((u) => u.orders[0]?.t)]).toEqual([id, left, Array(first).fill(id), Array(3).fill("repair")]);
+    }
   });
 
   test("an upgraded factory is still its land factory", () => {
@@ -772,10 +834,78 @@ describe("the script's upgrades", () => {
     expect([blind.includes("sniper"), blind.includes("heavy_tank"), blind.includes("artillery")]).toEqual([false, true, true]); // a blip on the radar can be anything
     const look = t.put("tank", 0, 0, away * 0.9);
     expect(t.asks()).toBe("sniper");
+    t.f.making = { def: "tank", progress: 0.1 };
+    t.asks();
     look.dead = foe.dead = true;
-    expect(t.asks()).toBe("sniper"); // it remembers
+    t.f.making = null;
+    expect(t.asks()).toBe("sniper"); // it was busy when it saw it, and remembers
     t.put("sniper");
     expect(makes()).not.toContain("sniper");
+  });
+
+  /** A side with every builder and scout it wants, so its level 2 factories make fighting units, and Berserks it can be shown. */
+  const shown = (factories = 1) => {
+    const t = base(), way = t.b.z < WORLD / 2 ? 1 : -1, fs = [t.f];
+    t.f.def = DEFS.land_factory_2;
+    for (let i = 1; i < factories; i++) fs.push(t.s.spawn("land_factory_2", 0, t.b.x - 60 - 100 * i, t.b.z, 1));
+    for (let i = 0; i < 9; i++) t.put("engineer");
+    t.put("scout");
+    const eye = t.s.spawn("scout", 0, WORLD / 2, WORLD / 2, 1), look = () => { t.s.units = t.s.units.filter((u) => !u.dead); t.s["updateFog"](); t.ai.tick(); };
+    /** `n` Berserks stand in sight for one look, and are out of sight from then on */
+    const show = (n: number) => {
+      const bs = Array.from({ length: n }, (_, i) => t.s.spawn("heavy_tank", 1, eye.x + 20 * i, eye.z, 1));
+      look();
+      expect(bs.map((b) => t.s.sees(0, b))).toEqual(bs.map(() => true));
+      for (const b of bs) b.x = b.z = t.b.z < WORLD / 2 ? WORLD - 60 : 60;
+      t.s["updateFog"]();
+      expect(bs.map((b) => t.s.detects(0, b))).toEqual(bs.map(() => false));
+      return bs;
+    };
+    /** what the factories have ordered comes out, and each Ull is lost at once if `lose` */
+    const out = (lose = false) => fs.flatMap((f) => { const q = f.queue.map((x) => x.def); f.queue = []; for (const id of q) if (id !== "sniper" || !lose) t.s.spawn(id, 0, t.b.x, t.b.z + 60 * way, 1); return q; });
+    const ulls = (looks: number, lose = false) => { let n = 0; for (let i = 0; i < looks; i++) { look(); n += out(lose).filter((id) => id === "sniper").length; } return n; };
+    return { ...t, fs, look, show, out, ulls };
+  };
+
+  test("two factories make one Ull for one Berserk, also while it is being made", () => {
+    const t = shown(2);
+    t.show(1);
+    const orders = () => t.fs.map((f) => f.queue[0]?.def);
+    expect(orders().filter((d) => d === "sniper")).toHaveLength(1);
+    const f = t.fs.find((f) => f.queue[0]!.def === "sniper")!, g = t.fs.find((x) => x !== f)!;
+    for (const stage of ["ordered", "being made"]) for (let i = 0; i < 20; i++) {
+      if (stage === "being made") { f.queue = []; f.making = { def: "sniper", progress: 0.5 }; }
+      g.queue = [];
+      t.show(1);
+      expect([stage, g.queue[0]!.def]).not.toEqual([stage, "sniper"]);
+    }
+    g.queue = [];
+    t.show(2); // one more than it is making
+    expect(g.queue[0]!.def).toBe("sniper");
+  });
+
+  test("Berserks shown once give one Ull each, also when those are lost, and seen again they give more", () => {
+    const t = shown();
+    for (let round = 0; round < 3; round++) {
+      t.show(3);
+      const first = t.out(true).length; // ordered while they were in sight
+      expect(first).toBe(1);
+      expect([round, first + t.ulls(40, true)]).toEqual([round, 3]);
+    }
+    let n = 0;
+    for (let i = 0; i < 12; i++) { t.show(1); n += t.out(true).filter((id) => id === "sniper").length; }
+    expect(n).toBe(12); // it goes on for as long as they come
+  });
+
+  test("a Berserk that dies out of sight changes nothing it does", () => {
+    const runs = [false, true].map((dies) => {
+      const t = shown(), bs = t.show(3), made: DefId[] = t.out();
+      if (dies) for (const b of bs) t.s["hurt"](b, 1e9, 0);
+      for (let i = 0; i < 40; i++) { t.look(); made.push(...t.out(i % 2 > 0)); }
+      return made;
+    });
+    expect(runs[0]!.filter((id) => id === "sniper")).toHaveLength(3);
+    expect(runs[1]).toEqual(runs[0]!);
   });
 
   test("the long-range guns stay behind the Berserks of an attack", () => {
@@ -835,7 +965,7 @@ describe("the script's upgrades", () => {
 
   test("each level gets to a level 2 factory and a Berserk", () => {
     for (const level of ["easy", "normal", "hard"] as const) {
-      const s = new Sim(5, ["A", "B"].map((name) => ({ name, incomeMul: levelIncome(level) }))), ai = [0, 1].map((p) => new SkirmishAI(s, p, level)), has = (id: DefId) => [0, 1].every((p) => got.has(`${p} ${id}`)), got = new Set<string>();
+      const s = new Sim(15, ["A", "B"].map((name) => ({ name, incomeMul: levelIncome(level) }))), ai = [0, 1].map((p) => new SkirmishAI(s, p, level)), has = (id: DefId) => [0, 1].every((p) => got.has(`${p} ${id}`)), got = new Set<string>();
       let early = 0;
       while (!s.over && s.tick < 9000 && !has("heavy_tank")) { ai.forEach((a) => a.tick()); s.step(); s.fx.length = 0; for (const u of s.units) { got.add(`${u.owner} ${u.def.id}`); if (level !== "easy" && u.def.id === "air_factory" && !got.has(`${u.owner} land_factory_2`)) early++; } }
       expect([level, has("land_factory_2"), has("heavy_tank"), early]).toEqual([level, true, true, 0]); // and to no aircraft before that, but for easy, which upgrades late
