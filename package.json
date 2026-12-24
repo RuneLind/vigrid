@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "bun --hot server/index.ts",
     "start": "bun server/index.ts",
+    "build": "bun build index.html --outdir dist --minify",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
