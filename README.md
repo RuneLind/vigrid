@@ -4,6 +4,8 @@
 
 A real-time strategy game for the browser, in the spirit of Supreme Commander and Beyond All Reason: a metal and energy economy that flows, an army you command from orbit or from one tank's height, and a commander you must not lose. Either side can be played by you, by a scripted AI or by an LLM.
 
+**Play it in the browser: https://runelind.github.io/vigrid/** (you against the script AI, or script against script; LLM players need the server below)
+
 ## Run
 
 You need [Bun](https://bun.sh). A match against the script AI needs nothing more; for LLM players, see [below](#llm-players).
@@ -16,6 +18,8 @@ bun run dev      # the same with hot reload
 
 To open it from another machine, name the host it is reached by:
 `HOST=0.0.0.0 ALLOW_HOST=my-machine.example.ts.net bun start`. Anyone who can reach that address can start LLM matches on your account.
+
+`bun run build` writes the page without the server to `dist/`. GitHub Pages gets a new one on every push to `main` (`.github/workflows/pages.yml`).
 
 ## The game
 
