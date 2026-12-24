@@ -41,6 +41,21 @@ const setup = () => { const s = new Sim(7, [{ name: "A" }, { name: "B" }]), b = 
 const mex = (s: Sim, owner: number, p: { id: string; x: number; z: number }) => { const m = s.spawn("mex", owner, p.x, p.z, 1); (s as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
 const far = (s: Sim) => s.commander(1)!;
 
+test("F asks for full screen, except where it is the letter of a structure", async () => {
+  const { s, e } = setup(), h = await hands(s, [e]), press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more });
+  h.heard();
+  press("f");
+  expect(h.heard()).toEqual(["full"]);
+  for (const more of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { repeat: true }, { target: { closest: () => ({}) } }]) press("f", more);
+  expect(h.heard()).toEqual([]);
+  press("b"); press("f");
+  expect([h.c.overlay.place?.def, h.heard()]).toEqual([DEFS.engineer.build!.options[7], []]);
+  press("f"); // the structure is chosen, so the letters are free again
+  expect([h.c.overlay.place?.def, h.heard()]).toEqual([DEFS.engineer.build!.options[7], ["full"]]);
+  h.c.dispose();
+  for (const d of Object.values(DEFS)) if (d.build && d.cls === "building") expect(d.build.options.length).toBeLessThan(8); // or F could not queue the eighth unit
+});
+
 describe("a line drawn with two fingers", () => {
   test("previews the order that letting go will give", async () => {
     const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e, b]), solar = s.spawn("solar", 0, b.x - 150, b.z, 1), path = [0, 1, 2, 3, 4].map((i) => ({ x: b.x + 60 + i * 20, z: b.z + 120 }));
@@ -427,19 +442,4 @@ describe("placing a row", () => {
       h.c.dispose();
     }
   });
-});
-
-test("F asks for full screen, except where it is the letter of a structure", async () => {
-  const { s, e } = setup(), h = await hands(s, [e]), press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more });
-  h.heard();
-  press("f");
-  expect(h.heard()).toEqual(["full"]);
-  for (const more of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { repeat: true }, { target: { closest: () => ({}) } }]) press("f", more);
-  expect(h.heard()).toEqual([]);
-  press("b"); press("f");
-  expect([h.c.overlay.place?.def, h.heard()]).toEqual([DEFS.engineer.build!.options[7], []]);
-  press("f"); // the structure is chosen, so the letters are free again
-  expect([h.c.overlay.place?.def, h.heard()]).toEqual([DEFS.engineer.build!.options[7], ["full"]]);
-  h.c.dispose();
-  for (const d of Object.values(DEFS)) if (d.build && d.cls === "building") expect(d.build.options.length).toBeLessThan(8); // or F could not queue the eighth unit
 });
