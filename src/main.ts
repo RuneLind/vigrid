@@ -7,6 +7,7 @@ import { Scene3D, TEAM, prepare } from "./render/scene.ts";
 import { TICK } from "./sim/defs.ts";
 import { generateMap } from "./sim/map.ts";
 import { Sim } from "./sim/sim.ts";
+import { keepEsc, toggleFull } from "./ui/full.ts";
 import { $, Hud, drawMap, el, mmss } from "./ui/hud.ts";
 
 type Who = "you" | "script" | "llm";
@@ -109,7 +110,7 @@ class Match {
     });
     this.scene = new Scene3D(canvas, this.sim);
     this.ctl = new Controls(this.sim, this.scene, canvas, me, prefs, {
-      speed: (d) => this.setSpeed(d), pause: () => this.togglePause(), help: () => openHelp(), changed: () => {}, sound: (id) => sound.play(id),
+      speed: (d) => this.setSpeed(d), pause: () => this.togglePause(), help: () => openHelp(), full: toggleFull, changed: () => {}, sound: (id) => sound.play(id),
     });
     this.hud = new Hud(this.sim, this.scene, this.ctl, this.drivers, names);
     this.hud.resize();
@@ -156,6 +157,7 @@ class Match {
     const row = (t: string, f: (p: Sim["players"][number]) => number) => el("tr", {}, el("td", { textContent: t }), ...sim.players.map((p) => el("td", { textContent: Math.round(f(p)).toLocaleString("en") })));
     $("end-stats").replaceChildren(el("tr", {}, el("th"), ...sim.players.map((p) => el("th", { textContent: p.name }))), row("Units and structures built", (p) => p.stats.built), row("Lost", (p) => p.stats.lost), row("Destroyed", (p) => p.stats.killed), row("Metal gathered", (p) => p.stats.metalMade), row("Enemy metal destroyed", (p) => p.stats.metalKilled));
     sound.play(me < 0 || w === me ? "won" : "lost");
+    $<HTMLDialogElement>("controls").close(); // or it would lie under this one, and Esc would close it first
     $<HTMLDialogElement>("end").showModal();
   }
 
@@ -190,9 +192,12 @@ const soundPref = () => { save("prefs", prefs); sound.unlock(); sound.apply(); s
 $<HTMLInputElement>("pref-volume").oninput = (e) => { prefs.volume = Number((e.target as HTMLInputElement).value); soundPref(); };
 $<HTMLInputElement>("pref-mute").onchange = (e) => { prefs.muted = (e.target as HTMLInputElement).checked; soundPref(); };
 addEventListener("pointerdown", () => match && sound.unlock()); // some browsers put sound to sleep by themselves
-// a focused button would swallow Space and letters meant for the match
-$("hud").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button")) (document.activeElement as HTMLElement | null)?.blur(); });
+// a focused button or checkbox would swallow Space and letters meant for the match
+$("hud").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button, input[type=checkbox]")) (document.activeElement as HTMLElement | null)?.blur(); });
 addEventListener("resize", () => match?.resize());
+document.addEventListener("keydown", keepEsc);
+// in a match the controls listen for this key
+document.addEventListener("keydown", (e) => { if (!match && e.key.toLowerCase() === "f" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest?.("input:not([type=checkbox]), textarea, select")) void toggleFull(); });
 addEventListener("pagehide", () => match?.stop());
 
 try { llm = await (await fetch("/api/llm")).json(); } catch { /* opened without the server: script AI still works */ }
