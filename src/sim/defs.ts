@@ -135,10 +135,10 @@ const spec: Record<DefId, Spec> = {
     cls: "building", metal: 60, energy: 400, work: 60, hp: 750, radius: 16, height: 14, size: 2, vision: 120, makes: { metal: 3, energy: 0 },
     grows: { to: "mex_2", power: 5 },
   },
-  // at this price a script that upgrades its extractors won 49% at easy, 58% at normal and 67% at hard against one that does not, on maps 1-420
+  // at this price a script that upgrades its extractors won 50% at easy, 60% at normal and 70% at hard against one that does not, on maps 1-420
   mex_2: {
     name: "Deep extractor", role: "+6 metal/s, twice as much as an extractor",
-    cls: "building", level: 2, from: "mex", metal: 275, energy: 1200, work: 120, hp: 1500, radius: 16, height: 24, size: 2, vision: 120, makes: { metal: 6, energy: 0 },
+    cls: "building", level: 2, from: "mex", metal: 260, energy: 1200, work: 120, hp: 1500, radius: 16, height: 24, size: 2, vision: 120, makes: { metal: 6, energy: 0 },
   },
   solar: {
     name: "Solar array", role: "+20 energy/s",

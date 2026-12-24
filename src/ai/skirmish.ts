@@ -4,7 +4,7 @@ import { Rng } from "../sim/rng.ts";
 
 export type Level = "easy" | "normal" | "hard";
 
-/** `help`: ticks a builder helps a factory before it looks for something better to do. Much less, and solar arrays and towers eat up the army. `upgrade`, `deepen`, `air`: metal per second that is enough to upgrade a land factory, to upgrade extractors, and to go for aircraft. What comes from wrecks counts only for aircraft after an upgrade. At normal, 20, 25 and 30 for `deepen` won 57%, 58% and 54% on maps 1-420. */
+/** `help`: ticks a builder helps a factory before it looks for something better to do. Much less, and solar arrays and towers eat up the army. `upgrade`, `deepen`, `air`: metal per second that is enough to upgrade a land factory, to upgrade extractors, and to go for aircraft. What comes from wrecks counts only for aircraft after an upgrade. */
 const LEVELS: Record<Level, { every: number; engineers: number; wave: number; income: number; help: number; upgrade: number; deepen: number; air: number }> = {
   easy: { every: 40, engineers: 3, wave: 1.5, income: 0.75, help: 600, upgrade: 28, deepen: 25, air: 22 },
   normal: { every: 10, engineers: 9, wave: 1, income: 1, help: 600, upgrade: 28, deepen: 25, air: 40 },
