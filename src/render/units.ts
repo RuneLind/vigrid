@@ -16,7 +16,7 @@ export interface Legs {
   /** how high a foot is lifted, and how much the body goes up and down */
   lift: number; bob: number;
 }
-export interface Plan { body: (k: Kit) => void; turret?: (k: Kit) => void; /** height of the turret */ ty?: number; /** what an upgrade puts on the building it comes from. It is in the body too */ extra?: (k: Kit) => void; legs?: Legs & { parts: Record<"thigh" | "shin" | "foot", (k: Kit) => void> } }
+export interface Plan { body: (k: Kit, /** how high its cranes have been lifted */ up?: number) => void; turret?: (k: Kit) => void; /** height of the turret */ ty?: number; /** what an upgrade puts on the building it comes from. It is in the body too */ extra?: (k: Kit) => void; legs?: Legs & { parts: Record<"thigh" | "shin" | "foot", (k: Kit) => void> } }
 
 const FORE: Opt = { rx: Math.PI / 2 };
 /** A barrel: how far it jumps back, on which side it is where there are two, and how steeply it points up. */

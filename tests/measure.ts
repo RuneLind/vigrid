@@ -22,6 +22,15 @@ export function mixed(g: THREE.BufferGeometry, name: string): number {
   return n;
 }
 
+/** The bodies in the full version of a model that hang together, each as its triangles: three corners after one another. */
+export function pieces(g: THREE.BufferGeometry, which: (corner: number) => boolean = () => true): { box: THREE.Box3; at: THREE.Vector3[] }[] {
+  const p = g.getAttribute("position"), { start, count } = (g.userData.lod as { start: number; count: number }[])[3]!, idx = [...g.index!.array.slice(start, start + count)].filter(which), up = new Map<string, string>(), out = new Map<string, THREE.Vector3[]>();
+  const key = (i: number) => [p.getX(i), p.getY(i), p.getZ(i)].map((v) => Math.round(v * 500)).join(), root = (k: string): string => { let r = k; while (up.has(r)) r = up.get(r)!; if (r !== k) up.set(k, r); return r; };
+  for (let t = 0; t < idx.length; t += 3) for (const i of [1, 2]) { const a = root(key(idx[t]!)), b = root(key(idx[t + i]!)); if (a !== b) up.set(a, b); }
+  for (const i of idx) { const r = root(key(i)); if (!out.has(r)) out.set(r, []); out.get(r)!.push(new THREE.Vector3().fromBufferAttribute(p as THREE.BufferAttribute, i)); }
+  return [...out.values()].map((at) => ({ box: new THREE.Box3().setFromPoints(at), at }));
+}
+
 /** What a kit or a plant is made of: how much room it takes up, how large its surface is, how much of that is missing, and how many triangles face another way than the light on them says. */
 export function measure(k: { pos: number[]; nor: number[]; idx: number[] }): { room: number; area: number; gap: number; wrong: number } {
   const { pos: p, nor: n, idx } = k, sum = [0, 0, 0];

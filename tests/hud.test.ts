@@ -115,6 +115,28 @@ test("the panel offers what your own, finished factories make, whatever else is 
   for (const both of [[f, digger], [digger, f]]) { h.ctl.selection = both; h.draw(); expect(offers()).toBe(alone[0]!); }
 });
 
+test("the panel tells of what the player does not see now only what he remembers", async () => {
+  const { s, f } = setup(), foe = s.spawn("land_factory", 1, f.x + 90, f.z + 90, 1), p = s.players[0]!, h = await panel(s, [foe]), says = () => { h.draw(); return $("info").textContent; }, chips = () => { h.draw(); return h.all().filter((c) => c.title.startsWith("Only")).map((c) => c.title); };
+  const [one, two] = [DEFS.land_factory, DEFS.land_factory_2], sight = (v: number) => p.visible.fill(v), unseen = `${one.name}${one.role}Out of sight`;
+  p.ghosts.set(foe.id, { id: foe.id, def: one, owner: 1, x: foe.x, z: foe.z });
+  sight(1); foe.making = { def: "land_factory_2", progress: 0.22 };
+  expect(says()).toBe(`${one.name}${one.role}${one.hp} of ${one.hp} hit pointsBecoming a ${two.name}, 22%`);
+  sight(0); expect(says()).toBe(unseen);
+  p.radar.fill(1); foe.hp -= 100; foe.making.progress = 0.5; expect(says()).toBe(unseen);
+  foe.making = null; foe.def = two; foe.hp = two.hp; expect(says()).toBe(unseen);
+  // in a group too, and a chip picks those it shows
+  const old = s.spawn("land_factory", 1, f.x + 90, f.z - 90, 1); h.ctl.selection = [foe, old];
+  expect(chips()).toEqual([`Only ${one.name}`]); expect([$("info").textContent, h.click("Only", () => {})]).toEqual(["2 selected2", [`select ${foe.id},${old.id}`]]);
+  sight(1); expect(chips()).toEqual([`Only ${one.name}`, `Only ${two.name}`]);
+  h.ctl.selection = [foe]; expect(says()).toBe(`${two.name}${two.role}${two.hp} of ${two.hp} hit points`);
+  // one who watches without fog sees all. A side always sees its own
+  sight(0); for (const viewer of [ALL, BOTH, 1]) { h.ctl.overlay.viewer = viewer; expect(says()).toContain(`${two.name}${two.role}${two.hp} of`); }
+  h.ctl.overlay.viewer = 0; expect(says()).toBe(unseen);
+  h.ctl.selection = [f]; expect(says()).toContain("hit points");
+  // of a dot on the radar one gets to know what it is, as before
+  const t = s.spawn("tank", 1, f.x + 60, f.z, 1); t.orders = [{ t: "move", x: 0, z: 0 }]; h.ctl.selection = [t]; expect(says()).toBe(`${DEFS.tank.name}${DEFS.tank.role}Out of sight`);
+});
+
 test("a slow click on a command, a building or a kind of unit is heard", async () => {
   const { s, b } = setup(), t = s.spawn("tank", 0, b.x + 60, b.z + 60, 1), u = s.spawn("tank", 0, b.x + 60, b.z + 90, 1), h = await panel(s, [b]);
   expect(h.click("Patrol", () => { b.hp -= 50; })).toEqual(["mode patrol"]);

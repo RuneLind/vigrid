@@ -12,7 +12,7 @@ const f = (n: number) => n.toFixed(4);
 
 /**
  * What each copy of a model brings: `iTeam` its colour and how high the ground under it lies, `iInfo` how much of it is
- * built, how freshly it has been hit, up to where it is solid, and a number that says what it is doing: from 0 down, how far
+ * built (from 1 to 2: how far its upgrade has come), how freshly it has been hit, up to where it is solid, and a number that says what it is doing: from 0 down, how far
  * its belts have run, its gun has jumped back or its machines have worked; 1: only remembered; from 2 on a wreck.
  */
 const COPY = "attribute vec4 iTeam, iInfo; attribute vec4 color, info, face, move; varying vec4 vInst; varying vec3 vP;";
@@ -34,7 +34,8 @@ void motion(inout vec3 p, inout vec3 n){
   else if (kind < 4.5) { float a = m.z*uTime + m.w; p.xz = m.xy + turned(p.xz - m.xy, a); n.xz = turned(n.xz, a); }
   else if (kind < 5.5) p.y += m.x*sin(m.y*run + m.z);
   else if (kind < 6.5) { float a = m.z*uTime; p.xy = m.xy + turned(p.xy - m.xy, a); n.xy = turned(n.xy, a); }
-  else p.xz += m.xy*sin(m.z*run + m.w);
+  else if (kind < 7.5) p.xz += m.xy*sin(m.z*run + m.w);
+  else p.yz += vec2(m.x*max(0., iInfo.x - 1.), m.y*sin(m.z*run + m.w)); // an upgrade lifts it
 }`;
 
 /**

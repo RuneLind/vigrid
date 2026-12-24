@@ -1,5 +1,5 @@
 import type { DefId } from "../sim/defs.ts";
-import { CELLS, CONCRETE, GLASS, GRILLE, HOT, KICK, MESH, PLAIN, PUMP, SPIN, SWAY, TREAD, type Kit, type Opt, type V3 } from "./kit.ts";
+import { CELLS, CONCRETE, CRANE, GLASS, GRILLE, HOT, KICK, MESH, PLAIN, PUMP, SPIN, SWAY, TREAD, type Kit, type Opt, type V3 } from "./kit.ts";
 import { AMBER, BRASS, CONC, DARK, HULL, IRON, LAMP, M, MP, OCHRE, OLIVE, PALE, RUBBER, RUST, S, SP, STEEL, TEAM, WHITE, aerial, bolts, crate, danger, drum, hatch, ladder, lamp, pane, piston, railing, shine, vent } from "./parts.ts";
 import type { Plan } from "./units.ts";
 
@@ -43,6 +43,9 @@ function shed(k: Kit, w: number, h: number, l: number, x: number, y: number, z: 
 }
 /** A tall lamp over a yard. */
 function post(k: Kit, x: number, y: number, z: number, h: number, turn: number): void { k.at(x, y, z, () => { k.lathe([[0, 0], [0.4, 0], [0.22, 0.5], [0.14, h], [0, h]], 0, 0, 0, IRON, SP).pipe([[0, h - 0.1, 0], [0, h + 0.4, 0.4], [0, h + 0.3, 1.6]], 0.12, IRON).box(0.7, 0.22, 1, 0, h + 0.2, 1.8, DARK, SP).box(0.5, 0.1, 0.8, 0, h + 0.06, 1.8, LAMP, { ...SP, glow: 1.6 }); }, { ry: turn }); }
+
+/** How far the upgrade of a land factory lifts its cranes, so that heavy units fit under them. */
+const LIFT = 5;
 
 export const buildings: Partial<Record<DefId, Plan>> = {
   mex: {
@@ -172,7 +175,7 @@ export const buildings: Partial<Record<DefId, Plan>> = {
   },
 
   land_factory: {
-    body: (k) => {
+    body: (k, up = 0) => {
       base(k, 78, 2.6, 11);
       // the floor units are put together on, and the ramp they leave by
       k.box(37, 1.3, 50, 0, 3.1, 4, DARK, { bevel: 0.2 }).box(33, 0.24, 46, 0, 3.84, 3.6, IRON, { skin: MESH }).plate(eight(12, 0.5), 0.6, 0, 3.7, 6, HULL, {}).lathe([[8.6, 4.2], [9.2, 4.2], [9.2, 4.5], [8.6, 4.5]], 0, 0.02, 6, WHITE, shine(1));
@@ -195,14 +198,14 @@ export const buildings: Partial<Record<DefId, Plan>> = {
       // the high hall behind, and its crane
       k.box(46, 18, 13, 0, 11.4, -31, HULL, { bevel: 0.45, taper: [0.96, 0.86] }).box(44, 0.8, 11.6, 0, 20.7, -31, DARK, M).box(30, 1.9, 0.5, 0, 17.6, -24.7, "#9fd4e6", { skin: GLASS, lod: 1, glow: 0.8, rx: -0.09 }).box(28, 9, 0.7, 0, 8.4, -24.1, IRON, { skin: GRILLE, rx: -0.05 }).box(32, 1, 1.4, 0, 13.6, -24.1, WHITE, TEAM).box(20, 0.36, 8, 0, 21.3, -31, WHITE, { ...TEAM, bevel: 0.1 });
       for (let i = 0; i < 7; i++) k.box(0.3, 2.1, 0.5, -13.2 + i * 4.4, 17.6, -24.5, DARK, S); k.both((b) => { fan(b, 2.6, 16, 21.1, -31, 6); b.box(1.6, 17, 1.6, 23.4, 11, -24.8, DARK, M); vent(b, 5, 3, 6, 21.6, -34.6); });
-      for (const [z, p] of [[-4, 0], [18, 2.1]] as const) { const sway = { kind: SWAY, a: 0, b: 6, c: 0.33, d: p }; k.box(44, 1.5, 1.6, 0, 16.2, z - 0.9, OCHRE, { move: sway, bevel: 0.15 }).box(44, 1.5, 0.5, 0, 16.2, z + 1.5, OCHRE, { ...M, move: sway }).box(3.6, 1.5, 4, p ? 6 : -5, 17.4, z, DARK, { ...M, move: sway }).rod([p ? 6 : -5, 16.6, z], [p ? 6 : -5, 14, z], 0.16, IRON, { move: sway }).box(1.4, 0.9, 1.4, p ? 6 : -5, 13.8, z, STEEL, { ...S, move: sway }); }
+      for (const [z, p] of [[-4, 0], [18, 2.1]] as const) { const sway = { kind: CRANE, a: LIFT - up, b: 6, c: 0.33, d: p }; k.box(44, 1.5, 1.6, 0, 16.2 + up, z - 0.9, OCHRE, { move: sway, bevel: 0.15 }).box(44, 1.5, 0.5, 0, 16.2 + up, z + 1.5, OCHRE, { ...M, move: sway }).box(3.6, 1.5, 4, p ? 6 : -5, 17.4 + up, z, DARK, { ...M, move: sway }).rod([p ? 6 : -5, 16.6 + up, z], [p ? 6 : -5, 14 + up, z], 0.16, IRON, { move: sway }).box(1.4, 0.9, 1.4, p ? 6 : -5, 13.8 + up, z, STEEL, { ...S, move: sway }); }
       aerial(k, 12, 21, -33, 11); aerial(k, -14, 21, -34, 8);
     },
   },
 
-  /** The old one with more on it, so that one sees it has been upgraded. */
+  /** The old one with more on it, so that one sees it has been upgraded. What is new starts with the same paint as `extra` alone. */
   land_factory_2: {
-    body: (k) => { buildings.land_factory!.body(k); buildings.land_factory_2!.extra!(k); },
+    body: (k) => { buildings.land_factory!.body(k, LIFT); k.seed = 0; buildings.land_factory_2!.extra!(k); },
     extra: (k) => {
       // another floor on the high hall
       k.box(26, 11.6, 11, 0, 27, -31, PALE, { bevel: 0.45, taper: [0.94, 0.86] }).box(25.6, 0.9, 10.4, 0, 33, -31, DARK, M).box(20, 0.5, 6.4, 0, 33.6, -31, WHITE, { ...TEAM, bevel: 0.12 }).box(20, 2.4, 0.5, 0, 29.4, -25.7, "#9fd4e6", { skin: GLASS, lod: 1, glow: 0.9, rx: -0.13 }).box(23, 1.3, 1.2, 0, 26, -25.4, WHITE, TEAM);
@@ -213,6 +216,8 @@ export const buildings: Partial<Record<DefId, Plan>> = {
         b.box(5.4, 2.6, 0.5, 4.2, 25.4, 32.2, WHITE, shine(1.7)).box(5.4, 0.4, 2.2, 4.2, 28.5, 29.6, WHITE, shine(1.5));
         b.box(8.6, 24, 8, 25, 14.4, 29.4, HULL, { taper: 0.86, bevel: 0.5 }).box(7, 10, 0.7, 25, 11.4, 33.6, WHITE, { ...TEAM, rx: -0.05, bevel: 0.2 }).box(8.4, 1.2, 8, 25, 27, 29.4, DARK, M).prism([[-4, 0], [4, 0], [2.6, 2.4], [-2.6, 2.4]], 7, 25, 27.6, 29.4, OCHRE, { bevel: 0.3 }).ball(0.9, 25, 31, 29.4, "#ff5a3c", { ...MP, glow: 1.8 });
         b.box(5, 1.6, 0.5, 25, 19.4, 33.2, IRON, { ...M, skin: GRILLE }); danger(b, 8.8, 1, 0.4, 25, 4.6, 33.9, { bevel: 0.05 }); ladder(b, 20.4, 3, 25, 29.4, -Math.PI / 2, 1.4); b.pipe([[21, 9, 27], [17.6, 9, 27], [17.6, 21, 28.4], [17.6, 23.6, 29]], 0.45, RUST, { lod: 1, bend: 1.4 });
+        // the rail its cranes run on, now that they hang higher
+        b.box(1.2, 0.9, 39.6, 22.5, 20, 5.6, DARK, M).box(0.4, 0.3, 39.6, 22.3, 20.5, 5.6, STEEL, S); for (let i = 0; i < 5; i++) b.box(0.8, 5.8, 1, 22.6, 16.8, -13.4 + i * 9.5, OCHRE, { bevel: 0.12 });
         // a power house on the roof of each hall, with a large fan, and what it feeds
         b.box(12.6, 7.4, 21, 30, 18.4, -3.6, DARK, { taper: [0.9, 0.95], bevel: 0.4 }).box(11, 0.8, 19.6, 30, 22.4, -3.6, HULL, { bevel: 0.2 }).box(0.6, 3.2, 16, 36.1, 18.4, -3.6, WHITE, { ...TEAM, rz: 0.09, bevel: 0.14 }).box(0.5, 1, 15, 23.7, 20, -3.6, WHITE, shine(1.3)); fan(b, 4, 30, 22.8, -8, 5); fan(b, 4, 30, 22.8, 1.4, -5);
         for (const z of [10, 15.2]) b.lathe([[0, -4.6], [1.6, -4.6], [2.3, -3.8], [2.3, 3.8], [1.6, 4.6], [0, 4.6]], 30, 20.4, z, BRASS, { rz: Math.PI / 2, skin: PLAIN }).box(1, 3.4, 3.8, 27.4, 18.4, z, DARK, M).box(1, 3.4, 3.8, 32.6, 18.4, z, DARK, M); b.pipe([[25.6, 20.4, 10], [23.6, 20.4, 10], [23.6, 20.4, 7.6]], 0.5, STEEL, { lod: 1 });
