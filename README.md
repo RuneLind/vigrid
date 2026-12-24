@@ -1,10 +1,14 @@
 # Vigrid
 
+![Two tank armies fight between a lake and a cliff, with burning wrecks between them](docs/images/battle.jpg)
+
 A real-time strategy game for the browser, in the spirit of Supreme Commander and Beyond All Reason: a metal and energy economy that flows, an army you command from orbit or from one tank's height, and a commander you must not lose. Either side can be played by you, by a scripted AI or by an LLM.
 
 **Play it in the browser: https://runelind.github.io/vigrid/** (you against the script AI, or script against script; LLM players need the server below)
 
 ## Run
+
+You need [Bun](https://bun.sh). A match against the script AI needs nothing more; for LLM players, see [below](#llm-players).
 
 ```sh
 bun install
@@ -16,6 +20,34 @@ To open it from another machine, name the host it is reached by:
 `HOST=0.0.0.0 ALLOW_HOST=my-machine.example.ts.net bun start`. Anyone who can reach that address can start LLM matches on your account.
 
 `bun run build` writes the page without the server to `dist/`. GitHub Pages gets a new one on every push to `main` (`.github/workflows/pages.yml`).
+
+## The game
+
+You start with one commander, the Jarl. It builds extractors on the metal spots, solar arrays for energy, and then factories. Everything you build draws metal and energy little by little while it is being built, so running out slows all of it down. Destroy the enemy's Jarl to win. Lose yours and the match is over.
+
+![A base with solar arrays, extractors, two land factories and an air factory, while builders put up more](docs/images/base.jpg)
+
+One zoom goes all the way from a single tank to the whole map, where units turn into symbols. This is the same moment four times:
+
+| | |
+|---|---|
+| ![Four tanks close up](docs/images/zoom-1.jpg) | ![The fight they are in](docs/images/zoom-2.jpg) |
+| ![The land around it, with symbols over the units](docs/images/zoom-3.jpg) | ![The whole map with both bases as symbols](docs/images/zoom-4.jpg) |
+
+| Unit | |
+|---|---|
+| **Jarl** | the commander: builds, fights, and has a heavy overcharge shot |
+| **Brokk** | builds, repairs, helps factories and reclaims wrecks for metal |
+| **Ratatosk** | very fast scout that sees far and hardly fights |
+| **Ulv** | fast raider that hunts extractors and builders |
+| **Huskarl** | battle tank, the front line |
+| **Mjolnir** | artillery that outranges every tower, but is fragile and cannot hit what is close |
+| **Skjold** | mobile anti-air |
+| **Hugin** | fighter, only hits aircraft |
+| **Valkyrie** | bomber, only hits the ground |
+| **Jotun** | an enormous, slow walker that breaks bases |
+
+Land, units and sounds are all made in code. The game has no image, model or sound files.
 
 ## Controls
 
@@ -36,6 +68,8 @@ A mouse wheel zooms. All keys are listed under **Controls** in the match, with t
 
 "See the match as", above the minimap, or **V** shows the match as one side has it: its fog of war, metal and energy, warnings, and all it has on order. Buildings it has planned stand there see-through, with a number for their turn. Select some of its units to see only their orders. With an LLM you can also open the last report it got, word for word.
 
+![A base seen through its own side's eyes: fog around it, and labels on what is planned next](docs/images/one-side.jpg)
+
 It works for the script AI too, and in a match you play yourself, where it spoils the surprise. You cannot give orders until you go back to your own side.
 
 ## Watching a match
@@ -45,6 +79,10 @@ If no side is yours, you start with both sides in sight and no fog. **O**, or "F
 **T**, or "Graphs", shows and hides four graphs of how each side has done since the start: metal and energy per second, what its army is worth, and what it has destroyed. Point at a graph to read the numbers of that moment. After a match you played yourself, you can have both too.
 
 ## LLM players
+
+![Opus 5.6 against Sonnet 5.6, with the plans of both and graphs of how they do](docs/images/llm-match.jpg)
+
+*Opus 5.6 (blue) against Sonnet 5.6 (orange), almost six minutes in. On the right is what each of them says and plans.*
 
 Choose "An LLM" for a side, pick a model and how often it gets a report, and optionally tell it how to play. During the match you can talk to it and look at its plans. "Stop the clock" pauses the match while it thinks.
 
