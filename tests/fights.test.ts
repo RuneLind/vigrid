@@ -35,14 +35,22 @@ describe("what the script is asked for", () => {
     expect(() => read(["tank:tank", "0"])).toThrow("0 metal buys no tank");
     expect(() => read(["tank:tank", "3500", "100"])).toThrow("100 metal buys no tank");
     expect(() => read(["tank:tank+sniper", "500"])).toThrow("500 metal buys no sniper"); // half of it for each kind
+    expect(() => read(["heavy_tank:tank", "350"])).toThrow("heavy_tank costs 700 at 350 metal");
+    expect(() => read(["tank:jotun"])).toThrow("jotun costs 5200 at 2800 metal");
+    expect(() => read(["tank:jotun", "7000"])).toThrow("jotun costs 5200 at 7000 metal");
     expect(() => read(["tank:commander", "3500"])).toThrow("not a pair");
     expect(() => read(["tank:nobody"])).toThrow("not a pair");
   });
 
   test("and takes the rest", () => {
-    expect(read(["--maps", "7-7", "tank:tank+sniper", "600"])).toEqual({ names: ["tank:tank+sniper"], sizes: [600], from: 7, to: 7, full: false });
+    expect(read(["--maps", "7-7", "tank:tank+sniper", "2800"])).toEqual({ names: ["tank:tank+sniper"], sizes: [2800], from: 7, to: 7, full: false });
+    expect(read(["tank:heavy_tank+artillery"]).full).toBe(true); // at 3500 metal the second is 13% too dear
     const all = read([]);
     expect([all.names.length, all.sizes.length, all.from, all.to, all.full]).toEqual([4, 5, 1, 40, true]);
+  });
+
+  test("a pair or a size that is named twice is fought once", () => {
+    expect(read(["tank:raider", "3500", "tank:raider", "raider:tank", "3500", "2800"])).toMatchObject({ names: ["tank:raider", "raider:tank"], sizes: [3500, 2800] });
   });
 
   test("a refusal ends it with an error", () => {
