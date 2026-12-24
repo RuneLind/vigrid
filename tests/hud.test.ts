@@ -346,15 +346,30 @@ test("the graphs show the last numbers, and those of the moment one points at", 
   cv().onpointerleave!(); expect([when(), numbers()]).toEqual(["now", last]);
 });
 
-test("where both sides have the same, both lines can be seen", async () => {
-  const { s } = setup(), h = await panel(s, [], { ...WATCH, overlay: { viewer: ALL, place: null, showOrders: false, plans: false } }), cv = $("graphs").children[1]!.children[1]!, lines: number[][] = [], dots: number[] = [];
-  let at: number[] = [];
-  cv.getContext = (() => ({ setTransform() {}, beginPath() { at = []; }, moveTo() {}, arc: (_: number, y: number) => dots.push(y), fill() {}, fillText() {}, lineTo: (_: number, y: number) => at.push(y), stroke() { if (at.length > 1) lines.push(at); } })) as never;
-  h.history.times.push(2, 4); h.history.values.forEach((m) => m.forEach((side) => side.push(0, 7)));
+test("a number below ten million takes at most five characters", async () => {
+  const { num } = await import("../src/ui/hud.ts");
+  expect([0, 7.4, 9999, 10000, 99949, 99950, 102820, 200000, 1234567].map(num)).toEqual(["0", "7", "9999", "10.0k", "99.9k", "100k", "103k", "200k", "1235k"]);
+  for (let n = 1; n < 9e6; n *= 1.0007) if (num(n).length > 5) throw new Error(`${n} is written ${num(n)}`);
+});
+
+test("neither line of a graph can hide the other, and each is drawn where its numbers are", async () => {
+  const { s } = setup(), h = await panel(s, [], { ...WATCH, overlay: { viewer: ALL, place: null, showOrders: false, plans: false } }), cv = $("graphs").children[1]!.children[1]!, lines: object[] = [], dots: number[][] = [];
+  let at: number[] = [], dash: number[] = [];
+  const c = { strokeStyle: "", setTransform() {}, setLineDash(d: number[]) { dash = d; }, beginPath() { at = []; }, moveTo() {}, arc: (_: number, y: number, r: number) => dots.push([y, r]), fill() {}, fillText() {}, lineTo: (_: number, y: number) => at.push(y), stroke() { if (at.length > 1) lines.push({ color: this.strokeStyle, dashed: dash.length > 0, at }); } };
+  cv.getContext = (() => c) as never;
+  h.history.times.push(2, 4); h.history.values[0]!.forEach((side, p) => side.push(0, 7 + p * 0.3)); h.history.values.slice(1).forEach((m) => m.forEach((side) => side.push(0, 7)));
   h.draw();
-  const [a, b] = lines as [number[], number[]];
-  expect(b.map((y, i) => Math.round((y - a[i]!) * 10) / 10)).toEqual([2, 2]); // next to each other, for a line is two pixels thick
-  expect(dots).toEqual([a[1]!, b[1]!]); // each on its own line
+  const y = (v: number) => 49 - (v / 10) * 41, one = [y(0), y(7)], two = [y(0), y(7.3)];
+  expect(lines).toEqual([{ color: "#3fa9dc", dashed: false, at: one }, { color: "#ee6234", dashed: false, at: two }, { color: "#3fa9dc", dashed: true, at: one }]); // the first shows through the second
+  expect([dots.map((d) => d[0]), dash]).toEqual([[one[1]!, two[1]!], []]);
+  expect(dots[0]![1]! - dots[1]![1]!).toBeGreaterThan(2); // and stands out around the dot of the second
+});
+
+test("the graphs grow with the match", async () => {
+  const { s } = setup(), h = await panel(s, [], { ...WATCH, overlay: { viewer: ALL, place: null, showOrders: false, plans: false } }), now = () => $("graphs").children[1]!.children[0]!.children.slice(1).map((k) => k.textContent);
+  const step = () => { for (let i = 0; i < 20; i++) { s.step(); h.history.note(); } h.draw(); return [h.history.times.length, now().join()]; };
+  s.players[0]!.stats.metalMade += 40; const first = step(), then = step();
+  expect([first[0], then[0], first[1] === then[1]]).toEqual([1, 2, false]);
 });
 
 test("after the match the panel tells of a unit, but offers no orders that nobody would take", async () => {
@@ -378,10 +393,10 @@ test("both lines of a graph share an axis that ends at a round number", async ()
   expect([0, 3, 10, 10.1, 20, 21, 31, 51, 100, 101, 999, 1000, 4229, 88000].map(roof)).toEqual([10, 10, 10, 20, 20, 30, 50, 100, 100, 200, 1000, 1000, 5000, 100000]);
   const lines: { color: string; at: number[][] }[] = [], text: string[] = [];
   let at: number[][] = [];
-  const c = { strokeStyle: "", setTransform() {}, beginPath() { at = []; }, moveTo() {}, arc() {}, fill() {}, fillText: (t: string) => text.push(t), lineTo: (x: number, y: number) => at.push([Math.round(x), Math.round(y)]), stroke() { if (at.length > 1) lines.push({ color: this.strokeStyle, at }); } };
+  const c = { strokeStyle: "", setTransform() {}, setLineDash() {}, beginPath() { at = []; }, moveTo() {}, arc() {}, fill() {}, fillText: (t: string) => text.push(t), lineTo: (x: number, y: number) => at.push([Math.round(x), Math.round(y)]), stroke() { if (at.length > 1) lines.push({ color: this.strokeStyle, at }); } };
   cv.getContext = (() => c) as never;
   h.history.times.push(50, 100); [[[25, 50], [0, 12.5]], ...[1, 2, 3].map(() => [[0, 0], [0, 0]])].forEach((m, i) => m.forEach((side, p) => h.history.values[i]![p]!.push(...side)));
   h.draw();
   expect(text).toEqual(["0", "50"]);
-  expect(lines).toEqual([{ color: "#3fa9dc", at: [[151, 28], [268, 7]] }, { color: "#ee6234", at: [[151, 50], [268, 40]] }]);
+  expect(lines.slice(0, 2)).toEqual([{ color: "#3fa9dc", at: [[151, 29], [268, 8]] }, { color: "#ee6234", at: [[151, 49], [268, 39]] }]);
 });

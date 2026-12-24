@@ -95,14 +95,16 @@ export class Graphs {
 
   private plot(cv: HTMLCanvasElement, wide: number, dpr: number, sides: number[][], k: number): void {
     const { times } = this.history, c = cv.getContext("2d")!, high = cv.clientHeight, last = times[times.length - 1]!, top = roof(Math.max(...sides.map((s) => s.reduce((a, b) => Math.max(a, b), 0))));
-    const x = (i: number) => LEFT + (times[i]! / last) * (wide - LEFT - RIGHT), y = (v: number) => high - BOTTOM - (v / top) * (high - TOP - BOTTOM), own = (p: number) => p * 2 - 1; // half a line up or down, so that both show where they are equal
+    const x = (i: number) => LEFT + (times[i]! / last) * (wide - LEFT - RIGHT), y = (v: number) => high - BOTTOM - (v / top) * (high - TOP - BOTTOM);
     cv.width = wide * dpr; cv.height = high * dpr;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
     c.font = '500 13px "Barlow Condensed", sans-serif'; c.textAlign = "right"; c.textBaseline = "middle"; c.fillStyle = "#93a0a7"; c.strokeStyle = "#2b363d"; c.lineWidth = 1;
     for (const v of [0, top]) { const h = Math.round(y(v)) + 0.5; c.beginPath(); c.moveTo(LEFT, h); c.lineTo(wide - RIGHT, h); c.stroke(); c.fillText(num(v), LEFT - 6, h); }
     if (this.at !== null) { const h = Math.round(x(k)) + 0.5; c.strokeStyle = "#93a0a7"; c.beginPath(); c.moveTo(h, TOP); c.lineTo(h, high - BOTTOM); c.stroke(); }
     c.lineWidth = 2; c.lineJoin = c.lineCap = "round";
-    sides.forEach((s, p) => { c.strokeStyle = TEAM[p]!; c.beginPath(); s.forEach((v, i) => c.lineTo(x(i), y(v) + own(p))); c.stroke(); });
-    sides.forEach((s, p) => { c.beginPath(); c.arc(x(k), y(s[k]!) + own(p), 4, 0, 7); c.fillStyle = TEAM[p]!; c.strokeStyle = "#0d1216"; c.stroke(); c.fill(); });
+    const line = (s: number[], p: number) => { c.strokeStyle = TEAM[p]!; c.beginPath(); s.forEach((v, i) => c.lineTo(x(i), y(v))); c.stroke(); };
+    sides.forEach(line);
+    c.setLineDash([5, 7]); line(sides[0]!, 0); c.setLineDash([]); // the first once more in dashes, or the second would hide it where they are close
+    sides.forEach((s, p) => { c.beginPath(); c.arc(x(k), y(s[k]!), p ? 2.5 : 5, 0, 7); c.fillStyle = TEAM[p]!; c.strokeStyle = "#0d1216"; c.stroke(); c.fill(); });
   }
 }

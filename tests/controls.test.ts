@@ -557,6 +557,14 @@ describe("through the eyes of the other side", () => {
     s.over = { winner: 0 }; h.c.look(-1); press("t"); press("o");
     expect([h.c.open, h.c.graphs, h.c.fog, h.c.overlay.viewer]).toEqual([true, true, true, BOTH]);
   });
+
+  test("when the match is over no key asks where an order should go, and what one was about to order is dropped", async () => {
+    const { s } = setup(), boss = s.commander(0)!, h = await hands(s, [boss]), busy = () => { h.c.update(0); return [h.c.mode, h.c.buildKeys, h.c.overlay.place?.def ?? null]; }, none = [null, false, null];
+    const keys: [string, ReturnType<typeof busy>][] = [["b", [null, true, null]], ["a", ["attackMove", false, null]], ["p", ["patrol", false, null]], ["g", ["guard", false, null]], ["m", ["move", false, null]], ["r", ["repair", false, null]], ["e", ["reclaim", false, null]], ["d", ["overcharge", false, null]]];
+    for (const [k, on] of keys) { press("Escape"); h.c.select([boss.id]); press(k); expect(busy()).toEqual(on); s.over = { winner: 0 }; expect(busy()).toEqual(none); press(k); expect(busy()).toEqual(none); s.over = null; }
+    h.c.startPlace("mex"); expect(busy()).toEqual([null, false, "mex"]); s.over = { winner: 0 }; expect(busy()).toEqual(none);
+    h.c.select([boss.id]); press("b"); press("q"); expect(busy()).toEqual(none);
+  });
 });
 /** A box drawn with one finger. */
 function canvasBox(h: Awaited<ReturnType<typeof hands>>, a: { x: number; z: number }, b: { x: number; z: number }): void {

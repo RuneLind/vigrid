@@ -18,7 +18,7 @@ export const el = (tag: string, props: Record<string, unknown> = {}, ...kids: (N
   return e;
 };
 export const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-export const num = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
+export const num = (n: number) => (n >= 99950 ? `${Math.round(n / 1000)}k` : n >= 10000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
 
 /** Whether any of the text in there is marked, perhaps to be copied. New text would undo that. */
 const marked = (e: HTMLElement) => {

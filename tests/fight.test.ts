@@ -70,6 +70,10 @@ describe("what a player sees of a fight", () => {
     expect([0, 1, BOTH, ALL].map((v) => lookers(sim, v).map((p) => p.id))).toEqual([[0], [1], [0, 1], []]);
     // what a side does itself it sees, also where it is dark
     expect([inSight(sim, BOTH, 1100, 700), inSight(sim, BOTH, 1100, 700, 1)]).toEqual([false, true]);
+    expect(partInSight(sim, BOTH, [1060, 60, 700], [1100, 60, 700], 1)).toEqual([[1060, 60, 700], [1100, 60, 700]]);
+    // what is not seen is not heard
+    const heard = (viewer: number, x: number) => { sim.fx = [{ k: "boom", x, y: 60, z: 700, big: 1 }]; const cues = listen(sim, viewer, { x, z: 700, dist: 200, wide: 400 }, () => 0.5); sim.fx = []; return cues.length > 0; };
+    expect([0, 1, BOTH, ALL].map((v) => places.map((x) => heard(v, x)))).toEqual([[true, false, false], [false, false, true], [true, false, true], [true, true, true]]);
   });
 
   test("the end of a unit is seen and heard by its own side, also when nobody else saw the place and the fog has closed over it", () => {
