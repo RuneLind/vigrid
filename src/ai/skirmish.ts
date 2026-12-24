@@ -1,20 +1,23 @@
 import { WORLD, wasOnce, type DefId } from "../sim/defs.ts";
-import type { Sim, Unit } from "../sim/sim.ts";
+import type { Player, Sim, Unit } from "../sim/sim.ts";
 import { Rng } from "../sim/rng.ts";
 
 export type Level = "easy" | "normal" | "hard";
 
-/** `help`: ticks a builder helps a factory before it looks for something better to do. Much less, and solar arrays and towers eat up the army. `upgrade`, `air`: metal per second that is enough to upgrade a land factory, and to go for aircraft. */
+/** `help`: ticks a builder helps a factory before it looks for something better to do. Much less, and solar arrays and towers eat up the army. `upgrade`, `air`: lasting metal per second that is enough to upgrade a land factory, and to go for aircraft. */
 const LEVELS: Record<Level, { every: number; engineers: number; wave: number; income: number; help: number; upgrade: number; air: number }> = {
   easy: { every: 40, engineers: 3, wave: 1.5, income: 0.75, help: 600, upgrade: 28, air: 22 },
   normal: { every: 10, engineers: 9, wave: 1, income: 1, help: 600, upgrade: 28, air: 40 },
   hard: { every: 5, engineers: 12, wave: 1, income: 1.35, help: 2400, upgrade: 28, air: 40 },
 };
-/** Fighting units it wants before a factory stands still for an upgrade, how near to a land factory an enemy stops one, and how many builders help. */
-const UPGRADE = { army: 7, near: 400, crew: 3 };
+/** Fighting units it wants before a factory stands still for an upgrade, how near to a land factory an enemy stops one, how many dots on the radar are an army, and how many builders help. */
+const UPGRADE = { army: 7, near: 400, dots: 3, crew: 3 };
 /** How near a Berserk has to be for a gun of the attack to follow it. */
 const FOLLOW = 300;
 export const levelIncome = (l: Level) => LEVELS[l].income;
+
+/** Metal per second without what comes from wrecks, which is gone in a moment. */
+const lasting = (p: Player) => p.incM - p.wreckM;
 
 const d2 = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -106,7 +109,7 @@ export class SkirmishAI {
       if (foes.some((f) => f.def.cls === "air") && has("aa_tower") < 4 && nearHome("aa_tower")) continue;
       if (p.metal > p.capM * 0.5 && factories < 1 + Math.floor(p.incM / 17) && nearHome("land_factory")) continue;
       // with the income for an upgrade, that comes first: with both at once the army is too small for too long
-      if (p.incM > LEVELS[this.level].air && (p.incM <= LEVELS[this.level].upgrade || has("land_factory_2")) && has("air_factory") < 1 && nearHome("air_factory")) continue;
+      if (lasting(p) > LEVELS[this.level].air && (lasting(p) <= LEVELS[this.level].upgrade || has("land_factory_2")) && has("air_factory") < 1 && nearHome("air_factory")) continue;
       if (p.incM > 48 && has("forge") < 1 && nearHome("forge")) continue;
       if (p.metal > p.capM * 0.8 && has("silo") < 3 && nearHome("silo")) continue;
       if (p.incM > 15 && has("bastion") < 1 + p.incM / 25 && p.metal > 400 && order("bastion", this.home.x + (WORLD / 2 - this.home.x) * 0.24, this.home.z + (WORLD / 2 - this.home.z) * 0.24)) continue;
@@ -133,10 +136,14 @@ export class SkirmishAI {
 
   /** One land factory at a time is upgraded, with an army to cover it and nobody near. If it is the only one and somebody comes early on, the army matters more. */
   private upgrade(ready: Unit[], foes: Unit[]): Unit | undefined {
-    const { sim, me } = this, land = ready.filter((u) => wasOnce(u.def, "land_factory")), busy = land.find((u) => u.making?.def === "land_factory_2");
-    const danger = foes.some((f) => f.def.weapon && f.def.id !== "scout" && land.some((u) => d2(u, f) < UPGRADE.near));
+    const { sim, me } = this, p = sim.players[me]!, land = ready.filter((u) => wasOnce(u.def, "land_factory")), busy = land.find((u) => u.making?.def === "land_factory_2");
+    const near = foes.filter((f) => land.some((u) => d2(u, f) < UPGRADE.near));
+    // What it sees, or remembers as a building, counts if it can hurt a factory. Any other dot on the radar can be anything:
+    // one or two may be a scout or a Hugin, and could hold the upgrade up for a whole match, but three or more are taken for an army.
+    const known = near.map((f) => (sim.sees(me, f) ? f.def : p.ghosts.get(f.id)?.def));
+    const danger = known.some((d) => d?.weapon && d.weapon.hits !== "air" && d.id !== "scout") || known.filter((d) => !d).length >= UPGRADE.dots;
     if (busy && danger && land.length === 1 && busy.making!.progress < 0.5) sim.issue(me, { c: "produce", factory: busy.id, def: "land_factory_2", count: -1 });
-    if (busy || danger || sim.players[me]!.incM <= LEVELS[this.level].upgrade || this.army(ready).filter((u) => u.def.cls === "ground").length < UPGRADE.army) return;
+    if (busy || danger || lasting(p) <= LEVELS[this.level].upgrade || this.army(ready).filter((u) => u.def.cls === "ground").length < UPGRADE.army) return;
     return land.find((u) => u.def.id === "land_factory" && !u.making && !u.queue.length);
   }
 
@@ -145,18 +152,19 @@ export class SkirmishAI {
   private produce(ready: Unit[], n: (id: DefId) => number, foes: Unit[]): void {
     const { sim, me } = this, p = sim.players[me]!;
     const next = this.upgrade(ready, foes);
-    const airThreat = foes.filter((f) => f.def.cls === "air").length;
+    const airThreat = foes.filter((f) => f.def.cls === "air").length, planes = foes.filter((f) => f.def.cls === "air" && sim.sees(me, f)).length;
     for (const f of ready) {
       if (f.def.cls !== "building" || !f.def.build || f.queue.length || f.making) continue;
       const make = (def: DefId, count = 1) => sim.issue(me, { c: "produce", factory: f.id, def, count });
       if (!f.rally) sim.issue(me, { c: "rally", factory: f.id, x: this.home.x + (WORLD / 2 - this.home.x) * 0.3, z: this.home.z + (WORLD / 2 - this.home.z) * 0.3 });
       if (f.def.id === "forge") { make("jotun"); continue; }
       if (f.def.id === "air_factory") { make(airThreat > n("fighter") || this.rng.next() < 0.3 ? "fighter" : "bomber"); continue; }
-      if (f === next) { make("land_factory_2"); continue; }
-      const eng = Math.min(LEVELS[this.level].engineers, 4 + Math.floor(n("mex") / 3));
-      if (n("engineer") < eng && (n("engineer") < 4 || this.rng.next() < 0.5)) { make("engineer"); continue; }
+      const eng = Math.min(LEVELS[this.level].engineers, 4 + Math.floor(n("mex") / 3)), few = n("engineer") < Math.min(eng, 4), short = (air: number) => air > 1 && n("flak") < air;
+      // a factory is busy with its upgrade for a long time, so what cannot wait comes first: a few builders, and Skjolds against the aircraft in sight
+      if (f === next) { make(few ? "engineer" : short(planes) ? "flak" : "land_factory_2"); continue; }
+      if (few || (n("engineer") < eng && this.rng.next() < 0.5)) { make("engineer"); continue; }
       if (n("scout") < 1 && this.rng.next() < 0.5) { make("scout"); continue; }
-      if (airThreat > 1 && n("flak") < airThreat) { make("flak"); continue; }
+      if (short(airThreat)) { make("flak"); continue; }
       if (f.def.id === "land_factory_2") {
         // an Ull is no use against anything but Berserks
         if (n("sniper") < this.berserks) { make("sniper"); continue; }

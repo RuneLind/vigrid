@@ -59,6 +59,8 @@ export interface Player {
   id: number; name: string; alive: boolean; incomeMul: number;
   metal: number; energy: number; capM: number; capE: number;
   incM: number; incE: number; useM: number; useE: number; eff: number;
+  /** the part of `incM` that builders get out of wrecks right now, so it ends when those are gone */
+  wreckM: number;
   visible: Uint8Array; radar: Uint8Array; explored: Uint8Array;
   ghosts: Map<number, Ghost>; news: News[]; count: number;
   stats: { built: number; lost: number; killed: number; metalMade: number; metalKilled: number };
@@ -127,7 +129,7 @@ export class Sim {
     players.forEach((p, i) => {
       this.players.push({
         id: i, name: p.name, alive: true, incomeMul: p.incomeMul ?? 1,
-        metal: 900, energy: 1000, capM: 1000, capE: 1000, incM: 0, incE: 0, useM: 0, useE: 0, eff: 1,
+        metal: 900, energy: 1000, capM: 1000, capE: 1000, incM: 0, incE: 0, useM: 0, useE: 0, eff: 1, wreckM: 0,
         visible: new Uint8Array(COLS * COLS), radar: new Uint8Array(COLS * COLS), explored: new Uint8Array(COLS * COLS),
         ghosts: new Map(), news: [], count: 0,
         stats: { built: 0, lost: 0, killed: 0, metalMade: 0, metalKilled: 0 },
@@ -477,7 +479,7 @@ export class Sim {
   }
 
   private stepEconomy(p: Player): void {
-    let incM = 0, incE = 0, capM = 0, capE = 0, useM = 0, useE = 0;
+    let incM = 0, incE = 0, wreckM = 0, capM = 0, capE = 0, useM = 0, useE = 0;
     p.count = 0;
     const jobs: { work: number; metal: number; energy: number; add: (f: number) => void }[] = [];
     const work = (power: number, d: UnitDef, add: (f: number) => void) => {
@@ -500,7 +502,7 @@ export class Sim {
         const j = u.job, pw = d.build!.power;
         if (j.kind === "reclaim") {
           const w = this.wrecks.get(j.id);
-          if (w) { const got = Math.min(w.metal, pw * 2.5 * TICK); w.metal -= got; incM += got / TICK; if (w.metal <= 0) this.wrecks.delete(w.id); }
+          if (w) { const got = Math.min(w.metal, pw * 2.5 * TICK); w.metal -= got; incM += got / TICK; wreckM += got / TICK; if (w.metal <= 0) this.wrecks.delete(w.id); }
         } else {
           const v = this.get(j.id);
           if (!v) continue;
@@ -521,7 +523,7 @@ export class Sim {
     p.metal = Math.min(capM, Math.max(0, p.metal - wantM * eff));
     p.energy = Math.min(capE, Math.max(0, p.energy - wantE * eff));
     p.stats.metalMade += incM * TICK;
-    Object.assign(p, { capM, capE, incM, incE, useM: wantM / TICK, useE: useE + wantE / TICK, eff });
+    Object.assign(p, { capM, capE, incM, wreckM, incE, useM: wantM / TICK, useE: useE + wantE / TICK, eff });
 
     for (const u of [...this.units]) {
       if (u.dead || u.owner !== p.id) continue;
