@@ -153,7 +153,7 @@ export class SkirmishAI {
     this.sim.issue(this.me, { c: "order", units: [b.id], order: { t: "repair", target: f.id } });
   }
 
-  /** One land factory at a time is upgraded, with an army to cover it and nobody near. If it is the only one and somebody comes early on, the army matters more. */
+  /** One land factory at a time is upgraded, once there is an army, wherever it is, and with nobody near. If it is the only one and somebody comes early on, the army matters more. */
   private upgrade(ready: Unit[], foes: Unit[]): Unit | undefined {
     const { sim, me } = this, p = sim.players[me]!, land = ready.filter((u) => wasOnce(u.def, "land_factory")), busy = land.find((u) => u.making?.def === "land_factory_2");
     const near = foes.filter((f) => land.some((u) => d2(u, f) < UPGRADE.near));
@@ -222,7 +222,7 @@ export class SkirmishAI {
     }
     const wave = army.filter((u) => this.attacking.has(u.id));
     if (!wave.length) return;
-    // Berserks are the slowest: the long-range guns stay behind them, or they would meet the enemy first.
+    // Berserks are slower than anything else from a land factory: the long-range guns stay behind them, or they would meet the enemy first.
     // Only behind one close by, and not while they shoot: one that joins at home calls nobody back from the front.
     for (const u of wave) if (u.def.id === "artillery" || u.def.id === "sniper") {
       const o = u.orders[0];

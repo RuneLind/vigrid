@@ -13,7 +13,7 @@ import { Sim } from "../src/sim/sim.ts";
 const SIZES = [2800, 3500, 4200, 5600, 7000], AT_ONCE = 10, KINDS: DefId[] = DEF_IDS.filter((id) => id !== "commander");
 /** How far an army's price may be from its size. Only whole units can be bought. */
 const OFF = 0.15;
-/** From here on, the difference in price between the two is shown beside the result. */
+/** When one army is dearer than the other by more than this, both prices are shown beside the result. */
 const UNEVEN = 0.05;
 /** The share of the decided fights that the first of the two is to win, from and to. */
 const LIMITS: Record<string, [number, number]> = { "heavy_tank:tank": [0.6, 1], "bastion:heavy_tank": [0.6, 1], "tank+sniper:heavy_tank": [0.6, 1], "tank+sniper:tank": [0, 0.45] };

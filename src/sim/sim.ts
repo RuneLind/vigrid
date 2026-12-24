@@ -570,7 +570,7 @@ export class Sim {
     if (!u.orders.length) this.rest(u);
   }
   private go(u: Unit, x: number, z: number, stop: number, fx = x, fz = z): void {
-    // measured over many ticks: something that walks gets less than this ahead in one, and whoever follows it is neither stuck nor there
+    // measured from where the goal last counted as new, not from the last tick: something that walks gets only a little ahead in one, and whoever follows it is neither stuck nor there
     if (!u.hasGoal || dist(u.fromX - x, u.fromZ - z) > 6) { u.arrived = false; u.hasWay = false; u.stuck = 0; u.lastD = 1e9; u.fromX = x; u.fromZ = z; }
     u.hasGoal = true; u.gx = x; u.gz = z; u.fx = fx; u.fz = fz; u.stop = stop;
   }

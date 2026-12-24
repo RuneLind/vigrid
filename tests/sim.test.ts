@@ -704,6 +704,7 @@ describe("the script's upgrades", () => {
   test("metal from a wreck is no income to upgrade on", () => {
     for (const level of ["easy", "normal", "hard"] as const) {
       expect([level, reclaiming(level, 6, "commander").asks() === "land_factory_2"]).toEqual([level, false]); // 20 that lasts, 45 for now
+      expect([level, reclaiming(level, 8, null).asks() === "land_factory_2"]).toEqual([level, false]); // 26 that lasts
       expect([level, reclaiming(level, 9, null).asks() === "land_factory_2"]).toEqual([level, true]); // 29 that lasts
       expect([level, reclaiming(level, 9, "commander").asks() === "land_factory_2"]).toEqual([level, true]);
     }
@@ -720,7 +721,7 @@ describe("the script's upgrades", () => {
       return t.b.orders.some((o) => o.t === "build" && o.def === "air_factory");
     };
     // easy goes for aircraft from 22 and upgrades from 28: at 26 it is aircraft, wreck or no wreck
-    for (const who of [null, "engineer"] as const) expect([who, flies("easy", 8, who, "land_factory")]).toEqual([who, true]);
+    for (const who of [null, "engineer"] as const) expect([who, flies("easy", 8, who, "land_factory"), flies("easy", 6, who, "land_factory")]).toEqual([who, true, false]);
     // normal goes for them from 40, once it has upgraded, and then a wreck helps it there: 32 and 12.5
     expect([flies("normal", 13, null, "land_factory_2"), flies("normal", 10, "engineer", "land_factory_2"), flies("normal", 10, null, "land_factory_2")]).toEqual([true, true, false]);
     expect([flies("normal", 8, "commander", "land_factory"), flies("normal", 13, null, "land_factory")]).toEqual([false, false]);
