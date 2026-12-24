@@ -83,10 +83,6 @@ export class Controls {
     if (k.has("+") || k.has("=")) this.scene.cam.zoom(Math.exp(-dt * 2.4), this.mx, this.my);
     if (k.has("-")) this.scene.cam.zoom(Math.exp(dt * 2.4), this.mx, this.my);
     for (const id of this.overlay.selected) if (!this.sim.get(id)) this.overlay.selected.delete(id);
-    if ((this.buildKeys || this.overlay.place) && !this.selection.some((u) => u.def.build && u.def.cls !== "building")) { // the last builder died
-      if (this.overlay.place) this.down = this.stroke = null; // letting go would select or order something else instead
-      this.cancel();
-    }
     const over = this.down ? null : this.unitAt(this.mx, this.my);
     this.overlay.hover = over?.id ?? 0;
     if (this.overlay.place) this.preview();
@@ -341,10 +337,10 @@ export class Controls {
     if (k === "j") return this.hooks.speed(-1);
     if (k === "k") return this.hooks.pause();
     if (k === "l") return this.hooks.speed(1);
-    if (k === "v" && !this.buildKeys && !this.overlay.place) { const all = this.views; return this.look(all[(all.indexOf(this.overlay.viewer) + 1) % all.length]!); }
-    if (this.me < 0) return;
     const sel = this.selection.filter((u) => u.owner === this.me);
     const slot = GRID_KEYS.indexOf(k), builder = sel.find((u) => u.def.build && u.def.cls !== "building"), fac = sel.find((u) => u.def.build && u.def.cls === "building");
+    if (k === "v" && !(builder && (this.buildKeys || this.overlay.place))) { const all = this.views; return this.look(all[(all.indexOf(this.overlay.viewer) + 1) % all.length]!); }
+    if (this.me < 0) return;
     if (slot >= 0 && builder && this.buildKeys) { const d = builder.def.build!.options[slot]; if (d) this.startPlace(d); return; }
     if (slot >= 0 && fac && !builder) { const d = fac.def.build!.options[slot]; if (d) { this.queueUnit(d, e.shiftKey ? 5 : 1); return; } }
     if (k === "Tab") {

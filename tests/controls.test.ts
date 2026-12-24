@@ -468,39 +468,25 @@ describe("through the eyes of the other side", () => {
     expect(e.orders.length).toBe(1);
   });
 
-  test("V builds a structure while the build keys are on, and changes nothing else", async () => {
-    const { s, e } = setup(), h = await hands(s, [e]);
-    press("b"); press("v");
-    expect([h.c.overlay.place?.def, h.c.overlay.viewer]).toEqual([DEFS.engineer.build!.options[11], 0]);
-  });
-
-  test("V twice while the build keys are on goes on placing the building, and does not show the other side", async () => {
-    const { s, e } = setup(), h = await hands(s, [e]);
-    press("b"); press("v"); press("v");
-    expect([h.c.overlay.place?.def, h.c.overlay.viewer, h.c.selection.map((u) => u.id)]).toEqual([DEFS.engineer.build!.options[11], 0, [e.id]]);
-    h.c.look(1); expect([h.c.overlay.place, h.c.overlay.viewer]).toEqual([null, 1]); // the buttons still do
-  });
-
-  test("the build keys go off when the last builder dies, and V shows the other side again", async () => {
-    const { s, e } = setup(), other = s.spawn("engineer", 0, 1024, 1024, 1), tank = s.spawn("tank", 0, 1100, 1024, 1), h = await hands(s, [e, other, tank]), lose = (u: Unit) => { s["hurt"](u, 1e6, 1); s.step(); h.c.update(0); };
-    press("b"); lose(e); expect(h.c.buildKeys).toBe(true);
-    lose(other); expect([h.c.selection.map((u) => u.id), h.c.buildKeys]).toEqual([[tank.id], false]);
-    press("v"); expect(h.c.overlay.viewer).toBe(1);
-    // a factory puts up no buildings, and units that never could keep what they are about to do
-    h.c.look(0); const third = s.spawn("engineer", 0, 1024, 1024, 1), f = s.spawn("land_factory", 0, 900, 1100, 1);
-    h.c.select([third.id, f.id]); press("b"); lose(third); expect(h.c.buildKeys).toBe(false);
-    h.c.select([tank.id]); press("a"); h.c.update(0); expect(h.c.mode).toBe("attackMove");
-  });
-
-  test("a building about to be placed is called off when the last builder dies, and letting go then does nothing", async () => {
-    for (const button of [0, 2]) {
-      const { s, e } = setup(), tank = s.spawn("tank", 0, 1100, 1024, 1), two = s.spawn("tank", 0, 1130, 1024, 1), h = await hands(s, [e, tank, two]), p = { x: 1024, z: 900 };
-      press("b"); press("v"); h.c.update(0); expect(h.c.overlay.place?.def).toBe(DEFS.engineer.build!.options[11]);
-      h.hold(p, button); h.pull([{ x: p.x + 60, z: p.z }]);
-      s["hurt"](e, 1e6, 1); s.step(); h.c.update(0); expect([h.c.overlay.place, h.c.overlay.line]).toEqual([null, null]);
-      h.pull([{ x: p.x + 90, z: p.z }]); h.c.update(0); expect(h.c.overlay.line).toBeNull(); h.drop({ x: p.x + 90, z: p.z }, { button, shiftKey: false });
-      expect([h.c.selection.map((u) => u.id), tank.orders, two.orders, h.c.box]).toEqual([[tank.id, two.id], [], [], null]);
-      press("v"); expect(h.c.overlay.viewer).toBe(1);
+  test("V shows the next view, unless a builder of one's own is about to build", async () => {
+    const forge = DEFS.engineer.build!.options[11];
+    // what is chosen, who is selected with the tank, and then: whose eyes, and what is being placed
+    for (const [chosen, who, viewer, place] of [
+      ["nothing", "own", 1, undefined], ["nothing", "none", 1, undefined], ["keys", "own", 0, forge], ["place", "own", 0, "solar"],
+      ...(["keys", "place"] as const).flatMap((c) => (["dead", "foe", "factory"] as const).map((w) => [c, w, 1, undefined] as const)),
+    ] as const) for (const drag of chosen === "place" ? [null, 0, 1, 2] : [null]) {
+      const { s, e } = setup(), at = s.commander(1)!, foe = s.spawn("engineer", 1, at.x + 60, at.z, 1), tank = s.spawn("tank", 0, 1100, 1024, 1), f = s.spawn("land_factory", 0, 900, 1100, 1);
+      const h = await hands(s, who === "none" ? [tank] : who === "foe" ? [e, foe, tank] : who === "factory" ? [e, f, tank] : [e, tank]), cam = h.c["scene"].cam, p = { x: 1024, z: 900 };
+      let panned = 0; cam.pan = () => { panned++; }; cam.bounds = () => ({ x0: 0, x1: 2048, z0: 0, z1: 2048 });
+      if (chosen === "keys") press("b"); else if (chosen === "place") h.c.startPlace("solar");
+      if (drag !== null) { h.hold(p, drag); h.pull([{ x: p.x + 60, z: p.z }]); }
+      if (!["own", "none"].includes(who)) { s["hurt"](e, 1e6, 1); s.step(); h.c.update(0); }
+      if (drag === 1) { const n = panned; h.pull([{ x: p.x + 80, z: p.z }]); expect([who, panned]).toEqual([who, n + 1]); } // the death of a builder does not stop the map under one's hand
+      press("v"); h.c.update(0);
+      const now = [chosen, who, drag, h.c.overlay.viewer, h.c.overlay.place?.def, h.c.buildKeys]; expect(now).toEqual([chosen, who, drag, viewer, place, false]);
+      if (viewer && drag !== null) { h.pull([{ x: p.x + 90, z: p.z }]); h.drop({ x: p.x + 90, z: p.z }, { button: drag, shiftKey: false }); expect([h.c.box, h.c.selection, tank.orders]).toEqual([null, [], []]); }
+      h.c.look(1); expect(h.c.overlay).toMatchObject({ viewer: 1, place: null }); // the buttons always do
+      press("v"); expect(h.c.overlay.viewer).toBe(0);
     }
   });
 
