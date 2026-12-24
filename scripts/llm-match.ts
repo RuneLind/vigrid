@@ -1,6 +1,7 @@
 /**
  * Headless match: a real LLM against the scripted AI, or two LLMs.
  *   bun scripts/llm-match.ts --a claude-opus-5-6 --b normal --seed 7 --minutes 10 --gap 5
+ * A side is a model from MODELS in server/providers.ts, or easy, normal or hard. --gap 0 sends the next report as soon as the model has answered.
  * The match clock advances by the time each answer really took, so slow models pay for it.
  */
 import { SkirmishAI, levelIncome, type Level } from "../src/ai/skirmish.ts";
@@ -15,6 +16,7 @@ const gap = Number(arg("gap", "5")) * 10;
 const effort = arg("effort", "low") as Effort;
 if (!EFFORTS.includes(effort)) throw new Error("effort: " + EFFORTS.join(" "));
 const isModel = (s: string): s is Model => (MODELS as readonly string[]).includes(s);
+for (const s of sides) if (!isModel(s) && !["easy", "normal", "hard"].includes(s)) throw new Error(`no player "${s}". Choose from: easy normal hard ${MODELS.join(" ")}`);
 const provider = pickProvider();
 if (!provider) throw new Error("no LLM available");
 

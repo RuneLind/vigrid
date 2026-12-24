@@ -3,10 +3,11 @@ import { buildBrief } from "./brief.ts";
 import { LlmCommander } from "./commander.ts";
 import type { LlmReply } from "./schema.ts";
 
-export interface LlmConfig { model: string; effort: string; style: string; /** game seconds between reports, at least */ gap: number }
+export interface LlmConfig { model: string; effort: string; style: string; /** game seconds between reports, at least */ gap: number; /** the match stands still while the model thinks */ wait?: boolean }
 export interface LogLine { kind: "say" | "plan" | "me" | "error"; text: string; at: number }
 
-const MAX_TURNS = 500; // a forgotten tab must not talk to the model all night
+const MAX_TURNS = 1500; // a forgotten tab must not talk to the model all night, but a match without pauses must be able to end
+const MIN_TICKS_WAITING = 10; // with the clock stopped only the pause moves the match, so it cannot be 0
 
 async function api<T>(path: string, body: unknown): Promise<T> {
   const r = await fetch(`/api/llm/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -60,7 +61,7 @@ export class LlmDriver {
 
   private async ask(): Promise<void> {
     this.busySince = performance.now();
-    this.nextAt = this.sim.tick + this.cfg.gap * 10;
+    this.nextAt = this.sim.tick + Math.max(this.cfg.gap * 10, this.cfg.wait ? MIN_TICKS_WAITING : 0);
     try {
       this.id ??= (await api<{ id: string }>("open", { model: this.cfg.model, effort: this.cfg.effort, system: buildBrief(this.sim, this.side, this.cfg.style) })).id;
       if (this.closed) return void api("close", { id: this.id }).catch(() => {});
