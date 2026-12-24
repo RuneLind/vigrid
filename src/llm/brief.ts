@@ -41,7 +41,7 @@ ${units}
 Builders (commander, engineer) can build: ${DEFS.engineer.build!.options.join(", ")}.
 ${factories}
 ${upgrades} The upgrade goes through the queue, and the factory makes nothing while it runs. Builders can assist. It is taken once, also with repeat on, and keeps the queue. Cancelling it gives back what it has cost so far, but only as much as your storage has room for, so most of the energy is usually lost.
-Raiders are cheap map control and kill undefended extractors. For the same metal, heavy_tank beats tank, and bastion beats heavy_tank. sniper behind tanks beats heavy_tank, but loses to an army of tanks only. Artillery outranges towers but needs tanks in front; together they beat an army of tanks only, but lose to heavy_tank. Aircraft ignore terrain. Units fire on their own at anything in range.
+Raiders are cheap map control and kill undefended extractors. For the same metal, heavy_tank beats tank, and bastion beats heavy_tank. sniper behind tanks beats heavy_tank, but loses to an army of tanks only. Artillery outranges towers but needs tanks in front; together they beat an army of tanks only, but lose to heavy_tank in fights below about 8000 M a side. Aircraft ignore terrain. Units fire on their own at anything in range.
 
 MAP ${16}x${16} sectors, ${CELL * 8} units each, columns ${LETTERS[0]}-${LETTERS[15]} west to east, rows 1-16 north to south.
    ${LETTERS}

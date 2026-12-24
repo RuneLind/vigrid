@@ -186,12 +186,17 @@ export class LlmCommander {
       case "produce": case "cancel": {
         const def = tidyDef(o.what);
         if (!isDef(def)) return `no unit called "${o.what}"`;
-        const fs = this.who(o.who).filter((u) => u.def.cls === "building" && u.def.build), able = this.mine().filter((u) => u.progress >= 1 && u.def.cls === "building" && u.def.build?.options.includes(def));
+        // ids are the only ones meant, also those that cannot be used. A digit in a name is no id
+        const ids = [...new Set((o.who?.match(/(?<=#)\d+|\b\d+\b/g) ?? []).map(Number))], able = this.mine().filter((u) => u.progress >= 1 && u.def.cls === "building" && u.def.build?.options.includes(def));
         // an upgrade goes to a factory that does not have it on order, and is called off at one that has
-        const right = DEFS[def].from ? able.filter((f) => onOrder(f, def) === (o.do === "cancel")) : able, pick = fs.length ? fs : (right.length ? right : able).slice(0, 1);
+        const right = DEFS[def].from ? able.filter((f) => onOrder(f, def) === (o.do === "cancel")) : able, pick = ids.length ? ids : (right.length ? right : able).slice(0, 1).map((f) => f.id);
         if (!pick.length) return `no finished factory that makes ${def}`;
         const took: string[] = [], refused = new Map<string, string[]>(); // why, and who said so
-        for (const f of pick) { const e = send({ c: "produce", factory: f.id, def, count: o.do === "cancel" ? -n : n }); if (!e) took.push(`#${f.id}`); else refused.set(e, [...(refused.get(e) ?? []), `#${f.id}`]); }
+        for (const id of pick) {
+          const f = sim.get(id), soon = f?.owner === me && f.progress < 1 && f.def.build?.options.includes(def); // the sim would fill its queue
+          const e = soon ? "still being built" : send({ c: "produce", factory: id, def, count: o.do === "cancel" ? -n : n });
+          if (!e) took.push(`#${id}`); else refused.set(e, [...(refused.get(e) ?? []), `#${id}`]);
+        }
         if (!refused.size) return null;
         const why = [...refused].map(([e, ids]) => `refused by ${ids.join(", ")}: ${e}`).join(", ");
         if (!took.length) return why;

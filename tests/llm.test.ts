@@ -146,6 +146,52 @@ describe("orders", () => {
     expect([say("produce", "tank", [f, g, two], 2), queues()]).toEqual([[1], ["2 tank", "2 tank", "3 heavy_tank,2 tank"]]);
   });
 
+  describe("ids in an order to factories", () => {
+    const up = "land_factory_2", no = "not your factory";
+    const field = () => {
+      const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, foe = s.commander(1)!;
+      const put = (def: "land_factory" | "air_factory", u: Unit, dx: number, done = 1) => { const at = s.findPlacement(def, u.x + dx, u.z)!; return s.spawn(def, u.owner, at.x, at.z, done); };
+      const f = put("land_factory", b, 90), half = put("land_factory", b, -90, 0.4), air = put("air_factory", b, 200, 0.4), gone = put("land_factory", b, -200), theirs = put("land_factory", foe, 90), site = put("land_factory", foe, -90, 0.4), tank = s.spawn("tank", 0, b.x, b.z + 40, 1);
+      gone.dead = true;
+      // as a reply comes in, and as the next report puts it
+      const say = (o: "produce" | "cancel", what: string, who: unknown) => { const done = c.execute(parseReply(JSON.stringify({ plan: "", orders: [{ do: o, what, who }] }))).length; return [done, /^ORDERS THAT FAILED .*?: (.*)$/m.exec(c.report())?.[1] ?? "", f.queue.map((q) => `${q.n} ${q.def}`).join()]; };
+      return { say, f, half, air, gone, theirs, site, tank, b, soon: `refused by #${half.id}: still being built` };
+    };
+
+    test("one that cannot be used is among the refusals, beside those that take the order", () => {
+      const { say, f, half, gone, theirs, soon } = field();
+      for (const what of [up, "tank"]) {
+        const has = `1 ${what}`;
+        expect(say("produce", what, `#${f.id},#${half.id}`)).toEqual([1, `taken by #${f.id}, ${soon}`, has]);
+        expect(say("cancel", what, `#${half.id},#${f.id}`)).toEqual([1, `taken by #${f.id}, ${soon}`, ""]);
+        expect(say("produce", what, `#999,#${f.id},#${gone.id},#${theirs.id}`)).toEqual([1, `taken by #${f.id}, refused by #999, #${gone.id}, #${theirs.id}: ${no}`, has]);
+        say("cancel", what, `#${f.id}`);
+      }
+    });
+
+    test("when none can be used the order fails, and no other factory gets it", () => {
+      const { say, f, half, air, gone, theirs, site, tank, b, soon } = field();
+      for (const what of [up, "tank"]) for (const o of ["produce", "cancel"] as const) {
+        if (o === "cancel") say("produce", what, `#${f.id}`);
+        const has = o === "cancel" ? `1 ${what}` : "";
+        expect(say(o, what, `#${half.id}`)).toEqual([0, soon, has]);
+        for (const id of [999, gone.id, theirs.id, site.id, tank.id, b.id]) expect(say(o, what, `#${id}`)).toEqual([0, `refused by #${id}: ${no}`, has]); // the same words for all, so an id gives nothing away
+        expect(say(o, what, `#${air.id}`)).toEqual([0, `refused by #${air.id}: air_factory cannot build ${what}`, has]); // nor when it is finished
+        if (o === "cancel") say(o, what, `#${f.id}`);
+      }
+      for (const u of [half, air, gone, theirs, site]) expect(u.queue).toEqual([]);
+    });
+
+    test("are read however they are written, and without one any factory will do", () => {
+      const { say, f, half, soon } = field(), a = f.id, h = half.id;
+      const gives = (who: unknown, why: string) => { expect([who, ...say("produce", "tank", who)]).toEqual([who, 1, why, "1 tank"]); say("cancel", "tank", `#${a}`); };
+      for (const who of [`#${h}`, `${h}`, h, [h], `army,#${h}`, `land_factory#${h}`, `factory #${h}.`, `#${h}_land`]) expect([who, ...say("produce", "tank", who)]).toEqual([who, 0, soon, ""]); // missed, it would go to the other one
+      for (const who of [`#${a},#${a}`, `#${a} ${a}`, [a, `#${a}`]]) gives(who, ""); // once
+      for (const who of [`#${a},#${h}`, `${a} ${h}`, [a, h], `reserve, #${a} and #${h}`, `#${a}/#${h}`]) gives(who, `taken by #${a}, ${soon}`);
+      for (const who of [undefined, null, "", "all", "idle", "reserve", "land_factory_2", "alpha2"]) gives(who, ""); // a digit in a name is no id
+    });
+  });
+
   test("orders to one squad in the same reply run in sequence, the next reply replaces them", () => {
     const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, t = s.spawn("tank", 0, b.x + 40, b.z + 40, 1);
     const go = (...where: string[]) => c.execute({ plan: "", orders: where.map((w) => ({ do: "attack" as const, who: "army", where: w })) });
