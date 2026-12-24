@@ -25,6 +25,7 @@ const sound = new Sound(prefs);
 const side = (who: Who): Side => ({ who, level: "normal", model: "claude-opus-5-6", effort: "low", style: "", gap: 5 });
 const setup: Setup = load("setup", { sides: [side("you"), side("llm")], seed: 7, wait: false } as Setup);
 let llm: { provider: string | null; models: string[]; efforts: string[] } = { provider: null, models: [], efforts: [] };
+let served = true; // false on a static host such as GitHub Pages, where nothing can run an LLM
 let match: Match | null = null;
 
 const nameOf = (s: Side) => (s.who === "you" ? "You" : s.who === "llm" ? modelName(s.model) : `Script AI (${s.level})`);
@@ -58,7 +59,7 @@ function sidesForm(): void {
     box.replaceChildren(...kids);
   });
   const uses = setup.sides.some((s) => s.who === "llm");
-  $("llm-note").replaceChildren(...(uses ? (llm.provider ? [el("label", {}, (() => { const c = el("input", { type: "checkbox", checked: setup.wait }) as HTMLInputElement; c.onchange = () => { setup.wait = c.checked; save("setup", setup); }; return c; })(), " Stop the clock while an LLM thinks"), ` (runs on: ${llm.provider})`] : ["No LLM is available. Log in to Claude Code, or set ANTHROPIC_API_KEY, and restart the server."]) : []));
+  $("llm-note").replaceChildren(...(uses ? (llm.provider ? [el("label", {}, (() => { const c = el("input", { type: "checkbox", checked: setup.wait }) as HTMLInputElement; c.onchange = () => { setup.wait = c.checked; save("setup", setup); }; return c; })(), " Stop the clock while an LLM thinks"), ` (runs on: ${llm.provider})`] : [served ? "No LLM is available. Log in to Claude Code, or set ANTHROPIC_API_KEY, and restart the server." : "An LLM can only play when you run the game on your own machine. See github.com/RuneLind/vigrid."]) : []));
   ($("start") as HTMLButtonElement).disabled = uses && !llm.provider;
 }
 function changed(): void { save("setup", setup); sidesForm(); }
@@ -204,7 +205,7 @@ document.addEventListener("keydown", keepEsc);
 document.addEventListener("keydown", (e) => { if (!match && e.key.toLowerCase() === "f" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest?.("input:not([type=checkbox]), textarea, select")) void toggleFull(); });
 addEventListener("pagehide", () => match?.stop());
 
-try { llm = await (await fetch("/api/llm")).json(); } catch { /* opened without the server: script AI still works */ }
+try { llm = await (await fetch("/api/llm")).json(); } catch { served = false; /* opened without the server: script AI still works */ }
 void sound.prepare();
 prepare();
 for (const s of setup.sides) { if (!llm.models.includes(s.model)) s.model = llm.models[0] ?? s.model; if (s.who === "llm" && !llm.provider) s.who = "script"; }
