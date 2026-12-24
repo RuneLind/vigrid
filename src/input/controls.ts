@@ -124,6 +124,7 @@ export class Controls {
 
   private press(e: PointerEvent): void {
     this.canvas.focus();
+    getSelection()?.removeAllRanges(); // the browser keeps text marked when the click is on a picture
     const b = e.button === 0 && e.ctrlKey ? 2 : e.button;
     this.down = { b, x: e.clientX, y: e.clientY, world: this.scene.cam.pick(e.clientX, e.clientY), moved: false };
     this.canvas.setPointerCapture(e.pointerId);

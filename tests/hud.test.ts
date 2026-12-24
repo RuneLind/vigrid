@@ -10,7 +10,7 @@ const ink: object = new Proxy(() => {}, { get: (_, k) => (k === "createImageData
 /** As much of a page element as the panel uses. */
 class El {
   kids: (El | string)[] = []; up: El | null = null;
-  hidden = false; className = ""; title = ""; src = ""; alt = ""; width = 0; height = 0;
+  hidden = false; open = false; className = ""; title = ""; src = ""; alt = ""; width = 0; height = 0;
   onclick: ((e: object) => void) | null = null; oncontextmenu: ((e: object) => void) | null = null;
   style = { setProperty() {} };
   constructor(readonly tag: string) {}
@@ -29,7 +29,7 @@ class El {
   toDataURL() { return this.src; }
 }
 const page = new Map<string, El>(), $ = (id: string) => { if (!page.has(id)) page.set(id, new El(id)); return page.get(id)!; };
-const browser = { innerWidth: 800, innerHeight: 600, devicePixelRatio: 1, document: { getElementById: $, createElement: (t: string) => new El(t) } };
+const browser = { innerWidth: 800, innerHeight: 600, devicePixelRatio: 1, getSelection: () => null as object | null, document: { getElementById: $, createElement: (t: string) => new El(t) } };
 beforeAll(() => { Object.assign(globalThis, browser); });
 afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Record<string, unknown>)[k]; }); // other test files share this process
 
@@ -255,4 +255,22 @@ test("what one was told stays on show when the fog lifts, and goes when another 
   expect(look(1, 1)).toEqual([]);
   s.tick = 30; lost(1, "solar"); h.draw(); expect(says()).toEqual([`${DEFS.solar.name} lost`]);
   expect(look(-1, 0)).toEqual([]);
+});
+
+test("text one has marked in a model's report stays marked, and the new report comes when it no longer is", async () => {
+  const { s } = setup(), d = { side: 1, status: "", error: "", busy: false, turns: 0, log: [], report: "REPORT 1" }, h = await panel(s, [], { me: -1, side: -1, eyes: -1, overlay: { viewer: -1, place: null, showOrders: false, plans: false } }, [d]);
+  const fold = $("llms").children[0]!.children.find((e) => e.tag === "details")!, page = fold.children[1]!, mark = (isCollapsed: boolean, at: El) => { Object.assign(globalThis, { getSelection: () => ({ isCollapsed, containsNode: (n: El, part: boolean) => part && n === at }) }); }; // the text itself is marked, not all of the report
+  const next = (n: number) => { d.report = `REPORT ${n}`; h.draw(); return page.textContent; };
+  mark(false, page); fold.open = true; expect(next(2)).toBe("REPORT 1");
+  fold.open = false; expect(next(2)).toBe("REPORT 2"); fold.open = true; // nobody can copy from a closed one
+  mark(false, new El("p")); expect(next(3)).toBe("REPORT 3"); // something else is marked
+  mark(true, page); expect(next(4)).toBe("REPORT 4"); // a click there marks nothing
+});
+
+test("one is asked about a model's plans only where the answer counts", async () => {
+  const { s } = setup(), h = await panel(s, [], {}, [{ side: 1, status: "", error: "", busy: false, turns: 0, log: [], report: "" }]), ask = $("llms").children[0]!.children.find((e) => e.tag === "label")!;
+  const look = (me: number, viewer: number) => { Object.assign(h.ctl, { me }); Object.assign(h.ctl.overlay, { viewer }); h.draw(); return ask.hidden; };
+  expect([look(0, 0), look(-1, 1), look(0, -1)]).toEqual([false, true, false]);
+  const w = await panel(s, [], { me: -1, side: -1, eyes: -1, overlay: { viewer: -1, place: null, showOrders: false, plans: false } }, [{ side: 1, status: "", error: "", busy: false, turns: 0, log: [], report: "" }]);
+  Object.assign(w.ctl.overlay, { viewer: 1 }); w.draw(); expect($("llms").children[0]!.children.find((e) => e.tag === "label")!.hidden).toBe(false); // who only watches can always choose
 });

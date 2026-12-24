@@ -7,7 +7,8 @@ import { MAX_ORDERS, Sim, type Unit } from "../src/sim/sim.ts";
 /** Something to listen to and shout at, instead of a browser. */
 const target = () => { const on: Record<string, ((e: unknown) => void)[]> = {}; return { addEventListener: (t: string, f: (e: unknown) => void, o?: { signal?: AbortSignal }) => { (on[t] ??= []).push(f); o?.signal?.addEventListener("abort", () => { on[t] = on[t]!.filter((g) => g !== f); }); }, emit: (t: string, e: object = {}) => on[t]?.forEach((f) => f(e)), focus() {}, setPointerCapture() {} }; };
 const win = target(), page = target();
-const browser = { innerWidth: 800, innerHeight: 600, window: win, document: page };
+let marks = 0; // text marked on the page
+const browser = { innerWidth: 800, innerHeight: 600, window: win, document: page, getSelection: () => ({ removeAllRanges: () => { marks = 0; } }) };
 beforeAll(() => { Object.assign(globalThis, browser); });
 afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Record<string, unknown>)[k]; }); // other test files share this process
 
@@ -429,6 +430,12 @@ describe("placing a row", () => {
       h.c.dispose();
     }
   });
+});
+
+test("a click on the map unmarks text, which would hold back a model's next report", async () => {
+  const { s, e } = setup(), h = await hands(s, [e]);
+  marks = 1; h.c.update(0); expect(marks).toBe(1);
+  h.tap(e); expect(marks).toBe(0);
 });
 
 describe("through the eyes of the other side", () => {

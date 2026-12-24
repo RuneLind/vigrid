@@ -18,6 +18,9 @@ export const el = (tag: string, props: Record<string, unknown> = {}, ...kids: (N
 export const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const num = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
 
+/** Whether text in there is marked, perhaps to be copied. New text would undo that. */
+const marked = (e: HTMLElement) => { const s = getSelection(); return !!s && !s.isCollapsed && s.containsNode(e, true); };
+
 /** Flat picture of the terrain for the minimap and the start screen. */
 export function drawMap(c: CanvasRenderingContext2D, map: GameMap, size: number): void {
   const img = c.createImageData(size, size), k = WORLD / size;
@@ -80,7 +83,7 @@ export class Hud {
   private filled = new Map<string, string>();
   private newsAt = 0;
   private slowT = 0;
-  private cards: { d: LlmDriver; st: HTMLElement; meta: HTMLElement; talk: HTMLElement; told: HTMLElement; report: HTMLElement; reveal: HTMLInputElement; n: number; shown: boolean }[] = [];
+  private cards: { d: LlmDriver; st: HTMLElement; meta: HTMLElement; talk: HTMLElement; told: HTMLDetailsElement; report: HTMLElement; ask: HTMLElement; reveal: HTMLInputElement; n: number; shown: boolean }[] = [];
   private lastToast = new Map<string, number>();
   /** the buttons that choose whose eyes one looks through, and the choice they show */
   private looks: { v: number; b: HTMLElement }[];
@@ -108,7 +111,7 @@ export class Hud {
 
   private addCard(d: LlmDriver, name: string): void {
     const st = el("span", { className: "st" }), talk = el("div", { className: "talk" }), meta = el("small"), human = this.ctl.side >= 0;
-    const report = el("pre"), told = el("details", { className: "told", hidden: true }, el("summary", { textContent: "The last report it got" }), report);
+    const report = el("pre"), told = el("details", { className: "told", hidden: true }, el("summary", { textContent: "The last report it got" }), report) as HTMLDetailsElement;
     const reveal = el("input", { type: "checkbox", checked: !human }) as HTMLInputElement;
     const card = el("section", { className: "llm" }, el("header", {}, el("h3", { textContent: name }), st), talk);
     card.style.setProperty("--c", TEAM[d.side]!);
@@ -118,9 +121,10 @@ export class Hud {
       form.onsubmit = (e) => { e.preventDefault(); if (input.value.trim()) d.hear(input.value.trim()); input.value = ""; input.blur(); };
       card.append(form);
     }
-    card.append(el("label", {}, reveal, human ? "Show its plans (spoils the surprise)" : "Show its plans"), told, meta);
+    const ask = el("label", {}, reveal, human ? "Show its plans (spoils the surprise)" : "Show its plans");
+    card.append(ask, told, meta);
     $("llms").append(card);
-    this.cards.push({ d, st, meta, talk, told, report, reveal, n: -1, shown: reveal.checked });
+    this.cards.push({ d, st, meta, talk, told, report, ask, reveal, n: -1, shown: reveal.checked });
   }
 
   resize(): void { const r = Math.min(devicePixelRatio || 1, 2); this.over.width = innerWidth * r; this.over.height = innerHeight * r; this.o2.setTransform(r, 0, 0, r, 0, 0); }
@@ -325,8 +329,10 @@ export class Hud {
       c.meta.textContent = d.turns ? `${d.turns} turns, ${(d.avgMs / 1000).toFixed(1)} s each${d.cost ? `, about $${d.cost.toFixed(2)} at API prices` : ""}` : "";
       const secret = this.ctl.me >= 0; // as long as one plays against it and looks through one's own eyes
       c.told.hidden = secret || !d.report;
-      if (!c.told.hidden && c.report.textContent !== d.report) c.report.textContent = d.report;
-      const show = c.reveal.checked || (this.ctl.side >= 0 && !secret), n = d.log.length ? d.log[d.log.length - 1]!.at + d.log.length : 0;
+      if (!c.told.hidden && c.report.textContent !== d.report && !(c.told.open && marked(c.report))) c.report.textContent = d.report;
+      const all = this.ctl.side >= 0 && !secret; // its plans stand on the map too, so there is nothing to choose
+      c.ask.hidden = all;
+      const show = c.reveal.checked || all, n = d.log.length ? d.log[d.log.length - 1]!.at + d.log.length : 0;
       if (n === c.n && show === c.shown) continue;
       c.n = n; c.shown = show;
       c.talk.replaceChildren(...d.log.filter((l) => show || l.kind !== "plan").slice(-14).map((l) => el("p", { className: l.kind, textContent: l.kind === "me" ? `You: ${l.text}` : l.text })));

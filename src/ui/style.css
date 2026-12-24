@@ -72,7 +72,7 @@ kbd { font: inherit; color: var(--volt); margin-right: 5px; }
 #build button { position: relative; display: grid; justify-items: center; padding: 3px 2px 2px; line-height: 1.05; font-size: 14px; height: 74px; align-content: start; } #build img { width: 34px; height: 34px; }
 #build small { color: var(--mute); font-size: 13px; } #build kbd { position: absolute; left: 5px; top: 2px; margin: 0; font-size: 14px; } #build .q { position: absolute; right: 5px; top: 1px; font-size: 17px; font-weight: 600; color: var(--ok); }
 #build button.poor small { color: var(--bad); } #build .rep { grid-column: 1 / -1; height: auto; display: block; padding: 3px; }
-#llms { top: 8px; right: 10px; width: 296px; display: grid; gap: 8px; }
+#llms { top: 8px; right: 10px; width: 296px; max-height: calc(100% - 16px); overflow-y: auto; display: grid; gap: 8px; }
 .llm { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; border-top: 3px solid var(--c); padding: 8px 11px 10px; }
 .llm header { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; } .llm h3 { margin: 0; font-size: 18px; font-weight: 600; } .llm .st { color: var(--mute); font-variant-numeric: tabular-nums; }
 .llm .st.busy { color: var(--volt); } .llm .st.err { color: var(--bad); }
