@@ -517,6 +517,7 @@ describe("through the eyes of the other side", () => {
       if (drag === 1) { const n = panned; h.pull([{ x: p.x + 80, z: p.z }]); expect([who, panned]).toEqual([who, n + 1]); } // the death of a builder does not stop the map under one's hand
       press("v"); h.c.update(0);
       const now = [chosen, who, drag, h.c.overlay.viewer, h.c.overlay.place?.def, h.c.buildKeys]; expect(now).toEqual([chosen, who, drag, viewer, place, false]);
+      if (!viewer) expect(h.c.selection.map((u) => u.id)).toEqual([e.id, tank.id]);
       if (viewer && drag !== null) { h.pull([{ x: p.x + 90, z: p.z }]); expect(h.c.box).toBeNull(); h.drop({ x: p.x + 90, z: p.z }, { button: drag, shiftKey: false }); expect([h.c.box, h.c.selection, tank.orders]).toEqual([null, [], []]); }
       h.c.look(1); expect(h.c.overlay).toMatchObject({ viewer: 1, place: null }); // the buttons always do
       press("v"); expect(h.c.overlay.viewer).toBe(0);
