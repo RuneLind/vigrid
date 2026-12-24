@@ -1,4 +1,4 @@
-import { CELL, DEFS, type DefId } from "../sim/defs.ts";
+import { CELL, DEFS, offers, type DefId } from "../sim/defs.ts";
 import { Nav } from "../sim/nav.ts";
 import type { Order, Sim, Unit } from "../sim/sim.ts";
 import type { Overlay, Scene3D } from "../render/scene.ts";
@@ -10,19 +10,23 @@ export type Mode = "attackMove" | "patrol" | "guard" | "repair" | "reclaim" | "o
 export const GRID_KEYS = ["q", "w", "e", "r", "a", "s", "d", "f", "z", "x", "c", "v"];
 /** A factory has nothing on F, which is full screen, and only Z after that: the other letters are taken. */
 const FACTORY_KEYS = [...GRID_KEYS.slice(0, 7), "z"];
+/** What only has an upgrade has it on the key of the land factory's. */
+const UPGRADE_KEY = FACTORY_KEYS[6]!;
 const DRAG = 6;
 
 /** What the panel offers to build, and the key for each. A key of "" is none. */
 export interface Choice { def: DefId; key: string }
-/** The factories that take what the keys and the panel order: the player's own, once they are finished. */
+/** The player's own factories, once they are finished. */
 export const factories = (sel: Unit[], me: number): Unit[] => sel.filter((u) => u.owner === me && u.def.build && u.def.cls === "building" && u.progress >= 1);
-/** The choices of the one of them with the highest level, the first of them if there are more. Whatever another one can be upgraded to comes last. */
+/** The buildings that take what the keys and the panel order: those, and the extractors that can be upgraded. */
+export const makers = (sel: Unit[], me: number): Unit[] => [...factories(sel, me), ...sel.filter((u) => u.owner === me && u.def.grows && u.progress >= 1)];
+/** The choices of the factory with the highest level, the first of them if there are more, or of the extractors if there is no factory. Whatever else can be upgraded comes last. */
 export function factoryMenu(sel: Unit[], me: number): { maker: Unit; choices: Choice[] } | null {
-  const all = factories(sel, me);
+  const all = makers(sel, me);
   if (!all.length) return null;
-  const maker = all.reduce((a, b) => (b.def.level > a.def.level ? b : a)), own = maker.def.build!.options;
-  const more = new Set(all.flatMap((u) => u.def.build!.options.filter((d) => DEFS[d].from && !own.includes(d))));
-  return { maker, choices: [...own.map((def, i) => ({ def, key: FACTORY_KEYS[i] ?? "" })), ...[...more].map((def) => ({ def, key: "" }))] };
+  const maker = all.reduce((a, b) => (b.def.build && b.def.level > a.def.level ? b : a)), own = offers(maker.def);
+  const more = new Set(all.flatMap((u) => offers(u.def).filter((d) => DEFS[d].from && !own.includes(d))));
+  return { maker, choices: [...own.map((def, i) => ({ def, key: maker.def.build ? FACTORY_KEYS[i] ?? "" : UPGRADE_KEY })), ...[...more].map((def) => ({ def, key: "" }))] };
 }
 
 export interface Hooks { speed(step: number): void; pause(): void; help(): void; full(): void; changed(): void; sound(id: SoundId): void }
@@ -401,7 +405,7 @@ export class Controls {
 
   stop(): void { this.answer(!this.sim.issue(this.me, { c: "stop", units: [...this.overlay.selected] })); }
   queueUnit(def: DefId, n: number): void {
-    const made = factories(this.selection, this.me).filter((f) => f.def.build!.options.includes(def)).map((f) => { const was = JSON.stringify([f.queue, f.making]); this.sim.issue(this.me, { c: "produce", factory: f.id, def, count: n }); return JSON.stringify([f.queue, f.making]) !== was; });
+    const made = makers(this.selection, this.me).filter((f) => offers(f.def).includes(def)).map((f) => { const was = JSON.stringify([f.queue, f.making]); this.sim.issue(this.me, { c: "produce", factory: f.id, def, count: n }); return JSON.stringify([f.queue, f.making]) !== was; });
     if (made.length) this.answer(made.includes(true), "select");
     this.hooks.changed();
   }

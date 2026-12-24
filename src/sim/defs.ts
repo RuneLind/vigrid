@@ -8,7 +8,7 @@ export const COLS = WORLD / CELL; // 128
 export type DefId =
   | "commander" | "engineer" | "scout" | "raider" | "tank" | "artillery" | "flak" | "heavy_tank" | "sniper" | "jotun"
   | "fighter" | "bomber"
-  | "mex" | "solar" | "fusion" | "fabricator" | "silo" | "radar"
+  | "mex" | "mex_2" | "solar" | "fusion" | "fabricator" | "silo" | "radar"
   | "land_factory" | "land_factory_2" | "air_factory" | "forge"
   | "laser_tower" | "aa_tower" | "bastion";
 
@@ -52,6 +52,8 @@ export interface UnitDef {
   size: number;
   weapon?: WeaponDef;
   build?: { power: number; range: number; options: DefId[] };
+  /** what a building that makes nothing else can turn into, and how fast it works on that by itself */
+  grows?: { to: DefId; power: number };
   makes?: { metal: number; energy: number };
   /** burns energy to make metal while energy is plentiful */
   convert?: { energy: number; metal: number };
@@ -131,6 +133,11 @@ const spec: Record<DefId, Spec> = {
   mex: {
     name: "Extractor", role: "+3 metal/s, only on a metal spot",
     cls: "building", metal: 60, energy: 400, work: 60, hp: 750, radius: 16, height: 14, size: 2, vision: 120, makes: { metal: 3, energy: 0 },
+    grows: { to: "mex_2", power: 5 },
+  },
+  mex_2: {
+    name: "Deep extractor", role: "+6 metal/s, twice as much as an extractor",
+    cls: "building", level: 2, from: "mex", metal: 200, energy: 1200, work: 120, hp: 1500, radius: 16, height: 24, size: 2, vision: 120, makes: { metal: 6, energy: 0 },
   },
   solar: {
     name: "Solar array", role: "+20 energy/s",
@@ -205,6 +212,9 @@ export const worth = (d: UnitDef): number => d.metal + (d.from ? worth(DEFS[d.fr
 
 /** Whether something is `id`, or has been upgraded from it. */
 export const wasOnce = (d: UnitDef, id: DefId): boolean => d.id === id || (!!d.from && wasOnce(DEFS[d.from], id));
+
+/** All that can be ordered in a building: what it makes, and what it can be upgraded to. */
+export const offers = (d: UnitDef): DefId[] => (d.cls !== "building" ? [] : d.build?.options ?? (d.grows ? [d.grows.to] : []));
 
 /** Overcharge: the commander's manual one-shot weapon. */
 export const OVERCHARGE = { energy: 500, damage: 1800, splash: 22, range: 135, cooldown: 5 };

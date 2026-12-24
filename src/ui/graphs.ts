@@ -9,7 +9,7 @@ const EVERY = 20;
 /** What is noted. `army` is the metal worth of all that can fight and move, the commander left out. */
 type Note = (p: Player, was: { metalMade: number }, army: number) => number;
 const MEASURES: { name: string; title: string; of: Note }[] = [
-  { name: "Metal per second", title: "From the commander, extractors, fabricators and wrecks", of: (p, was) => (p.stats.metalMade - was.metalMade) / (EVERY * TICK) },
+  { name: "Metal per second", title: "From the commander, extractors, deep extractors, fabricators and wrecks", of: (p, was) => (p.stats.metalMade - was.metalMade) / (EVERY * TICK) },
   { name: "Energy per second", title: "From the commander, solar arrays and fusion plants, before any of it is used", of: (p) => p.incE },
   { name: "Army, in metal", title: "What all units that fight are worth, the commander left out", of: (_, __, army) => army },
   { name: "Destroyed, in metal", title: "What all it has destroyed of the enemy was worth", of: (p) => p.stats.metalKilled },

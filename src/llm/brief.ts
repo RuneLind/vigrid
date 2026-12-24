@@ -40,7 +40,7 @@ UNITS AND STRUCTURES (cost, stats)
 ${units}
 Builders (commander, engineer) can build: ${DEFS.engineer.build!.options.join(", ")}.
 ${factories}
-${upgrades} The upgrade goes through the queue, and the factory makes nothing while it runs. Builders can assist. It is taken once, also with repeat on, and keeps the queue. Cancelling it gives back what it has cost so far, but only as much as your storage has room for, so most of the energy is usually lost.
+${upgrades} An upgrade goes through the queue. A factory makes nothing while its upgrade runs, but an extractor goes on mining, and several can be upgraded with one order that has all their ids. The line EXTRACTORS in the report has the ids. Builders can assist. An upgrade is taken once, also with repeat on, and keeps the queue. Cancelling it gives back what it has cost so far, but only as much as your storage has room for, so most of the energy is usually lost.
 Raiders are cheap map control and kill undefended extractors. For the same metal, heavy_tank beats tank, and bastion beats heavy_tank. sniper behind tanks beats heavy_tank, but loses to an army of tanks only. Artillery outranges towers but needs tanks in front; together they beat an army of tanks only, but lose to heavy_tank in fights below about 8000 M a side. Aircraft ignore terrain. Units fire on their own at anything in range.
 
 MAP ${16}x${16} sectors, ${CELL * 8} units each, columns ${LETTERS[0]}-${LETTERS[15]} west to east, rows 1-16 north to south.
@@ -57,7 +57,7 @@ Each order: {"do":KIND,"who":...,"what":...,"where":...,"count":N,"type":...,"qu
 Places ("where"): a sector "F7", a metal spot "m12", a unit or building "#31", or "home". M7 is a sector, m7 a metal spot.
 Who: ids "#5" or "#5,#8", a squad name, "idle" (idle builders), "builders", or "army" (all squads and the reserve).
 - build: who=builder, what=structure, where=place. {"do":"build","who":"#5","what":"mex","where":"m4"}. A free legal position near the place is chosen for you. Several orders for the same unit or squad in one reply are carried out one after the other. The first one replaces what it was doing, unless you add "queue":true.
-- produce: who=factory id, what=unit or upgrade, count. repeat: who=factory id, what="on" or "off" (keeps cycling the queue). cancel: who=factory, what=unit or upgrade, count.
+- produce: who=factory id, or extractor id for its upgrade, what=unit or upgrade, count. repeat: who=factory id, what="on" or "off" (keeps cycling the queue). cancel: who=the same, what=unit or upgrade, count.
 - rally: who=factory id or "all", where. New combat units join the squad "reserve".
 - squad: move units between squads. who=source squad or ids, what=target squad name, optional count and type. {"do":"squad","who":"reserve","what":"alpha","type":"raider","count":6}
 - attack: who=squad, where. Moves there and fights everything on the way. move: goes there without stopping to fight (use it to retreat). patrol: who, where.

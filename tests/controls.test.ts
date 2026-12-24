@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Scene3D } from "../src/render/scene.ts";
 import { ALL, BOTH } from "../src/render/sight.ts";
-import { CELL, DEFS, type DefId } from "../src/sim/defs.ts";
+import { CELL, DEFS, wasOnce, type DefId } from "../src/sim/defs.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { MAX_ORDERS, Sim, type Unit } from "../src/sim/sim.ts";
 
@@ -42,7 +42,7 @@ async function hands(s: Sim, sel: Unit[], side = 0) {
 }
 const setup = () => { const s = new Sim(7, [{ name: "A" }, { name: "B" }]), b = s.commander(0)!, p = Nav.center(s.nav.nearestFree(b.x + 60, b.z + 60)), e = s.spawn("engineer", 0, p.x, p.z, 1); s.step(); return { s, e }; };
 /** An extractor that holds its metal spot, as one built in a match does. */
-const mex = (s: Sim, owner: number, p: { id: string; x: number; z: number }) => { const m = s.spawn("mex", owner, p.x, p.z, 1); (s as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
+const mex = (s: Sim, owner: number, p: { id: string; x: number; z: number }, def: DefId = "mex") => { const m = s.spawn(def, owner, p.x, p.z, 1); (s as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
 const far = (s: Sim) => s.commander(1)!;
 
 test("F asks for full screen, except where it is the letter of a structure", async () => {
@@ -78,6 +78,29 @@ test("with factories of two levels selected the keys follow the higher one, and 
   h.c.queueUnit("land_factory_2", 1); expect(queues()).toEqual(["1 land_factory_2", "1 land_factory_2", ""]); // the button
   expect(h.heard()).not.toContain("refused");
   h.c.select([a.id]); press("D", { shiftKey: true }); expect(queues()).toEqual(["1 land_factory_2", "", ""]);
+  h.c.dispose();
+});
+
+test("one press of the upgrade key goes to every extractor selected, and with factories among them the extractors come last and have no key", async () => {
+  const { factoryMenu } = await import("../src/input/controls.ts"), { s, e } = setup(), [a, b] = s.map.spots.slice(0, 2).map((p) => mex(s, 0, p)) as [Unit, Unit], deep = mex(s, 0, s.map.spots[2]!, "mex_2"), foe = mex(s, 1, s.map.spots[3]!), site = mex(s, 0, s.map.spots[4]!);
+  site.progress = 0.5;
+  const all = [a, b, deep, foe, site], press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more }), queues = () => all.map((f) => f.queue.splice(0).map((q) => `${q.n} ${q.def}`).join()), both = ["1 mex_2", "1 mex_2", "", "", ""], none = both.map(() => "");
+  const menu = (...sel: Unit[]) => factoryMenu(sel, 0)?.choices, up = (key: string) => ({ def: "mex_2" as const, key });
+  const h = await hands(s, all); h.heard();
+  for (const more of [{}, { shiftKey: true }]) { press("d", more); expect([queues(), h.heard()]).toEqual([both, ["select"]]); }
+  for (const key of "qwerasz") press(key); expect(queues()).toEqual(none);
+  h.c.queueUnit("mex_2", 1); h.heard(); press("d"); expect(h.heard()).toEqual(["refused"]); // on order already
+  h.c.queueUnit("mex_2", -1); expect(queues()).toEqual(none); // the two-finger click
+  expect([menu(...all), menu(deep), menu(foe), menu(site)]).toEqual([[up("d")], undefined, undefined, undefined]);
+  // the same key as the land factory's
+  const land = s.spawn("land_factory", 0, e.x + 60, e.z, 1), air = s.spawn("air_factory", 0, e.x + 160, e.z, 1), two = s.spawn("land_factory_2", 0, e.x + 260, e.z, 1);
+  expect(menu(land)!.find((c) => DEFS[c.def].from)!.key).toBe("d");
+  for (const f of [land, air, two]) for (const sel of [[a, f, b], [f, a]]) expect(menu(...sel)).toEqual([...menu(f)!, up("")]);
+  expect(menu(a, air, land)!.slice(2)).toEqual([{ def: "land_factory_2", key: "" }, up("")]);
+  h.c.select([a, land, b].map((u) => u.id)); press("d"); expect([queues(), land.queue.splice(0)]).toEqual([none, [{ def: "land_factory_2", n: 1 }]]);
+  h.c.queueUnit("mex_2", 1); expect([queues(), land.queue]).toEqual([both, []]); // the button
+  // nor does a click on the ground set a rally point for one
+  h.c.select([a.id]); h.click({ x: 900, z: 900 }); expect(a.rally).toBeNull();
   h.c.dispose();
 });
 
@@ -338,11 +361,11 @@ describe("what the cursor gives away", () => {
 
   test("a remembered building that has been destroyed out of sight", async () => {
     const kinds = (Object.keys(DEFS) as DefId[]).filter((id) => DEFS[id].cls === "building");
-    expect(kinds.length).toBe(13);
+    expect(kinds.length).toBe(14);
     for (const id of kinds) for (const older of [false, true]) {
-      const { s, e } = setup(), h = await hands(s, [e]), me = s.players[0]!, p = s.map.spots.filter((q) => !me.explored[Nav.cell(q.x, q.z)]).at(-1)!, at = id === "mex" ? p : s.findPlacement(id, p.x + 90, p.z)!, spot = { x: at.x, z: at.z };
+      const { s, e } = setup(), h = await hands(s, [e]), me = s.players[0]!, p = s.map.spots.filter((q) => !me.explored[Nav.cell(q.x, q.z)]).at(-1)!, at = wasOnce(DEFS[id], "mex") ? p : s.findPlacement(id, p.x + 90, p.z)!, spot = { x: at.x, z: at.z };
       const wreck = (x: number, z: number) => { const n = s["nextId"]++; s.wrecks.set(n, { id: n, def: DEFS.tank, x, z, heading: 0, metal: 50, full: 50 }); return n; }, hover = () => { const plain = h.over(spot); h.c.setMode("reclaim"); const reclaim = h.over(spot); h.c.setMode(null); return { plain, reclaim }; };
-      const old = older ? wreck(at.x, at.z) : 0, m = id === "mex" ? mex(s, 1, p) : s.spawn(id, 1, at.x, at.z, 1);
+      const old = older ? wreck(at.x, at.z) : 0, m = wasOnce(DEFS[id], "mex") ? mex(s, 1, p, id) : s.spawn(id, 1, at.x, at.z, 1);
       me.explored.fill(1);
       me.ghosts.set(m.id, { id: m.id, def: m.def, owner: 1, x: m.x, z: m.z });
       const alive = hover();

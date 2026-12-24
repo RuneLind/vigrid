@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CELL, DEFS, TICK, WORLD, type DefId, type UnitDef } from "../sim/defs.ts";
+import { CELL, DEFS, TICK, WORLD, wasOnce, type DefId, type UnitDef } from "../sim/defs.ts";
 import { angleDiff, type Order, type Sim, type Unit, type Wreck } from "../sim/sim.ts";
 import { Bands } from "./bands.ts";
 import { StrategicCamera, FOV } from "./camera.ts";
@@ -398,7 +398,8 @@ export class Scene3D {
       if (building(this.sim, u) && this.cam.dist < 700) for (const s of [-1, 1]) {
         const a = this.time * 3 + s;
         const [tx, ty, tz] = md.from ? seam(md.id, pr, s * (18 + Math.sin(a * 0.7) * 14), Math.sin(a * 0.4) * 34) : [Math.sin(a * 1.7) * md.radius * 0.6, 6 + pr * md.height, 6 + Math.cos(a * 1.3) * md.radius * 0.6];
-        this.beams.put(x + s * d.radius * 0.6, y + 20, z + Math.sin(a) * 16, x + tx, y + ty, z + tz, 0.5, NANO, 0.55);
+        // under the cranes of a factory, or from the two lamps behind an extractor
+        this.beams.put(x + s * d.radius * 0.6, y + (d.build ? 20 : 7), z + (d.build ? Math.sin(a) * 16 : -9.6), x + tx, y + ty, z + tz, 0.5, NANO, 0.55);
       }
     }
     if (u.hp < d.hp * 0.45 && p >= 1 && Math.random() < 0.09 && this.cam.dist < 900) this.fx.add(x, y + d.height * 0.7, z, (Math.random() - 0.5) * 4, 9, (Math.random() - 0.5) * 4, 1.4, d.radius * 0.3, d.radius * 0.9, -1, 0.04, 0.04, 0.045, 0);
@@ -417,7 +418,7 @@ export class Scene3D {
   private clock(u: Unit): number {
     if (u.def.cls !== "building" || u.progress < 1) return 0;
     let c = this.clocks.get(u) ?? (u.id * 1.7) % 9;
-    if (u.def.id === "mex" || building(this.sim, u)) c += this.passed;
+    if (wasOnce(u.def, "mex") || building(this.sim, u)) c += this.passed;
     this.clocks.set(u, c);
     return c;
   }

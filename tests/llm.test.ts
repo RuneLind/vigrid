@@ -61,6 +61,19 @@ describe("report", () => {
     expect(c.report()).toContain("ENEMY UNITS IN SIGHT none");
   });
 
+  test("lists its own extractors by spot, with their level and how far an upgrade has come", () => {
+    const s = duel(), c = new LlmCommander(s, 0), line = () => c.report().split("\n").find((l) => l.startsWith("EXTRACTORS")), put = (i: number, def: "mex" | "mex_2", owner = 0, done = 1) => { const p = s.map.spots[i]!, u = s.spawn(def, owner, p.x, p.z, done); s["spotTaken"].set(p.id, u.id); return u; };
+    expect(line()).toBeUndefined();
+    const all = [put(4, "mex"), put(1, "mex_2"), put(7, "mex"), put(2, "mex"), put(3, "mex", 0, 0.3)] as [Unit, Unit, Unit, Unit, Unit]; put(9, "mex_2", 1);
+    all[0].making = { def: "mex_2", progress: 0.5 }; all[3].queue = [{ def: "mex_2", n: 1 }];
+    const id = (i: number) => `#${all[i]!.id}`;
+    expect(line()).toBe(`EXTRACTORS m5 ${id(0)} mex becoming mex_2 50%, m2 ${id(1)} mex_2, m8 ${id(2)} mex, m3 ${id(3)} mex, mex_2 on order, m4 ${id(4)} mex under construction 30%`);
+    // they are no factories, and their spots are not free
+    const r = c.report().split("\n"), free = r.find((l) => l.startsWith("METAL SPOTS NOT TAKEN"))!;
+    expect(r).toContain("FACTORIES none"); expect(r.find((l) => l.startsWith("STRUCTURES"))).toBe("STRUCTURES 3 mex, 1 mex_2");
+    for (const m of ["m2", "m3", "m4", "m5", "m8"]) expect(`${free},`).not.toMatch(new RegExp(`[ ]${m} `));
+  });
+
   test("the brief stays the same through a match, so it can be cached", () => {
     const s = duel(), a = buildBrief(s, 0, "rush");
     for (let i = 0; i < 100; i++) s.step();
@@ -76,6 +89,8 @@ describe("report", () => {
     expect(a).toContain('A finished land_factory becomes a land_factory_2 with {"do":"produce","who":"#31","what":"land_factory_2"}.');
     for (const id of ["land_factory_2", "heavy_tank", "sniper"]) expect(a).toContain(`- ${id}: `);
     expect(a).toContain("only as much as your storage has room for"); // what a cancelled upgrade gives back
+    expect(a).toContain('A finished mex becomes a mex_2 with {"do":"produce","who":"#31","what":"mex_2"}.');
+    expect(a).toContain("an extractor goes on mining"); expect(a).not.toContain("mex makes:"); expect(a).not.toContain("mex_2 makes:");
   });
 });
 
@@ -120,6 +135,24 @@ describe("orders", () => {
     expect(say({ do: "cancel", what: "land_factory_2", who: `#${f.id}` })).toBe(1); expect(f.queue).toEqual([]);
     expect(say({ do: "cancel", what: "land_factory_2" })).toBe(1); expect(g.queue).toEqual([]);
     expect(say({ do: "build", who: `#${b.id}`, what: "land_factory_2", where: "home" })).toBe(0); expect(failed()).toContain("produce");
+  });
+
+  test("a model can upgrade extractors: one by its id, several at once, and without an id one that has it not on order", () => {
+    const s = duel(), c = new LlmCommander(s, 0), all = [0, 1, 2, 3].map((i) => { const p = s.map.spots[i]!, u = s.spawn("mex", 0, p.x, p.z, 1); s["spotTaken"].set(p.id, u.id); return u; }) as [Unit, Unit, Unit, Unit];
+    const say = (o: "produce" | "cancel", who?: string) => { c.report(); const n = c.execute(parseReply(JSON.stringify({ plan: "", orders: [{ do: o, what: "mex_2", who }] }))).length; return [n, all.map((u) => u.queue.length + +!!u.making).join(""), ...c.failed.map((m) => m.slice(m.indexOf(": ") + 2))]; }, id = (i: number) => `#${all[i]!.id}`;
+    expect(say("produce", id(1))).toEqual([1, "0100"]);
+    expect(say("produce", id(1))).toEqual([0, "0100", `refused by ${id(1)}: mex_2 is already on order there`]);
+    expect(say("produce", `${id(1)},${id(3)}`)).toEqual([1, "0101", `taken by ${id(3)}, refused by ${id(1)}: mex_2 is already on order there`]);
+    expect(say("produce")).toEqual([1, "1101"]); expect(say("produce")).toEqual([1, "1111"]);
+    expect(say("cancel", `${id(0)} ${id(2)}`)).toEqual([1, "0101"]); expect(say("cancel")).toEqual([1, "0001"]);
+    s.step(); expect(all[3].making?.def).toBe("mex_2");
+    all[0].def = DEFS.mex_2; all[2].progress = 0.5;
+    expect(say("produce", `${id(0)},${id(2)}`)).toEqual([0, "0001", `refused by ${id(0)}: mex_2 cannot build mex_2, refused by ${id(2)}: still being built`]);
+    for (const u of all) u.def = DEFS.mex_2;
+    expect(say("produce")).toEqual([0, "0001", "no finished mex to upgrade to mex_2"]);
+    const b = s.commander(0)!;
+    c.report(); c.execute({ plan: "", orders: [{ do: "build", who: `#${b.id}`, what: "mex", where: "m1" }, { do: "build", who: `#${b.id}`, what: "mex_2", where: "m9" }] });
+    expect(c.failed.map((m) => m.slice(m.indexOf(": ") + 2))).toEqual(["m1 already has your extractor", "mex_2 is an upgrade: tell a mex to produce it"]);
   });
 
   test("a unit for which no factory is named goes to the first factory that can make it", () => {

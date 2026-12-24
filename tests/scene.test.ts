@@ -3,7 +3,7 @@ import { Color, Euler, Matrix4, MeshBasicMaterial, Object3D, Quaternion, Scene, 
 import { StrategicCamera } from "../src/render/camera.ts";
 import { Beams, Particles } from "../src/render/fx.ts";
 import { ICON_SPOT } from "../src/render/icons.ts";
-import { CRANE, SWAY } from "../src/render/kit.ts";
+import { CRANE, PUMP, SWAY } from "../src/render/kit.ts";
 import { WRECKED } from "../src/render/material.ts";
 import { model } from "../src/render/models.ts";
 import { Routes } from "../src/render/routes.ts";
@@ -98,6 +98,26 @@ test("what an upgrade adds rises on the factory itself, and a unit on its floor"
   expect([added.length > 1000, added.filter((v, i) => v !== whole[i]).length]).toEqual([true, 0]);
   f.making = null; f.def = DEFS.land_factory_2; expect(look()).toEqual([["land_factory_2 body", 1]]);
   f.making = { def: "tank", progress: 0.5 }; look(); expect(seen[1]![1][1]).toBeGreaterThan(seen[0]![1][1]! + 3);
+});
+
+test("an extractor goes on pumping while its upgrade rises around it, and what is added stands clear of the drill", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = [...sim.map.spots].sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))[0]!, f = sim.spawn("mex", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
+  cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
+  const seen: [string, number, number][] = [], part = (id: string, name: string) => (name === "turret" ? null : { put: (_m: Matrix4, _c: Color, p: number, _f: number, state: number) => { if (id !== "commander") seen.push([`${id} ${name}`, p, state]); } });
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part, clocks: new WeakMap(), now: 0, passed: 0 }), tick = () => { f.making = null; sim.step(); }, look = () => { seen.length = 0; draw(scene, -1); return seen.map(([what, p]) => [what, p]); }, worked = () => -seen[0]![2];
+  // built and working in full all the while: under 1 the shader would stop the drill
+  expect(look()).toEqual([["mex body", 1]]);
+  let last = worked();
+  for (const p of [0, 0.5, 0.99]) { tick(); f.making = { def: "mex_2", progress: p }; expect(look()).toEqual([["mex body", 1 + p], ["mex_2 extra", p]]); expect(worked()).toBeGreaterThan(last); last = worked(); }
+  // and it goes on from there when it is done
+  tick(); f.def = DEFS.mex_2; expect(look()).toEqual([["mex_2 body", 1]]);
+  expect(worked() - last).toBeCloseTo(0.1, 5);
+  const g = model("mex").body, info = g.getAttribute("info"), move = g.getAttribute("move"), pumps = pieces(g, (i) => info.getW(i) === PUMP).map((c) => c.box), added = model("mex_2").extra!, how = added.getAttribute("info");
+  expect(pumps.length).toBeGreaterThan(3); for (let i = 0; i < how.count; i++) if (how.getW(i)) throw new Error("what is added moves, and would jump when the upgrade is done");
+  let far = 0; for (let i = 0; i < info.count; i++) if (info.getW(i) === PUMP) far = Math.max(far, move.getX(i));
+  for (const c of pumps) { c.min.y -= far; c.max.y += far; }
+  const t = new Triangle(), hit = pieces(added).filter(({ at }) => { for (let i = 0; i < at.length; i += 3) if (pumps.some((c) => c.intersectsTriangle(t.set(at[i]!, at[i + 1]!, at[i + 2]!)))) return true; return false; });
+  expect([far > 2, hit.length]).toEqual([true, 0]);
 });
 
 test("the cranes of a land factory go clear of every unit that is made under them", () => {

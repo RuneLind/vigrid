@@ -69,6 +69,23 @@ export const buildings: Partial<Record<DefId, Plan>> = {
     },
   },
 
+  /** The old one with more on it, as with the land factory. The drill comes up to 15.4, so all of this stands clear of it. */
+  mex_2: {
+    body: (k) => { buildings.mex!.body(k); k.seed = 0; buildings.mex_2!.extra!(k); },
+    extra: (k) => {
+      // four legs over the old tower, and a house on top of them with the winch in it
+      k.around(4, () => { k.box(2.3, 14.4, 2.1, 0, 10, 7.3, HULL, { rx: -0.27, bevel: 0.25 }).box(1.2, 9, 0.4, 0, 10.6, 8.3, WHITE, { ...TEAM, rx: -0.27, bevel: 0.1, lod: 1 }).box(3, 1.4, 2.8, 0, 4.9, 8.9, DARK, { ...M, bevel: 0.2 }).box(1.4, 1, 4.8, 0, 15.7, 4.2, OCHRE, { ...M, rx: 0.2 }); }, Math.PI / 4);
+      k.plate(eight(8.4), 1.1, 0, 16.6, 0, DARK, { bevel: 0.2 }).box(12, 4.8, 11.4, 0, 20.1, 0, PALE, { taper: 0.88, bevel: 0.4 }).box(11.2, 0.7, 10.6, 0, 22.7, 0, DARK, M).box(9.8, 0.6, 9.2, 0, 23.2, 0, WHITE, { ...TEAM, bevel: 0.12 });
+      // the two bars of level 2, in front and on the roof
+      k.both((b) => { b.box(3.4, 1.5, 0.4, 2.4, 20.2, 5.5, WHITE, { ...shine(1.7), rx: -0.12 }).box(3, 0.4, 5.6, 2.2, 23.6, 0, WHITE, shine(1.5)).box(0.4, 1.7, 7, 5.8, 20.4, 0, "#9fd4e6", { skin: GLASS, lod: 1, glow: 0.8, rz: 0.14 }); });
+      if (k.q === 3) railing(k, [...eight(8), eight(8)[0]!].map(([x, z]): V3 => [x, 17.7, z]), 1.3, OCHRE);
+      aerial(k, 4.6, 23.4, -4, 6); k.lathe([[0, 0], [1.3, 0], [1.1, 1.6], [0.95, 6.6], [1.25, 6.8], [1.25, 7.6], [0.85, 7.6], [0.75, 6], [0, 6]], -6.4, 17.7, -5.2, RUST, { skin: PLAIN }).ring(1.08, 0.14, -6.4, 21.6, -5.2, STEEL, S);
+      // a tank in front for all it brings up, and the pipes that fill it
+      k.lathe([[0, -4.6], [1.6, -4.6], [2.5, -3.8], [2.5, 3.8], [1.6, 4.6], [0, 4.6]], 0, 4.5, 12, BRASS, { rz: Math.PI / 2, skin: PLAIN }); for (const x of [-2.9, 0, 2.9]) k.box(0.7, 2.6, 4.2, x, 2.6, 12, DARK, x ? M : S);
+      k.both((b) => { b.pipe([[2.6, 6.6, 11.6], [2.6, 10, 11], [2.6, 15.6, 9.2], [2.6, 17.4, 5.6]], 0.55, STEEL, { lod: 1, bend: 1.4 }).ring(2.52, 0.17, 1.6, 4.5, 12, IRON, { rz: Math.PI / 2, lod: 2 }); });
+    },
+  },
+
   solar: {
     body: (k) => {
       base(k, 46, 1.4, 11.5);
