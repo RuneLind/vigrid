@@ -17,7 +17,7 @@ let last: { dispose(): void } | null = null;
 async function hands(s: Sim, sel: Unit[]) {
   const { Controls } = await import("../src/input/controls.ts"), canvas = target(), heard: string[] = [];
   const cam = { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false }) };
-  const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, 0, {} as never, { speed() {}, pause() {}, help() {}, changed() {}, sound: (id) => heard.push(id) });
+  const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, 0, {} as never, { speed() {}, pause() {}, help() {}, full: () => heard.push("full"), changed() {}, sound: (id) => heard.push(id) });
   last?.dispose(); last = c; // or those of the test before would hear the same keys
   c.select(sel.map((u) => u.id));
   const at = (p: { x: number; z: number }, more = {}) => ({ clientX: p.x, clientY: p.z, shiftKey: true, altKey: false, target: canvas, pointerId: 1, ...more });
@@ -43,6 +43,39 @@ const setup = () => { const s = new Sim(7, [{ name: "A" }, { name: "B" }]), b = 
 /** An extractor that holds its metal spot, as one built in a match does. */
 const mex = (s: Sim, owner: number, p: { id: string; x: number; z: number }) => { const m = s.spawn("mex", owner, p.x, p.z, 1); (s as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
 const far = (s: Sim) => s.commander(1)!;
+
+test("F asks for full screen, except where it is the letter of a structure", async () => {
+  const { s, e } = setup(), h = await hands(s, [e]), press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more });
+  h.heard();
+  press("f");
+  expect(h.heard()).toEqual(["full"]);
+  for (const more of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { repeat: true }, { target: { closest: () => ({}) } }]) press("f", more);
+  expect(h.heard()).toEqual([]);
+  press("b"); press("f");
+  expect([h.c.overlay.place?.def, h.heard()]).toEqual([DEFS.engineer.build!.options[7], []]);
+  press("f"); // the structure is chosen, so the letters are free again
+  expect([h.c.overlay.place?.def, h.heard()]).toEqual([DEFS.engineer.build!.options[7], ["full"]]);
+  h.c.dispose();
+  for (const d of Object.values(DEFS)) if (d.build && d.cls === "building") expect(d.build.options.length).toBeLessThan(8); // or F could not queue the eighth unit
+});
+
+test("an army without a builder keeps the order it is about to get", async () => {
+  const { s, e } = setup(), h = await hands(s, [s.spawn("tank", 0, e.x + 30, e.z, 1)]);
+  win.emit("keydown", { key: "a", code: "", target: {}, preventDefault() {} }); h.c.update(0);
+  expect(h.c.mode).toBe("attackMove");
+  h.c.dispose();
+});
+
+test("a builder that dies takes the choice of a structure with it, and F is full screen again", async () => {
+  const { s, e } = setup(), h = await hands(s, [e, s.spawn("land_factory", 0, e.x + 60, e.z, 1)]), press = (key: string) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {} });
+  press("b"); h.c.update(0);
+  expect(h.c.buildKeys).toBe(true);
+  e.dead = true; s.step(); h.c.update(0); h.heard();
+  expect([h.c.selection.map((u) => u.def.id), h.c.buildKeys]).toEqual([["land_factory"], false]);
+  press("f");
+  expect(h.heard()).toEqual(["full"]);
+  h.c.dispose();
+});
 
 describe("a line drawn with two fingers", () => {
   test("previews the order that letting go will give", async () => {

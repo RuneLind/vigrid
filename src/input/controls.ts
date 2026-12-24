@@ -9,7 +9,7 @@ export type Mode = "attackMove" | "patrol" | "guard" | "repair" | "reclaim" | "o
 export const GRID_KEYS = ["q", "w", "e", "r", "a", "s", "d", "f", "z", "x", "c", "v"];
 const DRAG = 6;
 
-export interface Hooks { speed(step: number): void; pause(): void; help(): void; changed(): void; sound(id: SoundId): void }
+export interface Hooks { speed(step: number): void; pause(): void; help(): void; full(): void; changed(): void; sound(id: SoundId): void }
 
 /** Mouse, touchpad and keyboard for the human side (or for a spectator, who can only look). */
 export class Controls {
@@ -83,6 +83,7 @@ export class Controls {
     if (k.has("+") || k.has("=")) this.scene.cam.zoom(Math.exp(-dt * 2.4), this.mx, this.my);
     if (k.has("-")) this.scene.cam.zoom(Math.exp(dt * 2.4), this.mx, this.my);
     for (const id of this.overlay.selected) if (!this.sim.get(id)) this.overlay.selected.delete(id);
+    if (this.buildKeys && !this.selection.some((u) => u.def.build && u.def.cls !== "building")) this.cancel(); // the last builder died
     const over = this.down ? null : this.unitAt(this.mx, this.my);
     this.overlay.hover = over?.id ?? 0;
     if (this.overlay.place) this.preview();
@@ -334,6 +335,7 @@ export class Controls {
     if (k === " ") { e.preventDefault(); this.scene.cam.toggleOverview(this.mx, this.my); return; }
     if (k === "Escape") { if (this.mode || this.overlay.place || this.buildKeys) this.cancel(); else this.select([]); return; }
     if (k === "?") return this.hooks.help();
+    if (k === "f" && !this.buildKeys && !e.ctrlKey && !e.altKey) return this.hooks.full(); // Ctrl+F is the browser's
     if (k === "j") return this.hooks.speed(-1);
     if (k === "k") return this.hooks.pause();
     if (k === "l") return this.hooks.speed(1);

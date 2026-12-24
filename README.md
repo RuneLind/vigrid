@@ -24,6 +24,7 @@ To open it from another machine, name the host it is reached by:
 | Two-finger click | order: move, attack, repair, reclaim |
 | Two-finger click and drag | draw the line the group forms up on |
 | Shift | add to the selection, queue orders, and see the way the selected units will take |
+| F | full screen, on and off |
 
 A mouse wheel zooms. All keys are listed under **Controls** in the match, with the zoom speed, the sound volume and mute.
 
