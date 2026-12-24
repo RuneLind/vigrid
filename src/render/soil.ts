@@ -29,17 +29,23 @@ export class Soil {
   readonly land = map(1024);
   /** how much there is of earth, scree, sand, and of what falls from trees */
   readonly parts = map(1024);
+  /** the same before anything was built */
+  private bare = map(1024);
   private worn: { x: number; z: number; r: number }[] = [];
   private done = 0;
+  private again = false;
 
   /** @param woods how thick the trees stand */
   constructor(private height: THREE.Texture, private woods: THREE.Texture, private spots: readonly { x: number; z: number }[]) {}
 
   /** What is built here wears the ground around it bare. */
   wear(x: number, z: number, r: number): void { this.worn.push({ x, z, r }); }
+  /** Nothing has been built here. */
+  forget(): void { this.worn = []; this.done = 0; this.again = true; }
 
   paint(gl: THREE.WebGLRenderer, fresh: boolean): void {
-    if (fresh) this.paintAll(gl);
+    if (fresh) { this.paintAll(gl); this.copy(gl, this.parts, this.bare); } else if (this.again) this.copy(gl, this.bare, this.parts);
+    this.again = false;
     if (this.done >= this.worn.length) return;
     const list = { value: Array.from({ length: WORN }, () => new THREE.Vector3()) }, n = { value: 0 };
     const m = pass({ uAt: list, uN: n }, /* glsl */ `varying vec2 vUv; uniform vec3 uAt[${WORN}]; uniform int uN; ${NOISE}
@@ -53,6 +59,13 @@ export class Soil {
       fill(gl, m, this.parts);
     }
     gl.autoClear = auto;
+    m.dispose();
+    gl.setRenderTarget(null);
+  }
+
+  private copy(gl: THREE.WebGLRenderer, from: THREE.WebGLRenderTarget, to: THREE.WebGLRenderTarget): void {
+    const m = pass({ uFrom: { value: from.texture } }, "varying vec2 vUv; uniform sampler2D uFrom; void main(){ gl_FragColor = textureLod(uFrom, vUv, 0.); }");
+    fill(gl, m, to);
     m.dispose();
     gl.setRenderTarget(null);
   }
@@ -98,7 +111,7 @@ export class Soil {
     }
     gl.setRenderTarget(null);
   }
-  dispose(): void { for (const t of [this.color, this.land, this.parts]) t.dispose(); }
+  dispose(): void { for (const t of [this.color, this.land, this.parts, this.bare]) t.dispose(); }
 }
 
 const map = (size: number) => new THREE.WebGLRenderTarget(size, size, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 4 });

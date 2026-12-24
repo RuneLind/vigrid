@@ -80,13 +80,21 @@ export class Hud {
   private filled = new Map<string, string>();
   private newsAt = 0;
   private slowT = 0;
-  private cards: { d: LlmDriver; st: HTMLElement; meta: HTMLElement; talk: HTMLElement; reveal: HTMLInputElement; n: number; shown: boolean }[] = [];
+  private cards: { d: LlmDriver; st: HTMLElement; meta: HTMLElement; talk: HTMLElement; told: HTMLElement; report: HTMLElement; reveal: HTMLInputElement; n: number; shown: boolean }[] = [];
   private lastToast = new Map<string, number>();
+  /** the buttons that choose whose eyes one looks through, and the choice they show */
+  private looks: { v: number; b: HTMLElement }[];
+  private viewer = -2;
 
-  constructor(private sim: Sim, private scene: Scene3D, private ctl: Controls, drivers: LlmDriver[], names: string[]) {
+  constructor(private sim: Sim, private scene: Scene3D, private ctl: Controls, drivers: LlmDriver[], private names: string[]) {
     this.miniBg.width = this.miniBg.height = 400;
     drawMap(this.miniBg.getContext("2d")!, sim.map, 400);
-    $("top").hidden = ctl.me < 0;
+    this.looks = [-1, ...sim.players.keys()].map((v) => {
+      const own = v === ctl.side, b = el("button", { textContent: v < 0 ? "Everything" : names[v]!, title: v < 0 ? "No fog of war" : own ? "Back to your own side (V)" : `What ${names[v]} sees and has on order (V)${ctl.side >= 0 ? ". Spoils the surprise" : ""}`, onclick: () => ctl.look(v) });
+      if (v >= 0) b.style.setProperty("--c", TEAM[v]!);
+      return { v, b };
+    });
+    $("view").replaceChildren(el("span", { textContent: "See the match as" }), ...this.looks.map((l) => l.b));
     $("llms").replaceChildren();
     $("toasts").replaceChildren();
     for (const d of drivers) this.addCard(d, names[d.side]!);
@@ -97,7 +105,8 @@ export class Hud {
   }
 
   private addCard(d: LlmDriver, name: string): void {
-    const st = el("span", { className: "st" }), talk = el("div", { className: "talk" }), meta = el("small"), human = this.ctl.me >= 0;
+    const st = el("span", { className: "st" }), talk = el("div", { className: "talk" }), meta = el("small"), human = this.ctl.side >= 0;
+    const report = el("pre"), told = el("details", { className: "told", hidden: true }, el("summary", { textContent: "The last report it got" }), report);
     const reveal = el("input", { type: "checkbox", checked: !human }) as HTMLInputElement;
     const card = el("section", { className: "llm" }, el("header", {}, el("h3", { textContent: name }), st), talk);
     card.style.setProperty("--c", TEAM[d.side]!);
@@ -107,15 +116,16 @@ export class Hud {
       form.onsubmit = (e) => { e.preventDefault(); if (input.value.trim()) d.hear(input.value.trim()); input.value = ""; input.blur(); };
       card.append(form);
     }
-    card.append(el("label", {}, reveal, human ? "Show its plans (spoils the surprise)" : "Show its plans"), meta);
+    card.append(el("label", {}, reveal, human ? "Show its plans (spoils the surprise)" : "Show its plans"), told, meta);
     $("llms").append(card);
-    this.cards.push({ d, st, meta, talk, reveal, n: -1, shown: reveal.checked });
+    this.cards.push({ d, st, meta, talk, told, report, reveal, n: -1, shown: reveal.checked });
   }
 
   resize(): void { const r = Math.min(devicePixelRatio || 1, 2); this.over.width = innerWidth * r; this.over.height = innerHeight * r; this.o2.setTransform(r, 0, 0, r, 0, 0); }
 
   update(dt: number, state: { paused: boolean; speed: number; waiting: boolean }): void {
     this.drawOver();
+    if (this.ctl.overlay.viewer !== this.viewer) this.look();
     this.slowT -= dt;
     if (this.slowT > 0) return;
     this.slowT = 0.12;
@@ -124,15 +134,25 @@ export class Hud {
     $("speed").textContent = state.waiting ? "waiting for the LLM" : `${state.speed}×`;
     $("pause").textContent = state.paused ? "Resume" : "Pause";
     $("pause").classList.toggle("on", state.paused);
-    if (ctl.me >= 0) this.resources();
+    $("top").hidden = ctl.eyes < 0;
+    if (ctl.eyes >= 0) this.resources();
+    for (const { v, b } of this.looks) b.hidden = !ctl.views.includes(v);
     this.drawMini();
     this.panel();
     this.news();
     this.llm();
   }
 
+  /** Another side is on show: what was told to the last one is not for this one. */
+  private look(): void {
+    this.viewer = this.ctl.overlay.viewer;
+    this.newsAt = this.sim.tick; this.lastToast.clear(); $("toasts").replaceChildren();
+    for (const { v, b } of this.looks) b.classList.toggle("on", v === this.viewer);
+    this.slowT = 0;
+  }
+
   private resources(): void {
-    const p = this.sim.players[this.ctl.me]!;
+    const p = this.sim.players[this.ctl.eyes]!;
     const set = (k: "m" | "e", v: number, cap: number, inc: number, use: number) => {
       $(`${k}-now`).textContent = num(v);
       $(`${k}-bar`).style.width = `${(v / cap) * 100}%`;
@@ -170,7 +190,7 @@ export class Hud {
     const c = this.o2, b = this.ctl.box, k = this.scene.cam.strategic;
     c.clearRect(0, 0, innerWidth, innerHeight);
     if (b) { c.fillStyle = "rgba(125,255,176,.08)"; c.strokeStyle = "rgba(160,255,200,.9)"; c.lineWidth = 1; c.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); c.strokeRect(b.x0 + 0.5, b.y0 + 0.5, b.x1 - b.x0, b.y1 - b.y0); }
-    if (this.ctl.overlay.showOrders) this.stops();
+    if (this.ctl.overlay.showOrders || this.ctl.overlay.plans) this.stops();
     if (k < 0.3) return;
     c.font = '600 15px "Barlow Condensed", sans-serif'; c.textAlign = "center"; c.textBaseline = "middle";
     c.fillStyle = `rgba(200,214,221,${(k - 0.3) * 1.1})`; c.strokeStyle = `rgba(10,15,18,${(k - 0.3) * 1.2})`; c.lineWidth = 3;
@@ -209,9 +229,9 @@ export class Hud {
   }
 
   private panel(): void {
-    const { ctl, sim } = this, sel = ctl.selection, hint = $("hint"), p = ctl.overlay.place;
-    hint.hidden = !(ctl.mode || p || ctl.buildKeys);
-    if (!hint.hidden) hint.textContent = ctl.mode ? HINTS[ctl.mode] : p ? `Place ${DEFS[p.def].name}. ${p.def === "mex" ? "It snaps to metal spots." : "Drag for a row."} Shift places more` : "Press the letter of a structure";
+    const { ctl, sim } = this, sel = ctl.selection, hint = $("hint"), p = ctl.overlay.place, away = ctl.side >= 0 && ctl.me < 0;
+    hint.hidden = !(ctl.mode || p || ctl.buildKeys || away);
+    if (!hint.hidden) hint.textContent = away ? `You see what ${this.names[this.viewer]} sees. Press V to go back and give orders` : ctl.mode ? HINTS[ctl.mode] : p ? `Place ${DEFS[p.def].name}. ${p.def === "mex" ? "It snaps to metal spots." : "Drag for a row."} Shift places more` : "Press the letter of a structure";
     $("panel").hidden = !sel.length;
     if (!sel.length) { this.sig = ""; return; }
     const one = sel.length === 1 ? sel[0]! : null, mine = sel[0]!.owner === ctl.me, u = one;
@@ -220,14 +240,15 @@ export class Hud {
     const builder = mine ? sel.find((s) => s.def.build && s.def.cls !== "building") : undefined, fac = mine && !builder ? factory(sel) : undefined;
     const maker = builder ?? fac, pl = mine ? sim.players[ctl.me]! : null;
     const q = (id: DefId) => sel.reduce((n, f) => n + f.queue.reduce((m, e) => m + (e.def === id ? e.n : 0), 0) + (f.making?.def === id ? 1 : 0), 0);
+    const next = u && !mine && (this.viewer < 0 || u.owner === this.viewer) ? DEF_IDS.map((id) => [u.queue.reduce((n, e) => n + (e.def === id ? e.n : 0), 0), DEFS[id].name] as const).filter(([n]) => n).map(([n, name]) => `${n} ${name}`).join(", ") : "";
     const live = u ? `${Math.ceil(u.hp)}/${u.def.hp}/${Math.round(u.progress * 100)}/${u.orders[0]?.t ?? ""}${u.orders.length}/${u.making ? Math.round(u.making.progress * 100) : ""}` : "";
-    const sig = [[...kinds].join(), live, ctl.mode, p?.def, ctl.buildKeys, maker?.id, fac?.repeat, maker?.def.build!.options.map((d) => `${fac ? q(d) : ""}${pl && pl.metal < DEFS[d].metal * 0.25 ? "p" : ""}`).join()].join("|");
+    const sig = [[...kinds].join(), live, next, ctl.mode, p?.def, ctl.buildKeys, maker?.id, fac?.repeat, maker?.def.build!.options.map((d) => `${fac ? q(d) : ""}${pl && pl.metal < DEFS[d].metal * 0.25 ? "p" : ""}`).join()].join("|");
     if (sig === this.sig) return;
     this.sig = sig;
 
     const color = TEAM[sel[0]!.owner]!;
     if (u) {
-      const now = u.progress < 1 ? `Under construction, ${Math.round(u.progress * 100)}%` : u.making ? `Building ${DEFS[u.making.def].name}, ${Math.round(u.making.progress * 100)}%` : u.orders.length ? { move: "Moving", attackMove: "Attacking", patrol: "On patrol", attack: "Attacking", guard: "Guarding", repair: "Repairing or assisting", overcharge: "Overcharging", reclaim: "Reclaiming", build: "Building" }[u.orders[0]!.t] + (u.orders.length > 1 ? `, ${u.orders.length - 1} more queued` : "") : mine && u.def.build ? "Idle" : "";
+      const now = u.progress < 1 ? `Under construction, ${Math.round(u.progress * 100)}%` : u.making ? `Building ${DEFS[u.making.def].name}, ${Math.round(u.making.progress * 100)}%${next && `, then ${next}`}` : u.orders.length ? { move: "Moving", attackMove: "Attacking", patrol: "On patrol", attack: "Attacking", guard: "Guarding", repair: "Repairing or assisting", overcharge: "Overcharging", reclaim: "Reclaiming", build: "Building" }[u.orders[0]!.t] + (u.orders.length > 1 ? `, ${u.orders.length - 1} more queued` : "") : u.owner === ctl.eyes && u.def.build ? "Idle" : "";
       const [, , hp, does] = this.fill("info", `one ${u.def.id}`, () => [el("h3", { textContent: u.def.name }), el("p", { textContent: u.def.role }), el("p"), el("p")]);
       hp!.textContent = `${Math.ceil(u.hp)} of ${u.def.hp} hit points`;
       does!.textContent = now;
@@ -274,7 +295,7 @@ export class Hud {
   }
 
   private news(): void {
-    const v = this.ctl.me;
+    const v = this.ctl.eyes;
     if (v < 0) return;
     const list = this.sim.players[v]!.news.filter((n) => n.tick > this.newsAt);
     this.newsAt = this.sim.tick;
@@ -300,7 +321,10 @@ export class Hud {
       c.st.textContent = d.status;
       c.st.className = `st${d.error ? " err" : d.busy ? " busy" : ""}`;
       c.meta.textContent = d.turns ? `${d.turns} turns, ${(d.avgMs / 1000).toFixed(1)} s each${d.cost ? `, about $${d.cost.toFixed(2)} at API prices` : ""}` : "";
-      const show = c.reveal.checked, n = d.log.length ? d.log[d.log.length - 1]!.at + d.log.length : 0;
+      const secret = this.ctl.me >= 0; // as long as one plays against it and looks through one's own eyes
+      c.told.hidden = secret || !d.report;
+      if (!c.told.hidden && c.report.textContent !== d.report) c.report.textContent = d.report;
+      const show = c.reveal.checked || (this.ctl.side >= 0 && !secret), n = d.log.length ? d.log[d.log.length - 1]!.at + d.log.length : 0;
       if (n === c.n && show === c.shown) continue;
       c.n = n; c.shown = show;
       c.talk.replaceChildren(...d.log.filter((l) => show || l.kind !== "plan").slice(-14).map((l) => el("p", { className: l.kind, textContent: l.kind === "me" ? `You: ${l.text}` : l.text })));

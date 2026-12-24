@@ -30,8 +30,9 @@ export class Controls {
   private alt = false;
   private off = new AbortController();
 
-  constructor(private sim: Sim, private scene: Scene3D, private canvas: HTMLCanvasElement, readonly me: number, private prefs: WheelPrefs, private hooks: Hooks) {
-    this.overlay = { viewer: me, selected: new Set(), hover: 0, place: null, line: null, showOrders: false, next: [] };
+  /** @param side the side the human plays, or -1 for one who only watches */
+  constructor(private sim: Sim, private scene: Scene3D, private canvas: HTMLCanvasElement, readonly side: number, private prefs: WheelPrefs, private hooks: Hooks) {
+    this.overlay = { viewer: side, selected: new Set(), hover: 0, place: null, line: null, showOrders: false, plans: false, next: [] };
     const o = { signal: this.off.signal }, np = { signal: this.off.signal, passive: false };
     canvas.addEventListener("wheel", (e) => this.wheel(e), np);
     // the page itself must never zoom or swipe back, wherever the cursor is
@@ -46,6 +47,21 @@ export class Controls {
     window.addEventListener("blur", () => { this.keys.clear(); this.down = this.box = this.stroke = this.overlay.line = null; this.overlay.showOrders = false; }, o);
   }
   dispose(): void { this.off.abort(); }
+
+  /** The side that takes orders here now. -1 = none: who looks through the eyes of a side that somebody else plays can only look. */
+  get me(): number { return this.overlay.plans ? -1 : this.side; }
+  /** The side whose money, news and alarms are on show, or -1 */
+  get eyes(): number { const v = this.overlay.viewer; return v >= 0 ? v : this.me; }
+  /** Whose eyes one can look through. -1 = everything, for who has no side to play, and for all after the match */
+  get views(): number[] { const sides = this.sim.players.map((_, i) => i); return this.side < 0 || this.sim.over ? [-1, ...sides] : sides; }
+  look(viewer: number): void {
+    const o = this.overlay;
+    if (viewer === o.viewer) return;
+    this.cancel();
+    this.down = this.box = this.stroke = null;
+    if (viewer >= 0) o.selected.clear(); // or the panel would tell of units that this side does not see
+    o.viewer = viewer; o.plans = viewer >= 0 && viewer !== this.side;
+  }
 
   get selection(): Unit[] { return [...this.overlay.selected].map((id) => this.sim.get(id)).filter((u): u is Unit => !!u); }
   select(ids: Iterable<number>, add = false): void {
@@ -147,15 +163,17 @@ export class Controls {
     if (!u) { if (!e.shiftKey) this.select([]); return; }
     const twice = performance.now() - this.lastClick.t < 350 && this.lastClick.id === u.id;
     this.lastClick = { t: performance.now(), id: u.id };
-    if (twice && u.owner === this.me) {
-      this.select(this.onScreen().filter((v) => v.owner === this.me && v.def === u.def).map((v) => v.id), e.shiftKey);
+    if (twice && u.owner === this.eyes) {
+      this.select(this.onScreen().filter((v) => v.owner === u.owner && v.def === u.def).map((v) => v.id), e.shiftKey);
     } else if (e.shiftKey && this.overlay.selected.has(u.id)) { this.overlay.selected.delete(u.id); this.hooks.changed(); }
     else this.select([u.id], e.shiftKey && this.selection.every((v) => v.owner === u.owner));
   }
 
   private onScreen(): Unit[] {
     const b = this.scene.cam.bounds(0);
-    return this.sim.units.filter((u) => !u.dead && u.x > b.x0 && u.x < b.x1 && u.z > b.z0 && u.z < b.z1 && (this.me < 0 || this.sim.sees(this.overlay.viewer, u)));
+    return this.sim.units.filter((u) => !u.dead && u.x > b.x0 && u.x < b.x1 && u.z > b.z0 && u.z < b.z1 && this.seen(u));
+  }
+  private seen(u: Unit): boolean { return this.overlay.viewer < 0 || this.sim.sees(this.overlay.viewer, u);
   }
 
   /** Unit under the cursor. Small units get a bigger target, and far out the icon is what counts. */
@@ -177,7 +195,7 @@ export class Controls {
   private selectBox(b: NonNullable<Controls["box"]>, add: boolean): void {
     const x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1), y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
     const hit = this.onScreen().filter((u) => {
-      if (this.me >= 0 && u.owner !== this.me) return false;
+      if (this.eyes >= 0 && u.owner !== this.eyes) return false;
       const s = this.scene.cam.project(u.x, u.y, u.z);
       return s.x >= x0 && s.x <= x1 && s.y >= y0 && s.y <= y1;
     });
@@ -309,7 +327,7 @@ export class Controls {
     const digit = /^Digit([1-9])$/.exec(e.code)?.[1];
     if (digit) {
       if (e.altKey) { this.groups.set(digit, [...this.overlay.selected]); e.preventDefault(); }
-      else { const g = (this.groups.get(digit) ?? []).filter((id) => this.sim.get(id)); if (g.length) this.select(g, e.shiftKey); }
+      else { const g = (this.groups.get(digit) ?? []).filter((id) => { const u = this.sim.get(id); return u && this.seen(u); }); if (g.length) this.select(g, e.shiftKey); }
       return;
     }
     if (k === " ") { e.preventDefault(); this.scene.cam.toggleOverview(this.mx, this.my); return; }
@@ -318,6 +336,7 @@ export class Controls {
     if (k === "j") return this.hooks.speed(-1);
     if (k === "k") return this.hooks.pause();
     if (k === "l") return this.hooks.speed(1);
+    if (k === "v" && !this.buildKeys) { const all = this.views; return this.look(all[(all.indexOf(this.overlay.viewer) + 1) % all.length]!); }
     if (this.me < 0) return;
     const sel = this.selection.filter((u) => u.owner === this.me);
     const slot = GRID_KEYS.indexOf(k), builder = sel.find((u) => u.def.build && u.def.cls !== "building"), fac = sel.find((u) => u.def.build && u.def.cls === "building");

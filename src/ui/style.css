@@ -59,6 +59,8 @@ b, #speed, .n { font-variant-numeric: tabular-nums; }
 #clock b { min-width: 46px; font-size: 19px; } #clock button { padding: 1px 9px; } #speed { min-width: 28px; color: var(--mute); }
 #clock button.on { background: var(--volt); color: #1a1505; }
 #mini { left: 10px; bottom: 10px; width: 210px; height: 210px; border: 1px solid var(--line2); border-radius: 3px; background: var(--ink); cursor: crosshair; }
+#view { left: 10px; bottom: 228px; width: 210px; display: grid; gap: 3px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
+#view span { color: var(--mute); font-size: 15px; line-height: 1; padding: 0 2px 2px; } #view button { padding: 1px 9px; text-align: left; border-left: 4px solid var(--c, var(--line2)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #view button.on { background: #33424b; border-color: var(--volt); border-left-color: var(--c, var(--line2)); }
 /* The panel grows upwards when a unit has more to say. The buttons lie at the bottom, so they do not move under the finger. */
 #panel { left: 232px; bottom: 10px; max-width: calc(100vw - 252px); display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; min-height: 118px; }
 #panel > div { padding: 10px 12px; } #panel > div + div { border-left: 1px solid var(--line); } #panel > div:empty { display: none; }
@@ -76,6 +78,7 @@ kbd { font: inherit; color: var(--volt); margin-right: 5px; }
 .llm .st.busy { color: var(--volt); } .llm .st.err { color: var(--bad); }
 .llm .talk { max-height: 150px; overflow: auto; margin: 6px 0 0; display: grid; gap: 4px; -webkit-user-select: text; user-select: text; } .llm .talk p { margin: 0; line-height: 1.25; } .llm .talk .me { color: var(--a); } .llm .talk .plan { color: var(--mute); }
 .llm form { display: flex; gap: 5px; margin-top: 8px; } .llm input[type=text] { flex: 1; min-width: 0; padding: 3px 8px; } .llm label { display: flex; gap: 6px; align-items: center; color: var(--mute); margin-top: 6px; font-size: 15px; }
+.told { margin-top: 6px; } .told summary { color: var(--mute); font-size: 15px; cursor: pointer; } .told pre { margin: 5px 0 0; max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 14px; line-height: 1.25; -webkit-user-select: text; user-select: text; }
 .llm small { color: var(--mute); font-size: 14px; }
 #toasts { left: 10px; top: 56px; display: grid; gap: 4px; justify-items: start; } #toasts button { background: var(--panel); border-left: 3px solid var(--bad); text-align: left; padding: 3px 12px; } #toasts button.good { border-left-color: var(--ok); }
 #hint { left: 50%; bottom: 172px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--volt); border-radius: 3px; padding: 3px 14px; pointer-events: none; }

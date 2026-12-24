@@ -46,6 +46,8 @@ export class Traces {
     this.lastTick = this.sim.tick;
     this.leaveMarks(viewer);
   }
+  /** Another player looks at the land, who may not have seen what left the marks on it. */
+  forget(): void { this.marks.clear(); }
   /** Paints what is new on the ground. Call before the ground is drawn. */
   paint(gl: THREE.WebGLRenderer): void { this.marks.paint(gl, this.passed); }
 

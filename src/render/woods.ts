@@ -20,8 +20,8 @@ const ASIDE = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6];
 
 /** One plant or stone. fall: when it was pushed over, which way, and how far it turns before it lies */
 interface One { cell: number; m: THREE.Matrix4; fall?: { t: number; x: number; z: number; turn: number; was: THREE.Matrix4 } }
-/** All of one kind. tall: how high they are, before each gets its own size */
-interface Stand { kind: Kind; mesh: THREE.InstancedMesh; at: One[]; stale: boolean; tall: number }
+/** All of one kind. all: also those that have made way for a building. tall: how high they are, before each gets its own size */
+interface Stand { kind: Kind; mesh: THREE.InstancedMesh; all: readonly One[]; at: readonly One[]; stale: boolean; tall: number }
 
 /** How a tree of this height comes to lie when it is pushed that way. Where it would stick out over an edge, it falls to the side instead. land: how high the ground is, both seen from its root */
 function rest(land: (x: number, z: number) => number, tall: number, way: number): { x: number; z: number; turn: number } {
@@ -110,14 +110,24 @@ export class Woods {
     }
     const leafy = leafMaterial(), depth = leafShadow(), stony = stoneMaterial();
     for (const [kind, at] of found) {
-      const stone = STONY.has(kind), mesh = new THREE.InstancedMesh(growth(kind), stone ? stony : leafy, at.length), p = mesh.geometry.getAttribute("position"), stand: Stand = { kind, mesh, at, stale: true, tall: 0 };
+      const stone = STONY.has(kind), mesh = new THREE.InstancedMesh(growth(kind), stone ? stony : leafy, at.length), p = mesh.geometry.getAttribute("position"), stand: Stand = { kind, mesh, all: at, at, stale: true, tall: 0 };
       for (let i = 0; i < p.count; i++) stand.tall = Math.max(stand.tall, p.getY(i));
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
       if (!stone) mesh.customDepthMaterial = depth;
       this.group.add(mesh);
       this.stands.push(stand);
-      if (TREES.has(kind)) for (const one of at) { const l = this.trees.get(one.cell); if (l) l.push({ one, in: stand }); else this.trees.set(one.cell, [{ one, in: stand }]); }
+    }
+    this.restore();
+  }
+
+  /** Every plant and stone is there again, and every tree upright. */
+  restore(): void {
+    this.falling = []; this.trees.clear(); this.built = null;
+    for (const s of this.stands) {
+      s.at = s.all; s.stale = true;
+      for (const one of s.all) if (one.fall) { one.m.copy(one.fall.was); delete one.fall; }
+      if (TREES.has(s.kind)) for (const one of s.all) { const l = this.trees.get(one.cell); if (l) l.push({ one, in: s }); else this.trees.set(one.cell, [{ one, in: s }]); }
     }
   }
 

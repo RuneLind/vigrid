@@ -116,6 +116,9 @@ export class Terrain {
     this.soil.wear(x, z, r * 1.25 + 3);
   }
 
+  /** The land is again as it was before the match. For when another player looks at it: what has been worn, cleared or pushed over since then may be something that one has never seen. */
+  forget(): void { this.worn.clear(); this.soil.forget(); this.woods.restore(); }
+
   /** @param built the buildings that the player knows of. view: the part of the land that is on the screen. What stands outside it is left out. passed: seconds of the match since the last frame */
   update(dt: number, built: Nav, dist: number, view: { x0: number; x1: number; z0: number; z1: number }, passed = 0): void {
     const k = Math.min(1, dt * 7), a = this.fogData, b = this.fogGoal;

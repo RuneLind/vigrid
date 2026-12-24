@@ -428,3 +428,56 @@ describe("placing a row", () => {
     }
   });
 });
+
+describe("through the eyes of the other side", () => {
+  const press = (key: string, more = {}) => win.emit("keydown", { key, code: "", shiftKey: false, altKey: false, target: {}, preventDefault() {}, ...more });
+
+  test("one can look, but not give orders, and back on one's own side nothing is left of it", async () => {
+    const { s, e } = setup(), h = await hands(s, [e]), foe = far(s), g = Nav.center(s.nav.nearestFree(foe.x + 60, foe.z)), tank = s.spawn("tank", 1, g.x, g.z, 1);
+    expect([h.c.me, h.c.eyes, h.c.views, h.c.unitAt(foe.x, foe.z)]).toEqual([0, 0, [0, 1], null]);
+    h.c.startPlace("solar"); press("v");
+    expect(h.c.overlay).toMatchObject({ viewer: 1, plans: true, place: null });
+    expect([h.c.me, h.c.eyes, h.c.selection]).toEqual([-1, 1, []]);
+    expect([h.c.unitAt(foe.x, foe.z)?.id, h.c.unitAt(e.x, e.z)]).toEqual([foe.id, null]);
+    // neither the other side's units nor one's own do what a click, a line, a key or a mode says
+    for (const u of [foe, e]) {
+      h.c.select([u.id]);
+      h.click(g, { shiftKey: false }); h.draw([g, { x: g.x + 50, z: g.z }, { x: g.x + 90, z: g.z }], {}); h.drop(g);
+      for (const k of ["a", "b", "s", "x", "c"]) press(k);
+      expect([h.c.mode, h.c.buildKeys, h.over(g), foe.orders, e.orders]).toEqual([null, false, [], [], []]);
+    }
+    // a box takes that side's army, and a group remembers it
+    h.c.select([]); s.spawn("tank", 0, g.x + 20, g.z, 1);
+    h.c["scene"].cam.bounds = () => ({ x0: 0, x1: 2048, z0: 0, z1: 2048 });
+    canvasBox(h, { x: g.x - 90, z: g.z - 90 }, { x: g.x + 90, z: g.z + 90 });
+    expect(h.c.selection).toEqual([tank]);
+    press("1", { code: "Digit1", altKey: true }); press("v");
+    expect([h.c.me, h.c.overlay.plans, h.c.selection]).toEqual([0, false, []]);
+    s["updateFog"](); s.players[0]!.visible.fill(0); press("1", { code: "Digit1" });
+    expect(h.c.selection).toEqual([]);
+    h.c.select([e.id]); h.click(g, { shiftKey: false });
+    expect(e.orders.length).toBe(1);
+  });
+
+  test("V builds a structure while the build keys are on, and changes nothing else", async () => {
+    const { s, e } = setup(), h = await hands(s, [e]);
+    press("b"); press("v");
+    expect([h.c.overlay.place?.def, h.c.overlay.viewer]).toEqual([DEFS.engineer.build!.options[11], 0]);
+  });
+
+  test("after the match one can look at everything, and draw a box there", async () => {
+    const { s, e } = setup(), h = await hands(s, [e]), b = s.commander(0)!;
+    s.over = { winner: 0 }; h.c.look(-1);
+    expect([h.c.views, h.c.me, h.c.eyes, h.c.selection]).toEqual([[-1, 0, 1], 0, 0, [e]]);
+    h.c["scene"].cam.bounds = () => ({ x0: 0, x1: 2048, z0: 0, z1: 2048 });
+    canvasBox(h, { x: b.x - 20, z: b.z - 20 }, { x: b.x + 20, z: b.z + 20 });
+    expect(h.c.selection).toEqual([b]);
+    const seen: number[] = [];
+    for (let i = 0; i < 3; i++) { press("v"); seen.push(h.c.overlay.viewer); }
+    expect(seen).toEqual([0, 1, -1]);
+  });
+});
+/** A box drawn with one finger. */
+function canvasBox(h: Awaited<ReturnType<typeof hands>>, a: { x: number; z: number }, b: { x: number; z: number }): void {
+  h.hold(a, 0); h.pull([b]); h.drop(b, { button: 0, shiftKey: false });
+}

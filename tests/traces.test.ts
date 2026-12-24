@@ -118,6 +118,16 @@ describe("what driving and fighting leave behind", () => {
     go(200); go(4); expect(made).toEqual([4, 4, 4]);
   });
 
+  test("tracks go when another player looks at the land, and new ones are left for that one", () => {
+    const m = show(), made: string[] = [], paint = () => m.t.paint({ autoClear: true, setRenderTarget() {}, setClearColor() {}, clear() { made.push("clear"); }, render() { made.push("draw"); } } as unknown as THREE.WebGLRenderer);
+    m.t.frame(0, 0.1, 0); m.t.marks.scorch(100, 100, 5, 1); paint(); m.t.marks.scorch(100, 100, 5, 1); paint();
+    expect(made.splice(0)).toEqual(["clear", "draw", "draw"]);
+    m.t.marks.scorch(100, 100, 5, 1); m.t.forget();
+    expect((m.t.marks as unknown as { n: number }).n).toBe(0);
+    paint(); expect(made.splice(0)).toEqual(["clear", "draw"]);
+    m.t.marks.scorch(100, 100, 5, 1); paint(); expect(made).toEqual(["draw"]);
+  });
+
   test("tracks behind belts and wheels, one foot after the other behind legs, and nothing behind what is out of sight", () => {
     const s = new Sim(7, [{ name: "a" }, { name: "b" }]), c = s.commander(0)!, t = new Traces(s, new Particles()), made: { k: string; x: number; z: number; side: number }[] = [];
     t.marks.track = (a, b) => { made.push({ k: "track", x: b.x, z: b.z, side: Math.hypot(b.x - a.x, b.z - a.z) }); };

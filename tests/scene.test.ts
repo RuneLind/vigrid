@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Color, Euler, Matrix4, MeshBasicMaterial, Object3D, Quaternion, Scene, Vector3, type InstancedMesh, type WebGLRenderer } from "three";
 import { StrategicCamera } from "../src/render/camera.ts";
 import { Particles } from "../src/render/fx.ts";
+import { ICON_SPOT } from "../src/render/icons.ts";
 import { WRECKED } from "../src/render/material.ts";
 import { model } from "../src/render/models.ts";
 import { Routes } from "../src/render/routes.ts";
@@ -22,7 +23,7 @@ const nothing: object = new Proxy(() => {}, { get: (_, k) => (k === Symbol.toPri
 const staged = (real: object) => new Proxy(Object.assign(Object.create(Scene3D.prototype) as object, { parts: new Map(), time: 0, shake: 0 }, real), { get: (o, k) => (k in o ? o[k as never] : nothing) }) as unknown as Scene3D;
 /** What it needs to place units, without drawing them. */
 const hands = () => ({ o: new Object3D(), m2: new Matrix4(), m3: new Matrix4(), q: new Quaternion(), q2: new Quaternion(), up: new Vector3(), v: new Vector3(), tip: new Vector3(), e: new Euler(), part: (id: Unit["def"]["id"], name: string) => (name === "turret" && !model(id).turret ? null : { put: () => {} }) });
-const draw = (scene: Scene3D, viewer: number) => scene.render(1, 0.1, { viewer, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, next: [] });
+const draw = (scene: Scene3D, viewer: number, plans = false, selected: number[] = []) => scene.render(1, 0.1, { viewer, selected: new Set(selected), hover: -1, place: null, line: null, showOrders: false, plans, next: [] });
 
 test("a wreck that the player does not see now does not glow in the picture either, also when the view changes between two ticks", () => {
   const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), tank = sim.spawn("tank", 1, 1024, 1024, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
@@ -63,7 +64,7 @@ test("a builder's beams come out of its tool once it has turned to its work, and
 
 test("what an enemy builds out of sight leaves the metal and the trees there as they are, until the player has seen it", () => {
   const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), land = new Terrain(sim.map), me = sim.players[0]!, inner = sim as unknown as { hurt(v: Unit, dmg: number, by: number): void; footprint(def: string, x: number, z: number): number[] };
-  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands(), terrain: { setFog: () => {}, wear: () => {}, paint: () => {}, update: land.update.bind(land) } });
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands(), terrain: { setFog: () => {}, wear: () => {}, paint: () => {}, forget: land.forget.bind(land), update: land.update.bind(land) } });
   cam.w = 1440; cam.h = 860;
   const around = (p: { x: number; z: number }, viewer = 0) => { cam.jump(p.x, p.z, 200); draw(scene, viewer); return things(land).filter((o) => Math.hypot(o.x - p.x, o.z - p.z) < 60).map((o) => `${o.kind} ${o.x} ${o.z}`); };
   const wait = () => { for (let i = 0; i < 12; i++) sim.step(); }, hidden = (p: { x: number; z: number }) => !me.explored[Nav.cell(p.x, p.z)];
@@ -83,6 +84,35 @@ test("what an enemy builds out of sight leaves the metal and the trees there as 
   wait(); expect(spots.map((p) => around(p))).toEqual(free.map((l) => l.filter((s) => s.startsWith("ore") || !covered(s))));
   const last = sim.map.spots.find(hidden)!; build("mex", last); wait(); // after the match the fog is lifted, and all of it shows
   expect([0, -1].map((viewer) => around(last, viewer).some((s) => s.startsWith("ore")))).toEqual([true, false]);
+  // one who has seen everything now looks through the eyes of a side that has not
+  const wood = things(land).find((o) => o.kind === "spruce" && hidden(o) && sim.canPlace("solar", o.x, o.z))!, base = sim.snap("solar", wood.x, wood.z), whole = around(base);
+  build("solar", base); wait();
+  expect([-1, 0].map((viewer) => around(base, viewer).includes(`spruce ${wood.x} ${wood.z}`))).toEqual([false, true]);
+  expect(around(base)).toEqual(whole);
+});
+
+test("a side that somebody else plays shows all it has on order, or that of the selected units, and one's own only what is selected", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), sites: string[] = [], [mine, foe] = [0, 1].map((p) => sim.commander(p)!) as [Unit, Unit], e = sim.spawn("engineer", 1, foe.x + 40, foe.z + 40, 1);
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands(), sketch: (id: string) => { sites.push(id); } });
+  cam.w = 1440; cam.h = 860; cam.jump(foe.x, foe.z, 400);
+  const order = (u: Unit, def: "solar" | "radar" | "silo", queue = false) => { const at = sim.findPlacement(def, u.x + (queue ? 130 : -130), u.z)!; expect(sim.issue(u.owner, { c: "order", units: [u.id], order: { t: "build", def, ...at }, queue })).toBeNull(); };
+  order(mine, "silo"); order(foe, "solar"); order(foe, "radar", true); order(e, "silo");
+  const look = (viewer: number, plans: boolean, selected: Unit[] = []) => { sites.length = 0; draw(scene, viewer, plans, selected.map((u) => u.id)); return [...sites].sort(); };
+  expect(look(1, true)).toEqual(["radar", "silo", "solar"]);
+  expect([look(1, true, [foe]), look(1, true, [e])]).toEqual([["radar", "solar"], ["silo"]]);
+  expect(look(1, true, [mine])).toEqual(["radar", "silo", "solar"]); // it stands in the way of nothing
+  expect([look(0, false), look(-1, false)]).toEqual([[], []]);
+});
+
+test("the metal under an extractor nobody has found looks as free from above as any other", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), at: string[] = [];
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands(), icons: { begin: () => { at.length = 0; }, end: () => {}, put: (...a: number[]) => { if (a[4] === ICON_SPOT) at.push(`${a[0]} ${a[2]}`); } } });
+  cam.w = 1440; cam.h = 860; cam.jump(1024, 1024, 2400);
+  const spots = sim.map.spots.filter((p) => !sim.players[0]!.explored[Nav.cell(p.x, p.z)]), hold = (owner: number, p: (typeof spots)[number]) => { const m = sim.spawn("mex", owner, p.x, p.z, 1); (sim as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
+  const [found, lost, own] = [hold(1, spots[0]!), hold(1, spots.at(-1)!), hold(0, spots[1]!)];
+  sim.players[0]!.ghosts.set(found.id, { id: found.id, def: found.def, owner: 1, x: found.x, z: found.z });
+  const free = (viewer: number) => { draw(scene, viewer); return [found, lost, own].map((m) => at.includes(`${m.x} ${m.z}`)); };
+  expect([free(0), free(-1)]).toEqual([[false, true, false], [false, false, false]]);
 });
 
 test("models are drawn in full close up and simpler farther out. A large battle makes all of them simpler, without going back and forth", () => {

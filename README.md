@@ -27,6 +27,12 @@ To open it from another machine, name the host it is reached by:
 
 A mouse wheel zooms. All keys are listed under **Controls** in the match, with the zoom speed, the sound volume and mute.
 
+## Through the other side's eyes
+
+"See the match as", above the minimap, or **V** shows the match as one side has it: its fog of war, metal and energy, warnings, and all it has on order. Buildings it has planned stand there see-through, with a number for their turn. Select some of its units to see only their orders. With an LLM you can also open the last report it got, word for word.
+
+It works for the script AI too, and in a match you play yourself, where it spoils the surprise. You cannot give orders until you go back to your own side. If you only watch, you start with everything in sight.
+
 ## LLM players
 
 Choose "An LLM" for a side, pick a model and how often it gets a report, and optionally tell it how to play. During the match you can talk to it and look at its plans. "Stop the clock" pauses the match while it thinks.
