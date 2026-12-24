@@ -7,6 +7,7 @@ import { WRECKED } from "../src/render/material.ts";
 import { model } from "../src/render/models.ts";
 import { Routes } from "../src/render/routes.ts";
 import { Batch, Scene3D } from "../src/render/scene.ts";
+import { ALL, BOTH } from "../src/render/sight.ts";
 import { Terrain } from "../src/render/terrain.ts";
 import { Traces } from "../src/render/traces.ts";
 import { Nav } from "../src/sim/nav.ts";
@@ -36,6 +37,21 @@ test("a wreck that the player does not see now does not glow in the picture eith
   const both = look(-1); expect([both > 0.9, both <= 1]).toEqual([true, true]); // one who watches both sides
   expect([look(0), look(-1)]).toEqual([0, both]);
   sim.players[0]!.visible.fill(1); expect(look(0)).toBe(both);
+});
+
+test("with the fog over both sides a wreck shows where either has been, and glows where either looks. The fog alone does not wipe the ground", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), tank = sim.spawn("tank", 1, 1024, 1024, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), fogs: number[][] = [], [a, b] = sim.players as [Sim["players"][number], Sim["players"][number]];
+  (sim as unknown as { hurt(v: Unit, dmg: number, by: number): void }).hurt(tank, 1e6, 0); sim.step();
+  cam.w = 1440; cam.h = 860; cam.jump(tank.x, tank.z, 200);
+  let glow: number | null = null, wiped = 0;
+  const terrain = new Proxy({ setFog: (s: { id: number }[]) => { fogs.push(s.map((p) => p.id)); }, forget: () => { wiped++; } }, { get: (o, k) => (k in o ? o[k as never] : nothing) });
+  const scene = staged({ sim, cam, fx, fogViewer: null, traces: new Traces(sim, fx), routes: new Routes(sim), terrain, ...hands(), part: () => ({ put: (...a: number[]) => { if (a[4]! >= WRECKED) glow = a[4]! - WRECKED; } }) });
+  const look = (viewer: number) => { glow = null; draw(scene, viewer); return glow === null ? "none" : glow > 0 ? "hot" : "cold"; };
+  const know = (seenA: number, wasA: number, seenB: number, wasB: number) => { a.visible.fill(seenA); a.explored.fill(wasA); b.visible.fill(seenB); b.explored.fill(wasB); return [look(ALL), look(BOTH)]; };
+  expect([know(0, 0, 0, 0), know(0, 1, 0, 0), know(0, 0, 0, 1), know(1, 1, 0, 0), know(0, 0, 1, 1)]).toEqual([["hot", "none"], ["hot", "cold"], ["hot", "cold"], ["hot", "hot"], ["hot", "hot"]]);
+  expect([fogs.slice(0, 2), wiped]).toEqual([[[], [0, 1]], 0]);
+  look(0); expect([fogs.at(-1), wiped]).toEqual([[0], 1]);
+  look(BOTH); expect([fogs.at(-1), wiped]).toEqual([[0, 1], 1]);
 });
 
 test("a builder's beams come out of its tool once it has turned to its work, and never go through its own body", () => {

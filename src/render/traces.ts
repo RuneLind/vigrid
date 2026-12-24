@@ -4,6 +4,7 @@ import type { Particles } from "./fx.ts";
 import { Gait } from "./legs.ts";
 import { Marks } from "./marks.ts";
 import { model } from "./models.ts";
+import { inSight } from "./sight.ts";
 import type { Woods } from "./woods.ts";
 import type * as THREE from "three";
 
@@ -100,7 +101,7 @@ export class Traces {
 
   /** How hot a wreck still is: 1 when it has just been hit, 0 when it has burnt out. Also 0 where the viewer does not see it now, or it would tell of a fight that nobody saw. */
   heat(w: Wreck): number {
-    if (this.viewer >= 0 && !this.sim.sees(this.viewer, { owner: -1, x: w.x, z: w.z })) return 0;
+    if (!inSight(this.sim, this.viewer, w.x, w.z)) return 0;
     return Math.max(0, 1 - (this.sim.tick - (this.burning.get(w.id) ?? -1e9)) / (BURN * 10));
   }
 

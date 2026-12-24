@@ -61,6 +61,7 @@ b, #speed, .n { font-variant-numeric: tabular-nums; }
 #mini { left: 10px; bottom: 10px; width: 210px; height: 210px; border: 1px solid var(--line2); border-radius: 3px; background: var(--ink); cursor: crosshair; }
 #view { left: 10px; bottom: 228px; width: 210px; display: grid; gap: 3px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
 #view span { color: var(--mute); font-size: 15px; line-height: 1; padding: 0 2px 2px; } #view button { padding: 1px 9px; text-align: left; border-left: 4px solid var(--c, var(--line2)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #view button.on { background: #33424b; border-color: var(--volt); border-left-color: var(--c, var(--line2)); }
+#view .opts { display: flex; justify-content: space-between; padding: 3px 2px 0; font-size: 15px; } #view label { display: flex; gap: 6px; align-items: center; cursor: pointer; } #view label:has(:disabled) { color: var(--mute); cursor: default; }
 /* The panel grows upwards when a unit has more to say. The buttons lie at the bottom, so they do not move under the finger. */
 #panel { left: 232px; bottom: 10px; max-width: calc(100vw - 252px); display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; min-height: 118px; }
 #panel > div { padding: 10px 12px; } #panel > div + div { border-left: 1px solid var(--line); } #panel > div:empty { display: none; }
@@ -72,7 +73,14 @@ kbd { font: inherit; color: var(--volt); margin-right: 5px; }
 #build button { position: relative; display: grid; justify-items: center; padding: 3px 2px 2px; line-height: 1.05; font-size: 14px; height: 74px; align-content: start; } #build img { width: 34px; height: 34px; }
 #build small { color: var(--mute); font-size: 13px; } #build kbd { position: absolute; left: 5px; top: 2px; margin: 0; font-size: 14px; } #build .q { position: absolute; right: 5px; top: 1px; font-size: 17px; font-weight: 600; color: var(--ok); }
 #build button.poor small { color: var(--bad); } #build .rep { grid-column: 1 / -1; height: auto; display: block; padding: 3px; }
-#llms { top: 8px; right: 10px; width: 296px; max-height: calc(100% - 16px); overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+#right { top: 8px; right: 10px; width: 296px; max-height: calc(100% - 16px); display: flex; flex-direction: column; gap: 8px; }
+#llms { min-height: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; } #llms:empty { display: none; }
+#graphs { flex: none; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 7px 11px 8px; }
+#graphs header, #graphs h4, #graphs footer { display: flex; gap: 12px; align-items: baseline; margin: 0; font-size: 15px; font-weight: 500; line-height: 1.2; } #graphs header { padding-bottom: 5px; border-bottom: 1px solid var(--line); }
+#graphs h4 { gap: 8px; margin-top: 6px; color: var(--mute); } #graphs h4 span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } #graphs h4 .key { flex: none; min-width: 54px; color: var(--text); } #graphs b { font-weight: 600; }
+#graphs .key { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } #graphs .key::before { content: ""; display: inline-block; width: 11px; height: 3px; margin-right: 5px; border-radius: 2px; vertical-align: middle; background: var(--c); }
+#graphs .when { margin-left: auto; color: var(--mute); white-space: nowrap; } #graphs canvas { display: block; width: 100%; height: 56px; cursor: crosshair; }
+#graphs footer { justify-content: space-between; padding: 0 0 0 34px; color: var(--mute); font-size: 13px; font-variant-numeric: tabular-nums; }
 .llm { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; border-top: 3px solid var(--c); padding: 8px 11px 10px; }
 .llm header { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; } .llm h3 { margin: 0; font-size: 18px; font-weight: 600; } .llm .st { color: var(--mute); font-variant-numeric: tabular-nums; }
 .llm .st.busy { color: var(--volt); } .llm .st.err { color: var(--bad); }
@@ -86,5 +94,5 @@ dialog { background: #10171b; color: var(--text); border: 1px solid var(--line2)
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; } @media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
 .prefs { display: flex; gap: 12px 26px; margin: 20px 0; flex-wrap: wrap; } .prefs label { display: flex; gap: 9px; align-items: center; }
 #end table { border-collapse: collapse; margin: 14px 0 18px; width: 100%; font-variant-numeric: tabular-nums; } #end td, #end th { text-align: right; padding: 4px 0 4px 22px; border-bottom: 1px solid var(--line); font-weight: 500; } #end td:first-child, #end th:first-child { text-align: left; padding-left: 0; color: var(--mute); }
-@media (max-width: 1180px) { #build { width: 289px; max-height: 330px; overflow: auto; } #info { width: 170px; } #llms { width: 230px; } }
+@media (max-width: 1180px) { #build { width: 289px; max-height: 330px; overflow: auto; } #info { width: 170px; } #right { width: 230px; } }
 @media (prefers-reduced-motion: no-preference) { #stall { animation: warn 1.6s ease-in-out infinite; } @keyframes warn { 50% { background: #8a2d1e; } } }

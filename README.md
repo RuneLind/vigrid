@@ -32,7 +32,13 @@ A mouse wheel zooms. All keys are listed under **Controls** in the match, with t
 
 "See the match as", above the minimap, or **V** shows the match as one side has it: its fog of war, metal and energy, warnings, and all it has on order. Buildings it has planned stand there see-through, with a number for their turn. Select some of its units to see only their orders. With an LLM you can also open the last report it got, word for word.
 
-It works for the script AI too, and in a match you play yourself, where it spoils the surprise. You cannot give orders until you go back to your own side. If you only watch, you start with everything in sight.
+It works for the script AI too, and in a match you play yourself, where it spoils the surprise. You cannot give orders until you go back to your own side.
+
+## Watching a match
+
+If no side is yours, you start with both sides in sight and no fog. **O**, or "Fog of war", lays the fog where neither side sees.
+
+**T**, or "Graphs", shows and hides four graphs of how each side has done since the start: metal and energy per second, what its army is worth, and what it has destroyed. Point at a graph to read the numbers of that moment. After a match you played yourself, you can have both too.
 
 ## LLM players
 
@@ -63,7 +69,7 @@ bun scripts/llm-match.ts --a claude-sonnet-5-6 --b claude-haiku-5-5
 | `src/llm/` | report, brief, reply format and order translation for LLM players |
 | `src/audio/` | the sounds, computed in code; what is heard, how loud and from which side |
 | `src/render/` | three.js: terrain, instanced models, strategic icons, particles, camera |
-| `src/input/`, `src/ui/` | touchpad, mouse and keyboard; panels and minimap |
+| `src/input/`, `src/ui/` | touchpad, mouse and keyboard; panels, minimap and graphs |
 | `server/` | serves the page and holds the LLM sessions |
 
 `bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`.

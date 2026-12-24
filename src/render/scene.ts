@@ -16,7 +16,7 @@ import { WRECKED, unitMaterial } from "./material.ts";
 import { model, shape, solid, type PartName } from "./models.ts";
 import { KINDS, growth } from "./plants.ts";
 import { Routes, type Plan } from "./routes.ts";
-import { building, inSight, partInSight } from "./sight.ts";
+import { building, explored, inSight, lookers, partInSight } from "./sight.ts";
 import { Lines, Rings } from "./signs.ts";
 import { skins } from "./skins.ts";
 import { SKY, SUN } from "./sky.ts";
@@ -39,7 +39,7 @@ const UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1);
 
 /** What the player interface wants drawn on top of the world this frame. */
 export interface Overlay {
-  /** -1 = spectator, sees everything */
+  /** a side, or `ALL` or `BOTH` in `sight.ts` */
   viewer: number;
   selected: Set<number>;
   hover: number;
@@ -159,7 +159,8 @@ export class Scene3D {
   private rings: Rings;
   private lines = new Lines(30000);
   private fogVersion = -1;
-  private fogViewer = -2;
+  /** whose fog lies there. Null before the first frame */
+  private fogViewer: number | null = null;
   private time = 0;
   /** the time of the match, and how much of it has passed since the last frame */
   private now = 0;
@@ -260,10 +261,10 @@ export class Scene3D {
     const strat = cam.strategic, near = cam.dist < 1050;
     shared.uStrat.value = strat;
 
-    if (ov.viewer !== this.fogViewer && ov.viewer >= 0 && this.fogViewer > -2) { this.terrain.forget(); this.traces.forget(); this.fx.forget(); this.beams.forget(); this.shake = 0; }
+    if (ov.viewer !== this.fogViewer && ov.viewer >= 0 && this.fogViewer !== null) { this.terrain.forget(); this.traces.forget(); this.fx.forget(); this.beams.forget(); this.shake = 0; }
     if (sim.fogVersion !== this.fogVersion || ov.viewer !== this.fogViewer) {
       this.fogVersion = sim.fogVersion; this.fogViewer = ov.viewer;
-      this.terrain.setFog(ov.viewer < 0 ? null : sim.players[ov.viewer]!);
+      this.terrain.setFog(lookers(sim, ov.viewer));
     }
     const view = cam.bounds(60), pxScale = 1 / cam.unitsPerPixel;
     this.terrain.update(dt, ov.viewer < 0 ? sim.nav : this.routes.known(ov.viewer), cam.dist, view, this.passed);
@@ -278,7 +279,7 @@ export class Scene3D {
         this.icons.put(s.x, sim.height(s.x, s.z), s.z, SPOT, ICON_SPOT, 7, strat * 0.9);
     }
     for (const w of sim.wrecks.values()) {
-      if (!inView(w.x, w.z) || (ov.viewer >= 0 && !sim.players[ov.viewer]!.explored[(Math.floor(w.z / 16)) * 128 + Math.floor(w.x / 16)])) continue;
+      if (!inView(w.x, w.z) || !explored(sim, ov.viewer, w.x, w.z)) continue;
       if (near) {
         const y = sim.height(w.x, w.z);
         this.drawWreck(w, y);

@@ -3,7 +3,7 @@ import { Matrix4 } from "three";
 import { showFight } from "../src/render/fight.ts";
 import { Beams, Particles } from "../src/render/fx.ts";
 import { Guns } from "../src/render/guns.ts";
-import { inSight, partInSight } from "../src/render/sight.ts";
+import { ALL, BOTH, explored, inSight, lookers, partInSight } from "../src/render/sight.ts";
 import { Traces } from "../src/render/traces.ts";
 import { DEFS } from "../src/sim/defs.ts";
 import { Sim, type Fx } from "../src/sim/sim.ts";
@@ -58,6 +58,17 @@ describe("what a player sees of a fight", () => {
       expect(show(viewer, { k: "boom", x, y: 0, z: 700, big: 1.5 }).shake).toBe(0);
       for (const owner of [0, 1]) expect([name, owner, show(viewer, { k: "done", owner, x, z: 700, def: "tank" }).kinds]).toEqual([name, owner, seen || owner === 0 ? "add" : ""]);
     }
+  });
+
+  test("with both sides on show an explosion is seen if either side sees it, and without the fog always", () => {
+    const { show, sim } = stage(), boom = (viewer: number, x: number) => show(viewer, { k: "boom", x, y: 60, z: 700, big: 1 }).kinds !== "", grids = (k: "visible" | "explored") => sim.players[1]![k].forEach((_, i, v) => { v[i] = i % 128 >= 72 ? 1 : 0; });
+    grids("visible"); grids("explored"); sim.players[0]!.explored.set(sim.players[0]!.visible);
+    const places = [WEST, 1100, 1200]; // seen by the first side, by neither and by the second
+    expect([0, 1, BOTH, ALL].map((v) => places.map((x) => boom(v, x)))).toEqual([[true, false, false], [false, false, true], [true, false, true], [true, true, true]]);
+    expect([0, 1, BOTH, ALL].map((v) => places.map((x) => explored(sim, v, x, 700)))).toEqual([[true, false, false], [false, false, true], [true, false, true], [true, true, true]]);
+    expect([0, 1, BOTH, ALL].map((v) => lookers(sim, v).map((p) => p.id))).toEqual([[0], [1], [0, 1], []]);
+    // what a side does itself it sees, also where it is dark
+    expect([inSight(sim, BOTH, 1100, 700), inSight(sim, BOTH, 1100, 700, 1)]).toEqual([false, true]);
   });
 
   test("a gun spits fire the way it points, a beam only light, and what is dropped neither", () => {

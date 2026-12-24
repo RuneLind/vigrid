@@ -102,11 +102,12 @@ export class Terrain {
     return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x1c2124, side: THREE.DoubleSide }));
   }
 
-  setFog(src: { visible: Uint8Array; explored: Uint8Array; radar: Uint8Array } | null): void {
-    shared.uFogOn.value = src ? 1 : 0;
-    if (!src) return;
-    const g = this.fogGoal;
-    for (let i = 0; i < src.visible.length; i++) { g[i * 4] = src.visible[i]! * 255; g[i * 4 + 1] = src.explored[i]! * 255; g[i * 4 + 2] = src.radar[i]! * 255; }
+  /** @param sides those whose sight counts. None: no fog */
+  setFog(sides: { visible: Uint8Array; explored: Uint8Array; radar: Uint8Array }[]): void {
+    shared.uFogOn.value = sides.length ? 1 : 0;
+    if (!sides.length) return;
+    const g = this.fogGoal.fill(0);
+    for (const s of sides) for (let i = 0; i < s.visible.length; i++) { if (s.visible[i]) g[i * 4] = 255; if (s.explored[i]) g[i * 4 + 1] = 255; if (s.radar[i]) g[i * 4 + 2] = 255; }
   }
 
   /** The ground around a building that the player sees is worn bare, and stays so when it is gone. @param r half its side */

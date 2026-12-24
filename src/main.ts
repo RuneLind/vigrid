@@ -8,6 +8,7 @@ import { TICK } from "./sim/defs.ts";
 import { generateMap } from "./sim/map.ts";
 import { Sim } from "./sim/sim.ts";
 import { keepEsc, toggleFull } from "./ui/full.ts";
+import { History } from "./ui/graphs.ts";
 import { $, Hud, drawMap, el, mmss } from "./ui/hud.ts";
 
 type Who = "you" | "script" | "llm";
@@ -89,6 +90,7 @@ class Match {
   readonly ctl: Controls;
   readonly hud: Hud;
   readonly drivers: LlmDriver[] = [];
+  readonly history: History;
   private scripts: SkirmishAI[] = [];
   paused = false;
   speed = 1;
@@ -103,6 +105,7 @@ class Match {
     old.replaceWith(canvas);
     const names = s.sides.map(nameOf);
     this.sim = new Sim(s.seed, s.sides.map((p, i) => ({ name: names[i]!, incomeMul: p.who === "script" ? levelIncome(p.level) : 1 })));
+    this.history = new History(this.sim);
     const me = s.sides.findIndex((p) => p.who === "you");
     s.sides.forEach((p, i) => {
       if (p.who === "script") this.scripts.push(new SkirmishAI(this.sim, i, p.level));
@@ -112,7 +115,7 @@ class Match {
     this.ctl = new Controls(this.sim, this.scene, canvas, me, prefs, {
       speed: (d) => this.setSpeed(d), pause: () => this.togglePause(), help: () => openHelp(), full: toggleFull, changed: () => {}, sound: (id) => sound.play(id),
     });
-    this.hud = new Hud(this.sim, this.scene, this.ctl, this.drivers, names);
+    this.hud = new Hud(this.sim, this.scene, this.ctl, this.drivers, names, this.history);
     this.hud.resize();
     const at = this.sim.map.starts[Math.max(0, me)]!;
     if (me >= 0) { this.scene.cam.jump(at.x, at.z, 2400); this.scene.cam.flyTo(at.x, at.z, 360); this.ctl.select([this.sim.commander(me)!.id]); }
@@ -147,11 +150,12 @@ class Match {
     for (const d of this.drivers) d.tick();
     for (const a of this.scripts) a.tick();
     this.sim.step();
+    this.history.note();
   }
 
   private finish(): void {
     const { sim } = this, w = sim.over!.winner, me = this.ctl.side;
-    this.ctl.look(-1); // lift the fog for a look around
+    this.ctl.setFog(false); this.ctl.look(-1); // lift the fog for a look around
     $("end-title").textContent = me < 0 ? `${sim.players[w]?.name ?? "Nobody"} wins` : w === me ? "Victory" : "Defeat";
     $("end-text").textContent = `${sim.players[1 - w]?.name === "You" ? "Your" : `${sim.players[1 - w]?.name}'s`} commander fell after ${mmss(sim.time)}.`;
     const row = (t: string, f: (p: Sim["players"][number]) => number) => el("tr", {}, el("td", { textContent: t }), ...sim.players.map((p) => el("td", { textContent: Math.round(f(p)).toLocaleString("en") })));

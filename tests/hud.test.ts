@@ -4,6 +4,7 @@ import type { LlmDriver } from "../src/llm/driver.ts";
 import type { Scene3D } from "../src/render/scene.ts";
 import { DEFS, type DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
+import { ALL, BOTH } from "../src/render/sight.ts";
 
 /** A canvas nobody looks at. */
 const ink: object = new Proxy(() => {}, { get: (_, k) => (k === "createImageData" || k === "getImageData" ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }) : ink), apply: () => ink, set: () => true });
@@ -13,6 +14,9 @@ class El {
   hidden = false; open = false; className = ""; title = ""; src = ""; alt = ""; width = 0; height = 0;
   onclick: ((e: object) => void) | null = null; oncontextmenu: ((e: object) => void) | null = null;
   style = { setProperty() {} };
+  clientWidth = 274; clientHeight = 56; checked = false; disabled = false;
+  onpointermove: ((e: object) => void) | null = null; onpointerleave: (() => void) | null = null; onchange: (() => void) | null = null;
+  getBoundingClientRect() { return { left: 100, top: 0, width: this.clientWidth, height: this.clientHeight }; }
   constructor(readonly tag: string) {}
   classList = { toggle: (c: string, on: boolean) => { const has = new Set(this.className.split(/\s+/).filter(Boolean)); if (on) has.add(c); else has.delete(c); this.className = [...has].join(" "); } };
   append(...k: (El | string)[]) { for (const e of k) if (e instanceof El) e.up = this; this.kids.push(...k); }
@@ -36,12 +40,12 @@ afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Rec
 
 /** The panel of a match, and what its buttons ask for. */
 async function panel(s: Sim, sel: Unit[], more: object = {}, drivers: object[] = []) {
-  const { Hud } = await import("../src/ui/hud.ts"), asked: string[] = [];
+  const { Hud } = await import("../src/ui/hud.ts"), { History } = await import("../src/ui/graphs.ts"), asked: string[] = [], history = new History(s);
   const ctl = {
-    me: 0, side: 0, eyes: 0, views: [0, 1], overlay: { viewer: 0, place: null as object | null, showOrders: false, plans: false }, mode: null as string | null, buildKeys: false, box: null, selection: sel,
+    me: 0, side: 0, eyes: 0, views: [0, 1], open: false, graphs: false, setFog: (on: boolean) => asked.push(`fog ${on}`), overlay: { viewer: 0, place: null as object | null, showOrders: false, plans: false }, mode: null as string | null, buildKeys: false, box: null, selection: sel,
     queueUnit: (d: DefId, n: number) => asked.push(`queue ${d} ${n}`), startPlace: (d: DefId) => asked.push(`place ${d}`), setMode: (m: string) => asked.push(`mode ${m}`), stop: () => asked.push("stop"), select: (ids: number[]) => asked.push(`select ${ids.join()}`), look: (v: number) => asked.push(`look ${v}`), ...more,
   };
-  const hud = new Hud(s, { cam: { strategic: 0, bounds: () => ({ x0: 0, z0: 0, x1: 100, z1: 100 }) }, plan: { legs: [], stops: [] } } as unknown as Scene3D, ctl as unknown as Controls, drivers as LlmDriver[], ["You", "Foe"]);
+  const hud = new Hud(s, { cam: { strategic: 0, bounds: () => ({ x0: 0, z0: 0, x1: 100, z1: 100 }) }, plan: { legs: [], stops: [] } } as unknown as Scene3D, ctl as unknown as Controls, drivers as LlmDriver[], ["You", "Foe"], history);
   const draw = () => hud.update(1, { paused: false, speed: 1, waiting: false });
   draw();
   const all = () => ["info", "cmds", "build"].flatMap((id) => { const out: El[] = [], dig = (e: El) => { for (const k of e.children) { if (k.tag === "button") out.push(k); dig(k); } }; dig($(id)); return out; });
@@ -56,7 +60,7 @@ async function panel(s: Sim, sel: Unit[], more: object = {}, drivers: object[] =
     draw();
     return asked.splice(0);
   };
-  return { ctl, draw, all, button, click, asked };
+  return { ctl, hud, history, draw, all, button, click, asked };
 }
 const setup = () => { const s = new Sim(7, [{ name: "A" }, { name: "B" }]), b = s.commander(0)!, at = s.findPlacement("land_factory", b.x + 90, b.z)!; return { s, b, f: s.spawn("land_factory", 0, at.x, at.z, 1) }; };
 
@@ -220,7 +224,7 @@ test("through the eyes of the other side one sees its money, its news, its facto
   mine.metal = 111; theirs.metal = 222; f.making = { def: "tank", progress: 0.5 }; f.queue = [{ def: "raider", n: 3 }];
   s.tick = 10; news(mine, "engineer"); h.draw();
   expect([$("m-now").textContent, says(), told().hidden, $("hint").hidden]).toEqual(["111", [`${DEFS.engineer.name} lost`], true, true]);
-  expect([$("llms").textContent.includes("rush"), $("info").textContent.includes("Raider"), looks().map((b) => [b.textContent, b.hidden, b.className])]).toEqual([false, false, [["Everything", true, ""], ["You", false, "on"], ["Foe", false, ""]]]);
+  expect([$("llms").textContent.includes("rush"), $("info").textContent.includes("Raider"), looks().map((b) => [b.textContent, b.hidden, b.className])]).toEqual([false, false, [["Both sides", true, ""], ["You", false, "on"], ["Foe", false, ""]]]);
   looks()[2]!.onclick!({}); expect(h.asked.splice(0)).toEqual(["look 1"]);
   // now with the eyes of the other side. What was told before is not told to it
   news(theirs, "solar"); Object.assign(h.ctl, { me: -1, eyes: 1 }); Object.assign(h.ctl.overlay, { viewer: 1, plans: true, showOrders: false }); (h.ctl as { box: null }).box = null;
@@ -233,8 +237,8 @@ test("through the eyes of the other side one sees its money, its news, its facto
 });
 
 test("one who only watches sees no money until a side is chosen", async () => {
-  const { s } = setup(), h = await panel(s, [], { me: -1, side: -1, eyes: -1, views: [-1, 0, 1], overlay: { viewer: -1, place: null, showOrders: false, plans: false } }), top = $("top");
-  expect([top.hidden, $("hint").hidden, $("view").children.map((b) => b.hidden)]).toEqual([true, true, [false, false, false, false]]);
+  const { s } = setup(), h = await panel(s, [], { me: -1, side: -1, eyes: -1, views: [-1, 0, 1], open: true, overlay: { viewer: -1, place: null, showOrders: false, plans: false } }), top = $("top");
+  expect([top.hidden, $("hint").hidden, $("view").children.map((b) => b.hidden)]).toEqual([true, true, [false, false, false, false, false]]);
   Object.assign(h.ctl, { eyes: 0 }); Object.assign(h.ctl.overlay, { viewer: 0 }); h.draw();
   expect([top.hidden, $("hint").hidden]).toEqual([false, true]);
 });
@@ -279,4 +283,78 @@ test("one is asked about a model's plans only where the answer counts", async ()
   expect([look(0, 0), look(-1, 1), look(0, -1)]).toEqual([false, true, false]);
   const w = await panel(s, [], { me: -1, side: -1, eyes: -1, overlay: { viewer: -1, place: null, showOrders: false, plans: false } }, [{ side: 1, status: "", error: "", busy: false, turns: 0, log: [], report: "" }]);
   Object.assign(w.ctl.overlay, { viewer: 1 }); w.draw(); expect($("llms").children[0]!.children.find((e) => e.tag === "label")!.hidden).toBe(false); // who only watches can always choose
+});
+
+const WATCH = { me: -1, side: -1, eyes: -1, views: [-1, 0, 1], open: true, graphs: true };
+const opts = () => { const o = $("view").children.at(-1)!, [fog, graphs] = o.children.map((l) => l.children[0]!) as [El, El]; return { o, fog, graphs }; };
+
+test("one who watches chooses the fog and the graphs, and one who plays sees neither choice", async () => {
+  const { s } = setup(), overlay = { viewer: ALL, place: null, showOrders: false, plans: false }, h = await panel(s, [], { ...WATCH, overlay }), { o, fog, graphs } = opts(), on = () => $("view").children.filter((e) => /\bon\b/.test(e.className)).map((e) => e.textContent);
+  const look = (viewer: number) => { overlay.viewer = viewer; h.draw(); return [fog.checked, fog.disabled, on()]; };
+  expect([o.hidden, $("graphs").hidden, graphs.checked]).toEqual([false, false, true]);
+  expect([look(ALL), look(BOTH), look(1)]).toEqual([[false, false, ["Both sides"]], [true, false, ["Both sides"]], [true, true, ["Foe"]]]);
+  fog.checked = false; fog.onchange!(); expect(h.asked.splice(0)).toEqual(["fog false"]);
+  graphs.checked = false; graphs.onchange!(); h.draw(); expect([h.ctl.graphs, $("graphs").hidden]).toEqual([false, true]);
+  const p = await panel(s, [], { graphs: true });
+  expect([opts().o.hidden, $("graphs").hidden]).toEqual([true, true]);
+  Object.assign(p.ctl, { open: true }); p.draw(); // the match is over
+  expect([opts().o.hidden, $("graphs").hidden]).toEqual([false, false]);
+});
+
+test("the minimap is dark where no side on show sees", async () => {
+  const { s } = setup(), overlay = { viewer: BOTH, place: null, showOrders: false, plans: false }, [a, b] = s.players as [Sim["players"][number], Sim["players"][number]];
+  for (const p of [a, b]) { p.visible.fill(0); p.explored.fill(0); }
+  a.visible[5] = a.explored[5] = a.explored[6] = 1; b.visible[7] = b.explored[7] = b.explored[9] = 1;
+  const h = await panel(s, [], { ...WATCH, overlay });
+  let dark = null as number[] | null;
+  (h.hud as unknown as { fogCtx: object }).fogCtx = { canvas: {}, createImageData: (w: number, d: number) => ({ data: new Uint8ClampedArray(w * d * 4) }), putImageData: (i: { data: Uint8ClampedArray }) => { dark = [5, 6, 7, 8, 9].map((n) => i.data[n * 4 + 3]!); } };
+  const look = (viewer: number): number[] | null => { dark = null; overlay.viewer = viewer; h.draw(); return dark; };
+  expect([look(BOTH), look(0), look(1), look(ALL)]).toEqual([[0, 105, 0, 160, 105], [0, 105, 160, 160, 160], [160, 160, 0, 160, 105], null]);
+});
+
+test("the notes follow the match: what each side earns, has in the field and has destroyed, until the match is over", async () => {
+  const { s, b } = setup(), { History } = await import("../src/ui/graphs.ts"), h = new History(s), foe = s.commander(1)!, [mine, theirs] = s.players as [Sim["players"][number], Sim["players"][number]];
+  const run = (n: number) => { for (let i = 0; i < n; i++) { s.step(); h.note(); } }, now = () => h.values.map((m) => m.map((side) => Math.round(side.at(-1)! * 10) / 10));
+  run(19); expect(h.times).toEqual([]);
+  run(1); expect([h.times, now()]).toEqual([[2], [[2, 2], [30, 30], [0, 0], [0, 0]]]); // the commander alone
+  s.spawn("mex", 0, 600, 600, 1); s.spawn("solar", 1, 1500, 1500, 1); const tank = s.spawn("tank", 0, b.x + 60, b.z + 60, 1); s.spawn("engineer", 0, b.x + 60, b.z, 1); s.spawn("laser_tower", 1, foe.x + 90, foe.z, 1);
+  run(20); expect(now()).toEqual([[5, 2], [30, 50], [DEFS.tank.metal, 0], [0, 0]]);
+  s["hurt"](tank, 1e6, 1); mine.stats.metalMade += 40; // a wreck gave 40 in two seconds
+  run(20); expect(now()).toEqual([[25, 2], [30, 50], [0, 0], [0, DEFS.tank.metal]]);
+  run(20); expect([h.times, now()[0]]).toEqual([[2, 4, 6, 8], [5, 2]]);
+  s["hurt"](foe, 1e6, 0); run(60);
+  expect([s.over, h.times.length, theirs.stats.lost > 0]).toEqual([{ winner: 0 }, 4, true]);
+});
+
+test("taking notes changes nothing in the match", async () => {
+  const { History } = await import("../src/ui/graphs.ts"), { SkirmishAI } = await import("../src/ai/skirmish.ts");
+  const play = (noted: boolean) => { const s = new Sim(3, [{ name: "A" }, { name: "B" }]), ais = [0, 1].map((i) => new SkirmishAI(s, i, "normal")), h = new History(s); for (let i = 0; i < 900; i++) { for (const a of ais) a.tick(); s.step(); if (noted) h.note(); } return s.hash(); };
+  expect(play(true)).toBe(play(false));
+});
+
+test("the graphs show the last numbers, and those of the moment one points at", async () => {
+  const { s } = setup(), h = await panel(s, [], { ...WATCH, overlay: { viewer: ALL, place: null, showOrders: false, plans: false } }), box = $("graphs"), rows = () => box.children.slice(1, 5), when = () => box.children[0]!.children.at(-1)!.textContent;
+  const numbers = () => rows().map((r) => r.children[0]!.children.slice(1).map((k) => k.textContent)), foot = () => box.children[5]!.textContent, cv = () => rows()[2]!.children[1]!;
+  expect([box.children[0]!.textContent, numbers()[0]]).toEqual(["YouFoe", ["", ""]]); // nothing is noted yet
+  h.history.times.push(2, 4, 100); [[[1, 2, 3.25], [4, 5, 6]], [[30, 40, 1234], [30, 50, 60]], [[0, 220, 12345], [0, 0, 440]], [[0, 0, 7], [0, 0, 8]]].forEach((m, i) => m.forEach((side, p) => h.history.values[i]![p]!.push(...side)));
+  h.draw(); const last = [["3.3", "6.0"], ["1234", "60.0"], ["12.3k", "440"], ["7", "8"]];
+  expect([when(), foot(), numbers()]).toEqual(["now", "0:001:40", last]);
+  // 34 pixels are left of the first moment, and 6 right of the last
+  const point = (k: number) => { cv().onpointermove!({ clientX: 100 + 34 + k * (274 - 40) }); return [when(), numbers()[2]!.join()]; };
+  expect([point(0.04), point(0.6), point(0.01), point(-9), point(9)]).toEqual([["at 0:04", "220,0"], ["at 1:40", "12.3k,440"], ["at 0:02", "0,0"], ["at 0:02", "0,0"], ["at 1:40", "12.3k,440"]]);
+  point(0.04); h.draw(); expect(when()).toBe("at 0:04");
+  cv().onpointerleave!(); expect([when(), numbers()]).toEqual(["now", last]);
+});
+
+test("both lines of a graph share an axis that ends at a round number", async () => {
+  const { s } = setup(), h = await panel(s, [], { ...WATCH, overlay: { viewer: ALL, place: null, showOrders: false, plans: false } }), { roof } = await import("../src/ui/graphs.ts"), cv = $("graphs").children[1]!.children[1]!;
+  expect([0, 3, 10, 10.1, 20, 21, 31, 51, 100, 101, 999, 1000, 4229, 88000].map(roof)).toEqual([10, 10, 10, 20, 20, 30, 50, 100, 100, 200, 1000, 1000, 5000, 100000]);
+  const lines: { color: string; at: number[][] }[] = [], text: string[] = [];
+  let at: number[][] = [];
+  const c = { strokeStyle: "", setTransform() {}, beginPath() { at = []; }, moveTo() {}, arc() {}, fill() {}, fillText: (t: string) => text.push(t), lineTo: (x: number, y: number) => at.push([Math.round(x), Math.round(y)]), stroke() { if (at.length > 1) lines.push({ color: this.strokeStyle, at }); } };
+  cv.getContext = (() => c) as never;
+  h.history.times.push(50, 100); [[[25, 50], [0, 12.5]], ...[1, 2, 3].map(() => [[0, 0], [0, 0]])].forEach((m, i) => m.forEach((side, p) => h.history.values[i]![p]!.push(...side)));
+  h.draw();
+  expect(text).toEqual(["0", "50"]);
+  expect(lines).toEqual([{ color: "#3fa9dc", at: [[151, 29], [268, 8]] }, { color: "#ee6234", at: [[151, 49], [268, 39]] }]);
 });

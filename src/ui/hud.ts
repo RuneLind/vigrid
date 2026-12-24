@@ -7,6 +7,8 @@ import { LETTERS, SECTOR } from "../llm/places.ts";
 import { iconUrl } from "../render/icons.ts";
 import { ORDER_COLOR, TEAM, type Scene3D } from "../render/scene.ts";
 import { badges, type Stop } from "../render/routes.ts";
+import { ALL, lookers } from "../render/sight.ts";
+import { Graphs, type History } from "./graphs.ts";
 
 export const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 export const el = (tag: string, props: Record<string, unknown> = {}, ...kids: (Node | string)[]) => {
@@ -16,7 +18,7 @@ export const el = (tag: string, props: Record<string, unknown> = {}, ...kids: (N
   return e;
 };
 export const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-const num = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
+export const num = (n: number) => (n >= 10000 ? `${(n / 1000).toFixed(1)}k` : String(Math.round(n)));
 
 /** Whether any of the text in there is marked, perhaps to be copied. New text would undo that. */
 const marked = (e: HTMLElement) => {
@@ -90,19 +92,28 @@ export class Hud {
   private lastToast = new Map<string, number>();
   /** the buttons that choose whose eyes one looks through, and the choice they show */
   private looks: { v: number; b: HTMLElement }[];
-  private viewer = -2;
+  private fog: HTMLInputElement;
+  private chart: HTMLInputElement;
+  private opts: HTMLElement;
+  private graphs: Graphs;
+  /** what is on show. NaN: nothing yet */
+  private viewer = NaN;
   /** the side whose news is on show, or -1 */
   private told = -2;
 
-  constructor(private sim: Sim, private scene: Scene3D, private ctl: Controls, drivers: LlmDriver[], private names: string[]) {
+  constructor(private sim: Sim, private scene: Scene3D, private ctl: Controls, drivers: LlmDriver[], private names: string[], history: History) {
     this.miniBg.width = this.miniBg.height = 400;
     drawMap(this.miniBg.getContext("2d")!, sim.map, 400);
     this.looks = [-1, ...sim.players.keys()].map((v) => {
-      const own = v === ctl.side, b = el("button", { textContent: v < 0 ? "Everything" : names[v]!, title: v < 0 ? "No fog of war" : own ? "Back to your own side (V)" : `What ${names[v]} sees and has on order (V)${ctl.side >= 0 ? ". Spoils the surprise" : ""}`, onclick: () => ctl.look(v) });
+      const own = v === ctl.side, b = el("button", { textContent: v < 0 ? "Both sides" : names[v]!, title: v < 0 ? "All that both sides have (V)" : own ? "Back to your own side (V)" : `What ${names[v]} sees and has on order (V)${ctl.side >= 0 ? ". Spoils the surprise" : ""}`, onclick: () => ctl.look(v) });
       if (v >= 0) b.style.setProperty("--c", TEAM[v]!);
       return { v, b };
     });
-    $("view").replaceChildren(el("span", { textContent: "See the match as" }), ...this.looks.map((l) => l.b));
+    const box = (set: (on: boolean) => void) => { const b = el("input", { type: "checkbox" }) as HTMLInputElement; b.onchange = () => set(b.checked); return b; };
+    this.fog = box((on) => ctl.setFog(on)); this.chart = box((on) => { ctl.graphs = on; });
+    this.opts = el("div", { className: "opts" }, el("label", { title: "Dark where neither side sees (O)" }, this.fog, "Fog of war"), el("label", { title: "How each side does (T)" }, this.chart, "Graphs"));
+    $("view").replaceChildren(el("span", { textContent: "See the match as" }), ...this.looks.map((l) => l.b), this.opts);
+    this.graphs = new Graphs(history, names);
     $("llms").replaceChildren();
     $("toasts").replaceChildren();
     for (const d of drivers) this.addCard(d, names[d.side]!);
@@ -146,6 +157,11 @@ export class Hud {
     $("top").hidden = ctl.eyes < 0;
     if (ctl.eyes >= 0) this.resources();
     for (const { v, b } of this.looks) b.hidden = !ctl.views.includes(v);
+    this.opts.hidden = !ctl.open;
+    this.fog.checked = ctl.overlay.viewer !== ALL; this.fog.disabled = ctl.overlay.viewer >= 0; // a side always has its own fog
+    this.chart.checked = ctl.graphs;
+    $("graphs").hidden = !ctl.open || !ctl.graphs;
+    if (ctl.open && ctl.graphs) this.graphs.draw();
     this.drawMini();
     this.panel();
     this.news();
@@ -156,7 +172,7 @@ export class Hud {
   private look(): void {
     this.viewer = this.ctl.overlay.viewer;
     if (this.ctl.eyes !== this.told) { this.told = this.ctl.eyes; this.newsAt = this.sim.tick; this.lastToast.clear(); $("toasts").replaceChildren(); }
-    for (const { v, b } of this.looks) b.classList.toggle("on", v === this.viewer);
+    for (const { v, b } of this.looks) b.classList.toggle("on", v === Math.max(-1, this.viewer));
     this.slowT = 0;
   }
 
@@ -176,11 +192,11 @@ export class Hud {
   }
 
   private drawMini(): void {
-    const c = this.mini, s = 400 / WORLD, v = this.ctl.overlay.viewer, p = v >= 0 ? this.sim.players[v]! : null;
+    const c = this.mini, s = 400 / WORLD, v = this.ctl.overlay.viewer, p = v >= 0 ? this.sim.players[v]! : null, eyes = lookers(this.sim, v);
     c.drawImage(this.miniBg, 0, 0);
-    if (p) {
+    if (eyes.length) {
       const img = this.fogCtx.createImageData(128, 128);
-      for (let i = 0; i < p.visible.length; i++) img.data[i * 4 + 3] = p.visible[i] ? 0 : p.explored[i] ? 105 : 160;
+      for (let i = 0; i < 128 * 128; i++) img.data[i * 4 + 3] = eyes.some((e) => e.visible[i]) ? 0 : eyes.some((e) => e.explored[i]) ? 105 : 160;
       this.fogCtx.putImageData(img, 0, 0);
       c.drawImage(this.fogCtx.canvas, 0, 0, 400, 400);
     }
