@@ -13,8 +13,6 @@ import { Sim } from "../src/sim/sim.ts";
 const SIZES = [2800, 3500, 4200, 5600, 7000], AT_ONCE = 10, KINDS: DefId[] = DEF_IDS.filter((id) => id !== "commander");
 /** How far an army's price may be from its size. Only whole units can be bought. */
 const OFF = 0.15;
-/** From here on, the difference in price between the two is shown beside the result. */
-const UNEVEN = 0.05;
 /** The share of the decided fights that the first of the two is to win, from and to. */
 const LIMITS: Record<string, [number, number]> = { "heavy_tank:tank": [0.6, 1], "bastion:heavy_tank": [0.6, 1], "tank+sniper:heavy_tank": [0.6, 1], "tank+sniper:tank": [0, 0.45] };
 export interface Tally { won: number; lost: number; even: number; /** maps without room for a battle */ skipped: number }
@@ -32,13 +30,6 @@ function field(s: Sim): { x: number; z: number } | null {
 
 /** The units of an army, the first kind first: with an equal share of the metal for each. */
 const muster = (army: string, metal: number): DefId[] => (army.split("+") as DefId[]).flatMap((id, _, kinds) => Array<DefId>(Math.round(metal / kinds.length / DEFS[id].metal)).fill(id));
-const price = (army: string, metal: number): number => muster(army, metal).reduce((n, id) => n + DEFS[id].metal, 0);
-
-/** What both armies cost at each size where one is clearly dearer than the other. */
-export function uneven(pair: string, sizes: number[]): string {
-  const [a, b] = pair.split(":") as [string, string], off = sizes.map((metal) => [metal, price(a, metal), price(b, metal)] as const).filter(([, x, y]) => Math.max(x, y) > Math.min(x, y) * (1 + UNEVEN));
-  return off.length ? `. Not of equal price: ${off.map(([metal, x, y]) => `${x} against ${y} at ${metal}`).join(", ")}` : "";
-}
 
 /** What is left of each army when one of them is gone, or after three minutes. */
 export function fight(s: Sim, armies: string[], metal: number): [number, number] | null {
@@ -88,7 +79,7 @@ export function read(args: string[]): { names: string[]; sizes: number[]; from: 
   const [from, to] = maps.split("-").map(Number) as [number, number], full = !sizes.length, asked = { names: pairs.length ? [...new Set(pairs)] : Object.keys(LIMITS), sizes: full ? SIZES : [...new Set(sizes)], from, to, full };
   if (from > to) throw new Error(`--maps ${maps} runs backwards`);
   for (const metal of asked.sizes) for (const army of asked.names.flatMap((pair) => pair.split(":"))) {
-    const team = muster(army, metal), cost = price(army, metal);
+    const team = muster(army, metal), cost = team.reduce((n, id) => n + DEFS[id].metal, 0);
     for (const id of army.split("+") as DefId[]) if (!team.includes(id)) throw new Error(`${metal} metal buys no ${id} in ${army}: its share is ${Math.round(metal / army.split("+").length)} and one costs ${DEFS[id].metal}`);
     if (Math.abs(cost - metal) > metal * OFF) throw new Error(`${army} costs ${cost} at ${metal} metal, so the armies would not be of equal price. Name a size that fits`);
   }
@@ -117,7 +108,7 @@ async function main(args: string[]): Promise<void> {
   await Promise.all(Array.from({ length: AT_ONCE }, worker));
   for (const [pair, sum] of done) {
     const { ok, text } = verdict(pair, sum, full);
-    console.log(`${text}. No room on ${sum.skipped / sizes.length} of ${to - from + 1} maps${uneven(pair, sizes)}`);
+    console.log(`${text}. No room on ${sum.skipped / sizes.length} of ${to - from + 1} maps`);
     if (!ok) process.exitCode = 1;
   }
 }

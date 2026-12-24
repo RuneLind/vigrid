@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { fight, read, uneven, verdict } from "../scripts/fights.ts";
+import { fight, read, verdict } from "../scripts/fights.ts";
 import type { DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 
@@ -78,15 +78,6 @@ describe("the whole script", () => {
       const { said, jobs, ...end } = await start(["heavy_tank:tank", "--maps", "7-7"], { says: JSON.stringify({ won, lost, even: 0, skipped: 0 }), ends: 0 });
       expect([end, jobs.length, jobs[0], said.length, said[0]]).toEqual([{ error: "", code }, 5, ["--one", "heavy_tank:tank", "2800", "7", "7"], 1, expect.stringContaining(`${won * 5}-${lost * 5}, `)]);
     }
-  });
-
-  test("it says so when one army is clearly dearer", async () => {
-    // 2860 against 2800, 3520 against 3500, 7040 against 7000
-    expect(uneven("tank:heavy_tank", [2800, 3500, 7000])).toBe("");
-    expect(uneven("raider:heavy_tank+artillery", [2800, 3500, 7000])).toBe(". Not of equal price: 3500 against 3940 at 3500");
-    const says = JSON.stringify({ won: 2, lost: 0, even: 0, skipped: 0 });
-    expect((await start(["raider:heavy_tank+artillery", "3500"], { says, ends: 0 })).said[0]).toEndWith("Not of equal price: 3500 against 3940 at 3500");
-    expect((await start(["heavy_tank:tank", "3500"], { says, ends: 0 })).said[0]).toEndWith("No room on 0 of 40 maps");
   });
 
   test("so does a process that stops, whatever it has said", async () => {
