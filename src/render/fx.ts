@@ -31,6 +31,8 @@ export class Particles {
   /** The oldest of the extra ones that may still be alive. */
   private oldest = 0;
   private uTime = { value: 0 };
+  /** All of the list has changed, not only what is new. */
+  private emptied = false;
 
   constructor() {
     const g = QUAD();
@@ -237,20 +239,26 @@ export class Particles {
     }
   }
 
+  /** Puts out all fire and smoke. */
+  forget(): void {
+    (this.a.array as Float32Array).fill(-1e6);
+    this.fight.i = this.fight.sent = this.more.i = this.more.sent = this.oldest = 0; this.emptied = true;
+  }
+
   update(time: number): void {
     this.uTime.value = time;
     const { fight, more } = this;
     while (this.oldest !== more.i && this.a.getW(FIGHT + this.oldest) + this.b.getW(FIGHT + this.oldest) <= time) this.oldest = (this.oldest + 1) % EXTRA;
-    if (fight.i === fight.sent && more.i === more.sent) return;
+    if (!this.emptied && fight.i === fight.sent && more.i === more.sent) return;
     for (const list of [this.a, this.b, this.c, this.d]) {
       list.clearUpdateRanges();
-      for (const { at, size, i, sent } of [fight, more]) {
+      if (!this.emptied) for (const { at, size, i, sent } of [fight, more]) {
         if (i > sent) list.addUpdateRange((at + sent) * 4, (i - sent) * 4);
         else if (i < sent) { list.addUpdateRange((at + sent) * 4, (size - sent) * 4); if (i) list.addUpdateRange(at * 4, i * 4); }
       }
       list.needsUpdate = true;
     }
-    fight.sent = fight.i; more.sent = more.i;
+    fight.sent = fight.i; more.sent = more.i; this.emptied = false;
   }
 }
 
@@ -311,6 +319,7 @@ export class Beams {
     this.a.setXYZW(this.n, x0, y0, z0, w); this.b.setXYZW(this.n, x1, y1, z1, a); this.c.setXYZ(this.n, c.r, c.g, c.b);
     this.n++;
   }
+  forget(): void { this.live = []; }
   flash(v: number[], w: number, c: THREE.Color, born: number, life: number): void { if (this.live.length < 700) this.live.push({ v, w, c, born, life }); }
   end(time: number): void {
     this.live = this.live.filter((l) => time - l.born < l.life);

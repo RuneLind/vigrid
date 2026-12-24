@@ -17,6 +17,7 @@ class El {
   classList = { toggle: (c: string, on: boolean) => { const has = new Set(this.className.split(/\s+/).filter(Boolean)); if (on) has.add(c); else has.delete(c); this.className = [...has].join(" "); } };
   append(...k: (El | string)[]) { for (const e of k) if (e instanceof El) e.up = this; this.kids.push(...k); }
   replaceChildren(...k: (El | string)[]) { for (const e of this.children) e.up = null; this.kids = []; this.append(...k); }
+  remove() { const up = this.up; if (up) up.kids.splice(up.kids.indexOf(this), 1); this.up = null; }
   replaceWith(e: El) { const up = this.up!; up.kids[up.kids.indexOf(this)] = e; e.up = up; this.up = null; }
   get children(): El[] { return this.kids.filter((e): e is El => e instanceof El); }
   get lastElementChild(): El | null { return this.children.at(-1) ?? null; }
@@ -235,4 +236,11 @@ test("one who only watches sees no money until a side is chosen", async () => {
   expect([top.hidden, $("hint").hidden, $("view").children.map((b) => b.hidden)]).toEqual([true, true, [false, false, false, false]]);
   Object.assign(h.ctl, { eyes: 0 }); Object.assign(h.ctl.overlay, { viewer: 0 }); h.draw();
   expect([top.hidden, $("hint").hidden]).toEqual([false, true]);
+});
+
+test("the hint offers the way back to one's own side only while there are orders to give there", async () => {
+  const { s } = setup(), h = await panel(s, [], { me: -1, eyes: 1, overlay: { viewer: 1, place: null, showOrders: false, plans: true } }), hint = $("hint");
+  expect([hint.hidden, hint.textContent.includes("give orders")]).toEqual([false, true]);
+  s.over = { winner: 1 }; h.ctl.views = [-1, 0, 1]; h.draw();
+  expect(hint.hidden).toBe(true);
 });

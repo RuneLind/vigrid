@@ -260,7 +260,7 @@ export class Scene3D {
     const strat = cam.strategic, near = cam.dist < 1050;
     shared.uStrat.value = strat;
 
-    if (ov.viewer !== this.fogViewer && ov.viewer >= 0 && this.fogViewer > -2) { this.terrain.forget(); this.traces.forget(); }
+    if (ov.viewer !== this.fogViewer && ov.viewer >= 0 && this.fogViewer > -2) { this.terrain.forget(); this.traces.forget(); this.fx.forget(); this.beams.forget(); this.shake = 0; }
     if (sim.fogVersion !== this.fogVersion || ov.viewer !== this.fogViewer) {
       this.fogVersion = sim.fogVersion; this.fogViewer = ov.viewer;
       this.terrain.setFog(ov.viewer < 0 ? null : sim.players[ov.viewer]!);

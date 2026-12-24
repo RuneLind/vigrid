@@ -229,7 +229,7 @@ export class Hud {
   }
 
   private panel(): void {
-    const { ctl, sim } = this, sel = ctl.selection, hint = $("hint"), p = ctl.overlay.place, away = ctl.side >= 0 && ctl.me < 0;
+    const { ctl, sim } = this, sel = ctl.selection, hint = $("hint"), p = ctl.overlay.place, away = ctl.side >= 0 && ctl.me < 0 && !sim.over;
     hint.hidden = !(ctl.mode || p || ctl.buildKeys || away);
     if (!hint.hidden) hint.textContent = away ? `You see what ${this.names[this.viewer]} sees. Press V to go back and give orders` : ctl.mode ? HINTS[ctl.mode] : p ? `Place ${DEFS[p.def].name}. ${p.def === "mex" ? "It snaps to metal spots." : "Drag for a row."} Shift places more` : "Press the letter of a structure";
     $("panel").hidden = !sel.length;

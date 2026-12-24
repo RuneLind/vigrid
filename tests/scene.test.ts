@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { Color, Euler, Matrix4, MeshBasicMaterial, Object3D, Quaternion, Scene, Vector3, type InstancedMesh, type WebGLRenderer } from "three";
+import { Color, Euler, Matrix4, MeshBasicMaterial, Object3D, Quaternion, Scene, Vector3, type InstancedBufferAttribute, type InstancedBufferGeometry, type InstancedMesh, type WebGLRenderer } from "three";
 import { StrategicCamera } from "../src/render/camera.ts";
-import { Particles } from "../src/render/fx.ts";
+import { Beams, Particles } from "../src/render/fx.ts";
 import { ICON_SPOT } from "../src/render/icons.ts";
 import { WRECKED } from "../src/render/material.ts";
 import { model } from "../src/render/models.ts";
@@ -89,6 +89,21 @@ test("what an enemy builds out of sight leaves the metal and the trees there as 
   build("solar", base); wait();
   expect([-1, 0].map((viewer) => around(base, viewer).includes(`spruce ${wood.x} ${wood.z}`))).toEqual([false, true]);
   expect(around(base)).toEqual(whole);
+});
+
+test("an explosion and a beam that one side saw are gone from the picture when another side looks", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), foe = sim.commander(1)!, cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), beams = new Beams();
+  const scene = staged({ sim, cam, fx, beams, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands() }), at = (name: string) => fx.mesh.geometry.getAttribute(name) as InstancedBufferAttribute, inner = scene as unknown as { time: number; shake: number }, time = () => inner.time;
+  const live = () => { let n = 0; for (let i = 0; i < at("aPos").count; i++) if (at("aPos").getW(i) + at("aVel").getW(i) > time()) n++; return n; }, strips = () => (beams.mesh.geometry as InstancedBufferGeometry).instanceCount;
+  const blast = () => { fx.boom(foe.x, foe.y, foe.z, 2, foe.y); beams.flash([0, 0, 0, 9, 9, 9], 1, new Color(), time(), 9); };
+  cam.w = 1440; cam.h = 860; cam.jump(foe.x, foe.z, 200);
+  draw(scene, 1); blast(); draw(scene, 1); expect([live() > 50, strips()]).toEqual([true, 1]);
+  const sent = at("aPos").version; inner.shake = 5; draw(scene, 0); expect([live(), strips(), inner.shake]).toEqual([0, 0, 0]);
+  expect([at("aPos").version > sent, at("aPos").updateRanges]).toEqual([true, []]); // the graphics card gets the whole list anew
+  draw(scene, 0); blast(); draw(scene, 0); const mine = live(); expect([mine > 50, strips()]).toEqual([true, 1]);
+  expect([at("aPos").updateRanges.length > 0]).toEqual([true]);
+  draw(scene, -1); expect([live() > 0.5 * mine, strips()]).toEqual([true, 1]); // who sees everything saw this too
+  fx.forget(); blast(); fx.update(time()); expect([live() > 50, at("aPos").updateRanges]).toEqual([true, []]); // also when something new burns at once
 });
 
 test("a side that somebody else plays shows all it has on order, or that of the selected units, and one's own only what is selected", () => {
