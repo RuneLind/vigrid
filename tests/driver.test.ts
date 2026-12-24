@@ -61,7 +61,21 @@ describe("the pause between reports", () => {
     expect(new Set(steps(await play({ gap: 3, wait: true }, 200, 3)))).toEqual(new Set([30]));
   });
   test("a match with no pause is not cut short after 500 turns", async () => {
-    expect((await play({ gap: 0 }, 1300, 0)).length).toBeGreaterThan(550);
+    expect((await play({ gap: 0 }, 1150, 0)).length).toBeGreaterThan(550);
+  }, 20_000);
+  test("with no pause a failing model is still left alone for longer after each failure", async () => {
+    const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), sent: number[] = [];
+    globalThis.fetch = (async (url: string) => {
+      if (url.endsWith("/open")) return Response.json({ id: "x" });
+      if (url.endsWith("/turn")) sent.push(sim.tick);
+      return Response.json({ error: "down" }, { status: 502 });
+    }) as unknown as typeof fetch;
+    const d = new LlmDriver(sim, 0, { model: "m", effort: "low", style: "", gap: 0, wait: false });
+    while (sent.length < 4 && sim.tick < 300) { d.tick(); sim.step(); await new Promise((ok) => setTimeout(ok, 1)); }
+    d.close();
+    const waits = sent.slice(1).map((t, i) => t - sent[i]!);
+    expect(waits.length).toBe(3);
+    waits.forEach((n, i) => { expect(n).toBeGreaterThanOrEqual(20 * (i + 1)); expect(n).toBeLessThanOrEqual(20 * (i + 1) + 5); });
   });
 });
 

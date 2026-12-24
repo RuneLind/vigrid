@@ -2,6 +2,7 @@
  * Headless match: a real LLM against the scripted AI, or two LLMs.
  *   bun scripts/llm-match.ts --a claude-opus-5-6 --b normal --seed 7 --minutes 10 --gap 5
  * A side is a model from MODELS in server/providers.ts, or easy, normal or hard. --gap 0 sends the next report as soon as the model has answered.
+ * --effort is low (the default), medium or high. -v prints every turn.
  * The match clock advances by the time each answer really took, so slow models pay for it.
  */
 import { SkirmishAI, levelIncome, type Level } from "../src/ai/skirmish.ts";
