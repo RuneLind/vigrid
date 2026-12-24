@@ -3,10 +3,10 @@ import { buildBrief } from "./brief.ts";
 import { LlmCommander } from "./commander.ts";
 import type { LlmReply } from "./schema.ts";
 
-export interface LlmConfig { model: string; effort: string; style: string; /** game seconds between reports, at least */ gap: number; /** the match stands still while the model thinks */ wait?: boolean }
+export interface LlmConfig { model: string; effort: string; style: string; /** game seconds between reports, at least */ gap: number; /** the match stands still while the model thinks */ wait: boolean }
 export interface LogLine { kind: "say" | "plan" | "me" | "error"; text: string; at: number }
 
-const MAX_TURNS = 1500; // a forgotten tab must not talk to the model all night, but a match without pauses must be able to end
+const MAX_TURNS = 1500; // a forgotten tab must not talk to the model all night. At a second per turn this is 25 minutes of match
 const MIN_TICKS_WAITING = 10; // with the clock stopped only the pause moves the match, so it cannot be 0
 
 async function api<T>(path: string, body: unknown): Promise<T> {
@@ -55,6 +55,7 @@ export class LlmDriver {
       if (r.plan) this.log.push({ kind: "plan", text: r.plan, at: this.sim.time });
       if (r.say) this.log.push({ kind: "say", text: r.say.slice(0, 300), at: this.sim.time });
       if (this.log.length > 120) this.log.splice(0, 40);
+      return; // the match must move a step, or the next report shows the factories as they were before these orders
     }
     if (!this.busy && this.sim.tick >= this.nextAt && this.turns < MAX_TURNS) void this.ask();
   }

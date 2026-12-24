@@ -8,7 +8,7 @@ const real = globalThis.fetch;
 afterEach(() => { globalThis.fetch = real; });
 
 /** Plays `ticks` ticks against a model that needs `think` ticks. Gives the ticks at which a report went out. */
-async function play(cfg: { gap: number; wait?: boolean }, ticks: number, think: number): Promise<number[]> {
+async function play({ gap, wait = false }: { gap: number; wait?: boolean }, ticks: number, think: number): Promise<number[]> {
   const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), sent: number[] = [];
   let answer: (() => void) | null = null;
   globalThis.fetch = (async (url: string) => {
@@ -18,11 +18,11 @@ async function play(cfg: { gap: number; wait?: boolean }, ticks: number, think: 
     await new Promise<void>((ok) => { answer = ok; });
     return Response.json({ reply: { plan: "", orders: [] }, ms: 1, costUsd: null });
   }) as unknown as typeof fetch;
-  const d = new LlmDriver(sim, 0, { model: "m", effort: "low", style: "", ...cfg });
+  const d = new LlmDriver(sim, 0, { model: "m", effort: "low", style: "", gap, wait });
   const settle = () => new Promise((ok) => setTimeout(ok, 0));
   for (let thought = 0; sim.tick < ticks; ) {
     if (d.busy && ++thought > think) { answer!(); thought = 0; await settle(); }
-    if (cfg.wait && d.busy) continue; // as in main.ts: the clock stands still
+    if (wait && d.busy) continue; // as in main.ts: the clock stands still
     d.tick(); sim.step(); await settle();
   }
   d.close();
@@ -30,6 +30,22 @@ async function play(cfg: { gap: number; wait?: boolean }, ticks: number, think: 
 }
 /** Ticks from one report to the next. Not from the first: opening the conversation makes it look a tick late. */
 const steps = (at: number[]) => at.slice(2).map((t, i) => t - at[i + 1]!);
+
+test("a report shows what the last orders did, also with no pause", async () => {
+  const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), b = sim.commander(0)!, at = sim.findPlacement("land_factory", b.x + 90, b.z)!, reports: string[] = [];
+  const f = sim.spawn("land_factory", 0, at.x, at.z, 1);
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    if (url.endsWith("/open")) return Response.json({ id: "x" });
+    if (url.endsWith("/turn")) reports.push(JSON.parse(String(init.body)).report);
+    return Response.json({ reply: { plan: "", orders: reports.length === 1 ? [{ do: "produce", who: `#${f.id}`, what: "tank", count: 2 }] : [] }, ms: 1, costUsd: null });
+  }) as unknown as typeof fetch;
+  const d = new LlmDriver(sim, 0, { model: "m", effort: "low", style: "", gap: 0, wait: false });
+  while (reports.length < 2 && sim.tick < 50) { d.tick(); sim.step(); await new Promise((ok) => setTimeout(ok, 1)); }
+  d.close();
+  const line = (i: number) => reports[i]!.split("\n").find((l) => l.includes(`#${f.id} land_factory`)) ?? "no such line";
+  expect(line(0)).toContain("EMPTY");
+  expect(line(1)).toContain("making tank");
+});
 
 describe("the pause between reports", () => {
   test("with no pause the next report goes out once the model has answered, and never before", async () => {
@@ -45,7 +61,7 @@ describe("the pause between reports", () => {
     expect(new Set(steps(await play({ gap: 3, wait: true }, 200, 3)))).toEqual(new Set([30]));
   });
   test("a match with no pause is not cut short after 500 turns", async () => {
-    expect((await play({ gap: 0 }, 620, 0)).length).toBeGreaterThan(550);
+    expect((await play({ gap: 0 }, 1300, 0)).length).toBeGreaterThan(550);
   });
 });
 

@@ -32,8 +32,7 @@ const llm = sides.map((s, i) => {
 while (!sim.over && sim.tick < limit) {
   await Promise.all(llm.map(async (l, i) => {
     if (!l || sim.tick < l.readyAt) return;
-    l.apply?.();
-    l.apply = null;
+    if (l.apply) { l.apply(); l.apply = null; return; } // the next report must show what these orders did
     if (sim.tick < l.next) return;
     const st = stats[i]!;
     try {
