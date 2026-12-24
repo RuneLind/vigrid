@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Matrix4 } from "three";
+import { listen } from "../src/audio/mix.ts";
 import { showFight } from "../src/render/fight.ts";
 import { Beams, Particles } from "../src/render/fx.ts";
 import { Guns } from "../src/render/guns.ts";
@@ -69,6 +70,26 @@ describe("what a player sees of a fight", () => {
     expect([0, 1, BOTH, ALL].map((v) => lookers(sim, v).map((p) => p.id))).toEqual([[0], [1], [0, 1], []]);
     // what a side does itself it sees, also where it is dark
     expect([inSight(sim, BOTH, 1100, 700), inSight(sim, BOTH, 1100, 700, 1)]).toEqual([false, true]);
+  });
+
+  test("the end of a unit is seen and heard by its own side, also when nobody else saw the place and the fog has closed over it", () => {
+    for (let phase = 0; phase < 4; phase++) for (const viewer of [ALL, BOTH, 1, 0]) {
+      const { sim, show } = stage(), u = sim.spawn("mex", 1, 1024, 1024, 1);
+      for (let i = 0; i < 8 + phase; i++) sim.step();
+      sim.fx.length = 0; sim["hurt"](u, 1e6, 0); sim.step();
+      expect(sim.players.some((_, p) => sim.sees(p, { owner: -1, x: u.x, z: u.z }))).toBe(sim.tick % 4 !== 0); // dark once the fog is worked out anew
+      const heard = listen(sim, viewer, { x: u.x, z: u.z, dist: 200, wide: 400 }, () => 0.5).length > 0;
+      expect([phase, viewer, heard, show(viewer).kinds]).toEqual([phase, viewer, viewer !== 0, viewer === 0 ? "" : "boom scorch"]);
+    }
+  });
+
+  test("when a commander falls, one who looks at both sides sees all go up that its side had", () => {
+    for (let phase = 0; phase < 4; phase++) {
+      const { sim, show } = stage(), c = sim.commander(1)!; sim.spawn("mex", 1, 1024, 1024, 1);
+      for (let i = 0; i < 8 + phase; i++) sim.step();
+      sim.fx.length = 0; sim["hurt"](c, 1e6, 0); sim.step();
+      expect([phase, show(BOTH).shown.filter((s) => s.k === "boom").length]).toEqual([phase, 3]); // the commander in two, and the extractor
+    }
   });
 
   test("a gun spits fire the way it points, a beam only light, and what is dropped neither", () => {

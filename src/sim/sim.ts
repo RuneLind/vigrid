@@ -47,7 +47,7 @@ export interface Projectile {
 export type Fx =
   | { k: "beam"; by: number; owner: number; x0: number; y0: number; z0: number; x1: number; y1: number; z1: number; big: number }
   | { k: "muzzle"; by: number; kind: WeaponKind; x: number; y: number; z: number; big: number }
-  | { k: "boom"; x: number; y: number; z: number; big: number }
+  | { k: "boom"; x: number; y: number; z: number; big: number; /** whose end it is. That side sees it, although the fog may have closed over the place since */ owner?: number }
   | { k: "done"; owner: number; x: number; z: number; def: DefId };
 
 export type NewsKind = "lost" | "built" | "killed" | "attacked" | "stall" | "end";
@@ -861,7 +861,7 @@ export class Sim {
     v.dead = true;
     v.hp = 0;
     const p = this.players[v.owner]!, big = v.def.cls === "building" ? 0.8 + v.def.size * 0.45 : 0.7 + v.def.radius / 9;
-    this.fx.push({ k: "boom", x: v.x, y: v.y + v.def.height * 0.4, z: v.z, big });
+    this.fx.push({ k: "boom", x: v.x, y: v.y + v.def.height * 0.4, z: v.z, big, owner: v.owner });
     if (v.cells) this.nav.setOccupied(v.cells, 0);
     if (v.spot) this.spotTaken.delete(v.spot);
     p.stats.lost++;
@@ -879,7 +879,7 @@ export class Sim {
     }
     if (v.def.id === "fusion" && v.progress >= 1) this.blast(v.x, v.z, 130, 1600);
     if (v.def.id === "commander") {
-      this.fx.push({ k: "boom", x: v.x, y: v.y + 10, z: v.z, big: 7 });
+      this.fx.push({ k: "boom", x: v.x, y: v.y + 10, z: v.z, big: 7, owner: v.owner });
       this.blast(v.x, v.z, 120, 1500);
       p.alive = false;
       for (const q of this.players) this.tell(q.id, "end", v, `${p.name}'s commander is destroyed`);
@@ -887,7 +887,7 @@ export class Sim {
         u.dead = true;
         if (u.cells) this.nav.setOccupied(u.cells, 0);
         if (u.spot) this.spotTaken.delete(u.spot);
-        this.fx.push({ k: "boom", x: u.x, y: u.y + 4, z: u.z, big: 0.6 + u.def.radius / 14 });
+        this.fx.push({ k: "boom", x: u.x, y: u.y + 4, z: u.z, big: 0.6 + u.def.radius / 14, owner: u.owner });
       }
     }
   }

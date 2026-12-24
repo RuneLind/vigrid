@@ -346,6 +346,25 @@ test("the graphs show the last numbers, and those of the moment one points at", 
   cv().onpointerleave!(); expect([when(), numbers()]).toEqual(["now", last]);
 });
 
+test("where both sides have the same, both lines can be seen", async () => {
+  const { s } = setup(), h = await panel(s, [], { ...WATCH, overlay: { viewer: ALL, place: null, showOrders: false, plans: false } }), cv = $("graphs").children[1]!.children[1]!, lines: number[][] = [], dots: number[] = [];
+  let at: number[] = [];
+  cv.getContext = (() => ({ setTransform() {}, beginPath() { at = []; }, moveTo() {}, arc: (_: number, y: number) => dots.push(y), fill() {}, fillText() {}, lineTo: (_: number, y: number) => at.push(y), stroke() { if (at.length > 1) lines.push(at); } })) as never;
+  h.history.times.push(2, 4); h.history.values.forEach((m) => m.forEach((side) => side.push(0, 7)));
+  h.draw();
+  const [a, b] = lines as [number[], number[]];
+  expect(b.map((y, i) => Math.round((y - a[i]!) * 10) / 10)).toEqual([2, 2]); // next to each other, for a line is two pixels thick
+  expect(dots).toEqual([a[1]!, b[1]!]); // each on its own line
+});
+
+test("after the match the panel tells of a unit, but offers no orders that nobody would take", async () => {
+  const { s, b, f } = setup(), h = await panel(s, [b]);
+  expect(h.all().length).toBeGreaterThan(5);
+  s.over = { winner: 1 }; h.draw();
+  expect([$("panel").hidden, $("info").textContent.includes(DEFS.commander.name), h.all().length]).toEqual([false, true, 0]);
+  h.ctl.selection = [f]; h.draw(); expect(h.all().length).toBe(0);
+});
+
 test("both lines of a graph share an axis that ends at a round number", async () => {
   const { s } = setup(), h = await panel(s, [], { ...WATCH, overlay: { viewer: ALL, place: null, showOrders: false, plans: false } }), { roof } = await import("../src/ui/graphs.ts"), cv = $("graphs").children[1]!.children[1]!;
   expect([0, 3, 10, 10.1, 20, 21, 31, 51, 100, 101, 999, 1000, 4229, 88000].map(roof)).toEqual([10, 10, 10, 20, 20, 30, 50, 100, 100, 200, 1000, 1000, 5000, 100000]);
@@ -356,5 +375,5 @@ test("both lines of a graph share an axis that ends at a round number", async ()
   h.history.times.push(50, 100); [[[25, 50], [0, 12.5]], ...[1, 2, 3].map(() => [[0, 0], [0, 0]])].forEach((m, i) => m.forEach((side, p) => h.history.values[i]![p]!.push(...side)));
   h.draw();
   expect(text).toEqual(["0", "50"]);
-  expect(lines).toEqual([{ color: "#3fa9dc", at: [[151, 29], [268, 8]] }, { color: "#ee6234", at: [[151, 49], [268, 39]] }]);
+  expect(lines).toEqual([{ color: "#3fa9dc", at: [[151, 28], [268, 7]] }, { color: "#ee6234", at: [[151, 50], [268, 40]] }]);
 });

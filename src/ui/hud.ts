@@ -259,7 +259,7 @@ export class Hud {
     if (!hint.hidden) hint.textContent = away ? `You see what ${this.names[this.viewer]} sees. Press V to go back and give orders` : ctl.mode ? HINTS[ctl.mode] : p ? `Place ${DEFS[p.def].name}. ${p.def === "mex" ? "It snaps to metal spots." : "Drag for a row."} Shift places more` : "Press the letter of a structure";
     $("panel").hidden = !sel.length;
     if (!sel.length) { this.sig = ""; return; }
-    const one = sel.length === 1 ? sel[0]! : null, mine = sel[0]!.owner === ctl.me, u = one;
+    const one = sel.length === 1 ? sel[0]! : null, mine = sel[0]!.owner === ctl.me && !sim.over, u = one;
     const kinds = new Map<DefId, number>();
     for (const id of DEF_IDS) { const n = sel.filter((s) => s.def.id === id).length; if (n) kinds.set(id, n); } // in a fixed order, so that they do not change places when a unit dies
     const builder = mine ? sel.find((s) => s.def.build && s.def.cls !== "building") : undefined, fac = mine && !builder ? factory(sel) : undefined;
