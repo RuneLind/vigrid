@@ -25,6 +25,8 @@ export interface Unit {
   orders: Order[]; target: number; reload: number; overcharge: number; lastHit: number;
   ax: number; az: number; pass: number;
   hasGoal: boolean; gx: number; gz: number; fx: number; fz: number; stop: number; arrived: boolean;
+  /** where the goal was when it last counted as a new one */
+  fromX: number; fromZ: number;
   wx: number; wz: number; hasWay: boolean; stuck: number; lastD: number;
   /** how far it still is around what is in the way, 0 while the unit heads straight for its goal, or for the last cell of the way */
   way: number; lastWay: number;
@@ -57,6 +59,8 @@ export interface Player {
   id: number; name: string; alive: boolean; incomeMul: number;
   metal: number; energy: number; capM: number; capE: number;
   incM: number; incE: number; useM: number; useE: number; eff: number;
+  /** the part of `incM` that builders get out of wrecks right now, so it ends when those are gone */
+  wreckM: number;
   visible: Uint8Array; radar: Uint8Array; explored: Uint8Array;
   ghosts: Map<number, Ghost>; news: News[]; count: number;
   stats: { built: number; lost: number; killed: number; metalMade: number; metalKilled: number };
@@ -117,6 +121,8 @@ export class Sim {
   private head = new Int32Array(GW * GW);
   private next = new Int32Array(1024);
   private spotTaken = new Map<string, number>();
+  /** the one that stands in each ring of units that follow each other */
+  private anchors = new Set<Unit>();
 
   constructor(readonly seed: number, players: { name: string; incomeMul?: number }[]) {
     this.map = generateMap(seed);
@@ -125,7 +131,7 @@ export class Sim {
     players.forEach((p, i) => {
       this.players.push({
         id: i, name: p.name, alive: true, incomeMul: p.incomeMul ?? 1,
-        metal: 900, energy: 1000, capM: 1000, capE: 1000, incM: 0, incE: 0, useM: 0, useE: 0, eff: 1,
+        metal: 900, energy: 1000, capM: 1000, capE: 1000, incM: 0, incE: 0, useM: 0, useE: 0, eff: 1, wreckM: 0,
         visible: new Uint8Array(COLS * COLS), radar: new Uint8Array(COLS * COLS), explored: new Uint8Array(COLS * COLS),
         ghosts: new Map(), news: [], count: 0,
         stats: { built: 0, lost: 0, killed: 0, metalMade: 0, metalKilled: 0 },
@@ -187,7 +193,7 @@ export class Sim {
       px: x, pz: z, py: y, pheading: 0, pturret: 0,
       hp: def.hp * Math.max(0.05, progress), progress, dead: false,
       orders: [], target: 0, reload: 0, overcharge: 0, lastHit: -999, ax: x, az: z, pass: 0,
-      hasGoal: false, gx: 0, gz: 0, fx: 0, fz: 0, stop: 0, arrived: false, wx: 0, wz: 0, hasWay: false, stuck: 0, lastD: 1e9, way: 0, lastWay: 0,
+      hasGoal: false, gx: 0, gz: 0, fx: 0, fz: 0, stop: 0, arrived: false, fromX: 0, fromZ: 0, wx: 0, wz: 0, hasWay: false, stuck: 0, lastD: 1e9, way: 0, lastWay: 0,
       job: null, queue: [], repeat: false, making: null, rally: null, cells: null, spot: null,
     };
     this.units.push(u);
@@ -409,6 +415,7 @@ export class Sim {
     this.nav.beginTick();
     this.rebuildGrid();
     for (const u of this.units) { u.px = u.x; u.pz = u.z; u.py = u.y; u.pheading = u.heading; u.pturret = u.turret; }
+    this.findRings();
     for (const u of this.units) {
       if (u.dead || u.progress < 1) continue;
       if (u.def.cls === "building") { if (u.def.build) this.stepFactory(u); }
@@ -475,7 +482,7 @@ export class Sim {
   }
 
   private stepEconomy(p: Player): void {
-    let incM = 0, incE = 0, capM = 0, capE = 0, useM = 0, useE = 0;
+    let incM = 0, incE = 0, wreckM = 0, capM = 0, capE = 0, useM = 0, useE = 0;
     p.count = 0;
     const jobs: { work: number; metal: number; energy: number; add: (f: number) => void }[] = [];
     const work = (power: number, d: UnitDef, add: (f: number) => void) => {
@@ -498,7 +505,7 @@ export class Sim {
         const j = u.job, pw = d.build!.power;
         if (j.kind === "reclaim") {
           const w = this.wrecks.get(j.id);
-          if (w) { const got = Math.min(w.metal, pw * 2.5 * TICK); w.metal -= got; incM += got / TICK; if (w.metal <= 0) this.wrecks.delete(w.id); }
+          if (w) { const got = Math.min(w.metal, pw * 2.5 * TICK); w.metal -= got; incM += got / TICK; wreckM += got / TICK; if (w.metal <= 0) this.wrecks.delete(w.id); }
         } else {
           const v = this.get(j.id);
           if (!v) continue;
@@ -519,7 +526,7 @@ export class Sim {
     p.metal = Math.min(capM, Math.max(0, p.metal - wantM * eff));
     p.energy = Math.min(capE, Math.max(0, p.energy - wantE * eff));
     p.stats.metalMade += incM * TICK;
-    Object.assign(p, { capM, capE, incM, incE, useM: wantM / TICK, useE: useE + wantE / TICK, eff });
+    Object.assign(p, { capM, capE, incM, wreckM, incE, useM: wantM / TICK, useE: useE + wantE / TICK, eff });
 
     for (const u of [...this.units]) {
       if (u.dead || u.owner !== p.id) continue;
@@ -566,8 +573,29 @@ export class Sim {
     if (!u.orders.length) this.rest(u);
   }
   private go(u: Unit, x: number, z: number, stop: number, fx = x, fz = z): void {
-    if (!u.hasGoal || dist(u.gx - x, u.gz - z) > 6) { u.arrived = false; u.hasWay = false; u.stuck = 0; u.lastD = 1e9; }
+    // measured from where the goal last counted as new, not from the last tick: something that walks gets only a little ahead in one, and whoever follows it is neither stuck nor there
+    if (!u.hasGoal || dist(u.fromX - x, u.fromZ - z) > 6) { u.arrived = false; u.hasWay = false; u.stuck = 0; u.lastD = 1e9; u.fromX = x; u.fromZ = z; }
     u.hasGoal = true; u.gx = x; u.gz = z; u.fx = fx; u.fz = fz; u.stop = stop;
+  }
+
+  /** Whom a unit goes after for as long as both live. */
+  private leader(u: Unit): Unit | undefined { const o = u.orders[0]; return o?.t === "guard" || o?.t === "repair" ? this.get(o.target) : undefined; }
+  /** In a ring everybody ahead walks, so nobody would ever get there. One of each ring stands and the others gather around it: one that needs repair, so that its builder gets to it, or else the oldest. */
+  private findRings(): void {
+    this.anchors.clear();
+    const from = new Map<Unit, Unit>(); // each unit looked at, and where that walk along the orders began
+    for (const u of this.units) {
+      let v: Unit | undefined = u, w: Unit | undefined;
+      while (v && !from.has(v) && (w = this.leader(v))) { from.set(v, u); v = w; }
+      if (!v || from.get(v) !== u) continue;
+      const ring = [v];
+      for (w = this.leader(v)!; w !== v; w = this.leader(w)!) ring.push(w);
+      this.anchors.add(ring.reduce((a, b) => (+(b.hp < b.def.hp - 1) - +(a.hp < a.def.hp - 1) || a.id - b.id) > 0 ? b : a));
+    }
+  }
+  private follow(u: Unit, v: Unit, stop: number): void {
+    if (!this.anchors.has(u)) this.go(u, v.x, v.z, stop);
+    else if (u.hasGoal) this.rest(u);
   }
 
   private think(u: Unit): void {
@@ -620,14 +648,14 @@ export class Sim {
         if (u.def.build && this.assist(u, v)) return;
         const e = u.def.weapon ? this.get(u.target) : undefined;
         if (e && u.def.cls === "ground" && gap(v, e) < 260) return this.engage(u, e);
-        if (dist(u.x - v.x, u.z - v.z) > REACH.guard(v.def.radius)) this.go(u, v.x, v.z, v.def.radius + 34);
+        if (dist(u.x - v.x, u.z - v.z) > REACH.guard(v.def.radius)) this.follow(u, v, v.def.radius + 34);
         else u.hasGoal = false;
         return;
       }
       case "repair": {
         const v = this.get(o.target);
         if (!v || !u.def.build) return this.done(u);
-        if (!this.assist(u, v)) { if (v.def.build) { if (dist(u.x - v.x, u.z - v.z) > REACH.help(u, v.def.radius)) this.go(u, v.x, v.z, u.def.build.range * 0.8 + v.def.radius); else u.hasGoal = false; } else this.done(u); }
+        if (!this.assist(u, v)) { if (v.def.build) { if (dist(u.x - v.x, u.z - v.z) > REACH.help(u, v.def.radius)) this.follow(u, v, u.def.build.range * 0.8 + v.def.radius); else u.hasGoal = false; } else this.done(u); }
         return;
       }
       case "reclaim": {
@@ -679,8 +707,10 @@ export class Sim {
     const need = this.need(v);
     if (!need) return false;
     const { kind, on } = need;
-    if (dist(u.x - on.x, u.z - on.z) > REACH.help(u, on.def.radius)) this.go(u, on.x, on.z, u.def.build!.range * 0.85 + on.def.radius * 0.7);
-    else { u.hasGoal = false; u.job = { kind, id: on.id }; }
+    if (dist(u.x - on.x, u.z - on.z) > REACH.help(u, on.def.radius)) {
+      const stop = u.def.build!.range * 0.85 + on.def.radius * 0.7;
+      if (on === v) this.follow(u, v, stop); else this.go(u, on.x, on.z, stop);
+    } else { u.hasGoal = false; u.job = { kind, id: on.id }; }
     return true;
   }
   /** What a builder finds to do at a unit of its own side: on the unit itself, or on what that one is building. */

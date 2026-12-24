@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { fight, read, verdict } from "../scripts/fights.ts";
+import { fight, read, uneven, verdict } from "../scripts/fights.ts";
 import type { DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 
@@ -78,6 +78,21 @@ describe("the whole script", () => {
       const { said, jobs, ...end } = await start(["heavy_tank:tank", "--maps", "7-7"], { says: JSON.stringify({ won, lost, even: 0, skipped: 0 }), ends: 0 });
       expect([end, jobs.length, jobs[0], said.length, said[0]]).toEqual([{ error: "", code }, 5, ["--one", "heavy_tank:tank", "2800", "7", "7"], 1, expect.stringContaining(`${won * 5}-${lost * 5}, `)]);
     }
+  });
+
+  test("it says so when one army is clearly dearer", async () => {
+    // 2860 against 2800, 3520 against 3500, 7040 against 7000
+    expect(uneven("tank:heavy_tank", [2800, 3500, 7000])).toBe("");
+    expect(uneven("raider:heavy_tank+artillery", [2800, 3500, 7000])).toBe(". Not of equal price: 3500 against 3940 at 3500");
+    expect(uneven("heavy_tank+artillery:raider", [2800, 3500, 7000])).toBe(". Not of equal price: 3940 against 3500 at 3500");
+    // 5% is not yet shown, and it is counted from the cheaper one: 5620 is 5.05% more than 5350, but 5350 only 4.8% less than 5620
+    expect(uneven("heavy_tank:artillery+sniper", [2800])).toBe("");
+    expect(uneven("artillery+tank:flak+sniper", [5600])).toBe(". Not of equal price: 5620 against 5350 at 5600");
+    expect(uneven("flak+sniper:artillery+tank", [5600])).toBe(". Not of equal price: 5350 against 5620 at 5600");
+    expect(uneven("tank+sniper:tank+artillery", [2800, 3500, 4200])).toBe(". Not of equal price: 2880 against 2700 at 2800, 3320 against 3600 at 3500");
+    const says = JSON.stringify({ won: 2, lost: 0, even: 0, skipped: 0 });
+    expect((await start(["raider:heavy_tank+artillery", "3500"], { says, ends: 0 })).said[0]).toEndWith("Not of equal price: 3500 against 3940 at 3500");
+    expect((await start(["heavy_tank:tank", "3500"], { says, ends: 0 })).said[0]).toEndWith("No room on 0 of 40 maps");
   });
 
   test("so does a process that stops, whatever it has said", async () => {
