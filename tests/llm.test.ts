@@ -90,7 +90,7 @@ describe("report", () => {
     for (const id of ["land_factory_2", "heavy_tank", "sniper"]) expect(a).toContain(`- ${id}: `);
     expect(a).toContain("only as much as your storage has room for"); // what a cancelled upgrade gives back
     expect(a).toContain('A finished mex becomes a mex_2 with {"do":"produce","who":"#31","what":"mex_2"}.');
-    expect(a).toContain("an extractor goes on mining"); expect(a).not.toContain("mex makes:"); expect(a).not.toContain("mex_2 makes:");
+    expect(a).toContain("an extractor goes on mining"); expect(a).toContain("An extractor upgrade costs 275 M and earns it back in about 92 seconds."); expect(a).not.toContain("mex makes:"); expect(a).not.toContain("mex_2 makes:");
   });
 });
 

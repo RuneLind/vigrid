@@ -4,14 +4,16 @@ import { Rng } from "../sim/rng.ts";
 
 export type Level = "easy" | "normal" | "hard";
 
-/** `help`: ticks a builder helps a factory before it looks for something better to do. Much less, and solar arrays and towers eat up the army. `upgrade`, `air`: metal per second that is enough to upgrade a land factory, and to go for aircraft. What comes from wrecks counts only for aircraft after an upgrade. */
-const LEVELS: Record<Level, { every: number; engineers: number; wave: number; income: number; help: number; upgrade: number; air: number }> = {
-  easy: { every: 40, engineers: 3, wave: 1.5, income: 0.75, help: 600, upgrade: 28, air: 22 },
-  normal: { every: 10, engineers: 9, wave: 1, income: 1, help: 600, upgrade: 28, air: 40 },
-  hard: { every: 5, engineers: 12, wave: 1, income: 1.35, help: 2400, upgrade: 28, air: 40 },
+/** `help`: ticks a builder helps a factory before it looks for something better to do. Much less, and solar arrays and towers eat up the army. `upgrade`, `deepen`, `air`: metal per second that is enough to upgrade a land factory, to upgrade extractors, and to go for aircraft. What comes from wrecks counts only for aircraft after an upgrade. At normal, 20, 25 and 30 for `deepen` won 57%, 58% and 54% on maps 1-420. */
+const LEVELS: Record<Level, { every: number; engineers: number; wave: number; income: number; help: number; upgrade: number; deepen: number; air: number }> = {
+  easy: { every: 40, engineers: 3, wave: 1.5, income: 0.75, help: 600, upgrade: 28, deepen: 25, air: 22 },
+  normal: { every: 10, engineers: 9, wave: 1, income: 1, help: 600, upgrade: 28, deepen: 25, air: 40 },
+  hard: { every: 5, engineers: 12, wave: 1, income: 1.35, help: 2400, upgrade: 28, deepen: 25, air: 40 },
 };
 /** Fighting units it wants before a factory stands still for an upgrade, how near to a land factory an enemy stops one, how many dots on the radar are an army, and how many builders help at most. */
 const UPGRADE = { army: 7, near: 400, dots: 3, crew: 3 };
+/** The least share of full speed the building runs at when it starts to upgrade an extractor, and how near an armed enemy stops that. */
+const DEEPEN = { eff: 0.85, near: 330 };
 /** How near a Berserk has to be for a gun of the attack to follow it. */
 const FOLLOW = 300;
 export const levelIncome = (l: Level) => LEVELS[l].income;
@@ -64,6 +66,7 @@ export class SkirmishAI {
     this.crew(ready);
     this.build(mine, ready, n, foes);
     this.produce(ready, n, foes);
+    this.deepen(ready, foes);
     this.crew(ready); // an upgrade ordered or called off just now
     this.fight(ready, foes);
   }
@@ -106,7 +109,7 @@ export class SkirmishAI {
       if (boss && mex < 5 && spot()) continue;
       if (poor && factories >= 1) { this.help(b, ready); continue; }
       // guard the outermost extractor that has no tower
-      const outer = mine.filter((u) => u.def.id === "mex" && d2(u, this.home) > 260 && !mine.some((t) => t.def.id === "laser_tower" && d2(t, u) < 130));
+      const outer = mine.filter((u) => wasOnce(u.def, "mex") && d2(u, this.home) > 260 && !mine.some((t) => t.def.id === "laser_tower" && d2(t, u) < 130));
       if (!boss && outer.length && p.metal > 160 && this.rng.next() < 0.5) {
         const m = outer[this.rng.int(outer.length)]!;
         if (order("laser_tower", m.x + (WORLD / 2 - m.x) * 0.05, m.z + (WORLD / 2 - m.z) * 0.05)) continue;
@@ -132,7 +135,8 @@ export class SkirmishAI {
     const wreck = [...sim.wrecks.values()].filter((w) => sim.sees(me, { owner: -1, x: w.x, z: w.z }) && d2(w, b) < 300).sort((a, c) => d2(a, b) - d2(c, b))[0];
     if (wreck) { sim.issue(me, { c: "order", units: [b.id], order: { t: "reclaim", target: wreck.id } }); return; }
     const room = (f: Unit) => f.id !== this.upgrading || this.at(f.id, ready).filter((u) => u !== b).length < UPGRADE.crew;
-    const f = ready.filter((u) => u.making && room(u)).sort((a, c) => d2(a, b) - d2(c, b))[0];
+    // an extractor upgrades itself alone, so that the builders go to the factories
+    const f = ready.filter((u) => u.making && u.def.build && room(u)).sort((a, c) => d2(a, b) - d2(c, b))[0];
     if (!f || sim.players[me]!.eff <= 0.7) return;
     this.assist(b, f);
   }
@@ -164,6 +168,14 @@ export class SkirmishAI {
     if (busy && danger && land.length === 1 && busy.making!.progress < 0.5) sim.issue(me, { c: "produce", factory: busy.id, def: "land_factory_2", count: -1 });
     if (busy || danger || lasting(p) <= LEVELS[this.level].upgrade || this.army(ready).filter((u) => u.def.cls === "ground").length < UPGRADE.army) return;
     return land.find((u) => u.def.id === "land_factory" && !u.making && !u.queue.length);
+  }
+
+  /** One extractor at a time is upgraded, the one nearest home first, and none with an armed enemy close by. */
+  private deepen(ready: Unit[], foes: Unit[]): void {
+    const { sim, me } = this, p = sim.players[me]!;
+    if (lasting(p) < LEVELS[this.level].deepen || p.eff <= DEEPEN.eff || ready.some((u) => onOrder(u, "mex_2"))) return;
+    const m = ready.filter((u) => u.def.id === "mex" && !foes.some((f) => f.def.weapon && d2(f, u) < DEEPEN.near)).sort((a, b) => d2(a, this.home) - d2(b, this.home))[0];
+    if (m) sim.issue(me, { c: "produce", factory: m.id, def: "mex_2", count: 1 });
   }
 
   private army(ready: Unit[]): Unit[] { return ready.filter((u) => u.def.weapon && u.def.cls !== "building" && u.def.id !== "commander" && u.def.id !== "scout"); }
