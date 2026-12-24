@@ -1,5 +1,5 @@
 import { WORLD, wasOnce, type DefId } from "../sim/defs.ts";
-import { onOrder, type Player, type Sim, type Unit } from "../sim/sim.ts";
+import { onOrder, type Ghost, type Player, type Sim, type Unit } from "../sim/sim.ts";
 import { Rng } from "../sim/rng.ts";
 
 export type Level = "easy" | "normal" | "hard";
@@ -12,7 +12,7 @@ const LEVELS: Record<Level, { every: number; engineers: number; wave: number; in
 };
 /** Fighting units it wants before a factory stands still for an upgrade, how near to a land factory an enemy stops one, how many dots on the radar are an army, and how many builders help at most. */
 const UPGRADE = { army: 7, near: 400, dots: 3, crew: 3 };
-/** The least share of full speed the building runs at when it starts to upgrade an extractor, and how near an armed enemy stops that. */
+/** The least share of full speed the building runs at when it starts to upgrade an extractor, and how near danger stops that. */
 const DEEPEN = { eff: 0.85, near: 330 };
 /** How near a Berserk has to be for a gun of the attack to follow it. */
 const FOLLOW = 300;
@@ -157,24 +157,31 @@ export class SkirmishAI {
     this.sim.issue(this.me, { c: "order", units: [b.id], order: { t: "repair", target: f.id } });
   }
 
+  /**
+   * Is there something this near to one of these buildings that can hurt it? What it sees, or remembers as a building, counts if it can.
+   * Any other dot on the radar can be anything: one or two may be a scout or a Hugin, and could hold an upgrade up for a whole match, but three or more are taken for an army.
+   * `old`: buildings to count even if nothing detects them now.
+   */
+  private danger(at: Unit[], near: number, foes: Unit[], old: Ghost[] = []): boolean {
+    const { sim, me } = this, { ghosts } = sim.players[me]!, close = (f: { x: number; z: number }) => at.some((u) => d2(u, f) < near);
+    const known = foes.filter(close).map((f) => (sim.sees(me, f) ? f.def : ghosts.get(f.id)?.def));
+    return [...known, ...old.filter(close).map((g) => g.def)].some((d) => d?.weapon && d.weapon.hits !== "air" && d.id !== "scout") || known.filter((d) => !d).length >= UPGRADE.dots;
+  }
+
   /** One land factory at a time is upgraded, once there is an army, wherever it is, and with nobody near. If it is the only one and somebody comes early on, the army matters more. */
   private upgrade(ready: Unit[], foes: Unit[]): Unit | undefined {
     const { sim, me } = this, p = sim.players[me]!, land = ready.filter((u) => wasOnce(u.def, "land_factory")), busy = land.find((u) => u.making?.def === "land_factory_2");
-    const near = foes.filter((f) => land.some((u) => d2(u, f) < UPGRADE.near));
-    // What it sees, or remembers as a building, counts if it can hurt a factory. Any other dot on the radar can be anything:
-    // one or two may be a scout or a Hugin, and could hold the upgrade up for a whole match, but three or more are taken for an army.
-    const known = near.map((f) => (sim.sees(me, f) ? f.def : p.ghosts.get(f.id)?.def));
-    const danger = known.some((d) => d?.weapon && d.weapon.hits !== "air" && d.id !== "scout") || known.filter((d) => !d).length >= UPGRADE.dots;
+    const danger = this.danger(land, UPGRADE.near, foes);
     if (busy && danger && land.length === 1 && busy.making!.progress < 0.5) sim.issue(me, { c: "produce", factory: busy.id, def: "land_factory_2", count: -1 });
     if (busy || danger || lasting(p) <= LEVELS[this.level].upgrade || this.army(ready).filter((u) => u.def.cls === "ground").length < UPGRADE.army) return;
     return land.find((u) => u.def.id === "land_factory" && !u.making && !u.queue.length);
   }
 
-  /** One extractor at a time is upgraded, the one nearest home first, and none with an armed enemy close by. */
+  /** One extractor at a time is upgraded, the one nearest home first, and none with danger close by. */
   private deepen(ready: Unit[], foes: Unit[]): void {
-    const { sim, me } = this, p = sim.players[me]!;
+    const { sim, me } = this, p = sim.players[me]!, old = [...p.ghosts.values()];
     if (lasting(p) < LEVELS[this.level].deepen || p.eff <= DEEPEN.eff || ready.some((u) => onOrder(u, "mex_2"))) return;
-    const m = ready.filter((u) => u.def.id === "mex" && !foes.some((f) => f.def.weapon && d2(f, u) < DEEPEN.near)).sort((a, b) => d2(a, this.home) - d2(b, this.home))[0];
+    const m = ready.filter((u) => u.def.id === "mex" && !this.danger([u], DEEPEN.near, foes, old)).sort((a, b) => d2(a, this.home) - d2(b, this.home))[0];
     if (m) sim.issue(me, { c: "produce", factory: m.id, def: "mex_2", count: 1 });
   }
 

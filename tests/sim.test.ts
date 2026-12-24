@@ -1183,6 +1183,33 @@ describe("the script's upgrades", () => {
     expect([foe("tank"), foe("engineer")]).toEqual(["010", "100"]);
   });
 
+  /** The first extractor the script orders an upgrade for, with these enemies where only the nearest is close enough to them. `now`: how much it knows of them. */
+  const beside = (now: "seen" | "radar" | "remembered", ...ids: DefId[]) => {
+    const t = mines(), far = (m: Unit, p: { x: number; z: number }) => Math.hypot(m.x - p.x, m.z - p.z), at: { x: number; z: number }[] = [];
+    t.s["updateFog"]();
+    for (let x = 10; x < WORLD; x += 10) for (let z = 10; z < WORLD; z += 10) if (far(t.near, { x, z }) < 315 && far(t.mid, { x, z }) > 345 && far(t.far, { x, z }) > 345 && !t.s.sees(0, { owner: 1, x, z })) at.push({ x, z });
+    const { x, z } = at.sort((a, c) => far(t.b, a) - far(t.b, c))[0]!, us = ids.map((id, i) => t.s.spawn(id, 1, x + i, z, 1)), spy = now === "radar" ? undefined : t.s.spawn("scout", 0, x + 20, z, 1);
+    if (now === "radar") t.s.spawn("radar", 0, t.b.x, t.b.z, 1);
+    t.s["updateFog"]();
+    if (now === "remembered") { t.s["hurt"](spy!, 1e9, 1); t.s.units = t.s.units.filter((u) => u !== spy); t.s["updateFog"](); }
+    for (const u of us) expect([t.s.sees(0, u), t.s.detects(0, u)]).toEqual([now === "seen", now !== "remembered"]);
+    return { "100": "nearest", "010": "next" }[t.look()];
+  };
+
+  test("beside an extractor one or two dots on the radar stop no upgrade, whatever they are, and three do", () => {
+    expect((["tank", "jotun", "engineer", "scout", "fighter"] as const).map((id) => [id, beside("radar", id), beside("radar", id, id), beside("radar", id, id, id)])).toEqual((["tank", "jotun", "engineer", "scout", "fighter"] as const).map((id) => [id, "nearest", "nearest", "next"]));
+  });
+
+  test("an armed building it remembers stops the upgrade of an extractor beside it, also when nothing detects it now", () => {
+    expect((["bastion", "laser_tower", "aa_tower", "solar"] as const).map((id) => [id, beside("remembered", id)])).toEqual([["bastion", "next"], ["laser_tower", "next"], ["aa_tower", "nearest"], ["solar", "nearest"]]);
+  });
+
+  test("only what can hurt an extractor stops its upgrade: nothing that just hits aircraft, and no scout", () => {
+    const stops = (...ids: DefId[]) => ids.filter((id) => beside("seen", id) === "next");
+    expect(stops("fighter", "flak", "aa_tower", "scout", "engineer")).toEqual([]);
+    expect(stops("raider", "tank", "bomber", "bastion", "commander")).toEqual(["raider", "tank", "bomber", "bastion", "commander"]);
+  });
+
   test("a deep extractor counts as one: for how many builders it wants, and it gets a tower as far out", () => {
     for (const def of ["mex", "mex_2"] as const) {
       const t = crewed("normal", 0, 0), put = (n: number) => { for (let i = 0; i < n; i++) t.s.spawn(def, 0, t.b.x, t.b.z, 1); };
