@@ -2,6 +2,7 @@ import { CELL, DEFS, type DefId } from "../sim/defs.ts";
 import { Nav } from "../sim/nav.ts";
 import type { Order, Sim, Unit } from "../sim/sim.ts";
 import type { Overlay, Scene3D } from "../render/scene.ts";
+import { ALL, BOTH } from "../render/sight.ts";
 import type { SoundId } from "../audio/mix.ts";
 import { readWheel, type WheelPrefs } from "./wheel.ts";
 
@@ -16,6 +17,10 @@ export class Controls {
   readonly overlay: Overlay;
   mode: Mode | null = null;
   buildKeys = false;
+  /** are the graphs on show, where one may see them? */
+  graphs: boolean;
+  /** does fog lie where neither side sees, while both are on show? */
+  fog = false;
   mx = innerWidth / 2; my = innerHeight / 2;
   box: { x0: number; y0: number; x1: number; y1: number } | null = null;
   /** the line being drawn with the right button, whether or not it will be used */
@@ -32,6 +37,7 @@ export class Controls {
 
   /** @param side the side the human plays, or -1 for one who only watches */
   constructor(private sim: Sim, private scene: Scene3D, private canvas: HTMLCanvasElement, readonly side: number, private prefs: WheelPrefs, private hooks: Hooks) {
+    this.graphs = side < 0;
     this.overlay = { viewer: side, selected: new Set(), hover: 0, place: null, line: null, showOrders: false, plans: false, next: [] };
     const o = { signal: this.off.signal }, np = { signal: this.off.signal, passive: false };
     canvas.addEventListener("wheel", (e) => this.wheel(e), np);
@@ -52,10 +58,15 @@ export class Controls {
   get me(): number { return this.overlay.plans ? -1 : this.side; }
   /** The side whose money, news and alarms are on show, or -1 */
   get eyes(): number { const v = this.overlay.viewer; return v >= 0 ? v : this.me; }
-  /** Whose eyes one can look through. -1 = everything, for who has no side to play, and for all after the match */
-  get views(): number[] { const sides = this.sim.players.map((_, i) => i); return this.side < 0 || this.sim.over ? [-1, ...sides] : sides; }
+  /** May one see both sides, and how each of them does? Who has no side to play may, and after the match all may. */
+  get open(): boolean { return this.side < 0 || !!this.sim.over; }
+  /** Whose eyes one can look through. -1 = both sides, with or without fog */
+  get views(): number[] { const sides = this.sim.players.map((_, i) => i); return this.open ? [-1, ...sides] : sides; }
+  /** Both sides on show, with the fog or without it. Only the fog changes: what is selected stays, and so do the tracks on the ground. */
+  setFog(on: boolean): void { this.fog = on; if (this.overlay.viewer < 0) this.overlay.viewer = on ? BOTH : ALL; }
   look(viewer: number): void {
     const o = this.overlay;
+    if (viewer < 0) viewer = this.fog ? BOTH : ALL;
     if (viewer === o.viewer) return;
     this.cancel();
     this.down = this.box = this.stroke = null;
@@ -84,6 +95,7 @@ export class Controls {
     if (k.has("-")) this.scene.cam.zoom(Math.exp(dt * 2.4), this.mx, this.my);
     for (const id of this.overlay.selected) if (!this.sim.get(id)) this.overlay.selected.delete(id);
     if (this.buildKeys && !this.selection.some((u) => u.def.build && u.def.cls !== "building")) this.cancel(); // the last builder died
+    if (this.sim.over && (this.mode || this.overlay.place || this.buildKeys)) this.cancel(); // nobody takes orders any more
     const over = this.down ? null : this.unitAt(this.mx, this.my);
     this.overlay.hover = over?.id ?? 0;
     if (this.overlay.place) this.preview();
@@ -341,7 +353,11 @@ export class Controls {
     if (k === "l") return this.hooks.speed(1);
     const sel = this.selection.filter((u) => u.owner === this.me);
     const slot = GRID_KEYS.indexOf(k), builder = sel.find((u) => u.def.build && u.def.cls !== "building"), fac = sel.find((u) => u.def.build && u.def.cls === "building");
-    if (k === "v" && !(builder && (this.buildKeys || this.overlay.place))) { const all = this.views; return this.look(all[(all.indexOf(this.overlay.viewer) + 1) % all.length]!); }
+    if (k === "v" && !(builder && (this.buildKeys || this.overlay.place))) { const all = this.views; return this.look(all[(all.indexOf(Math.max(-1, this.overlay.viewer)) + 1) % all.length]!); }
+    if (this.open && !e.ctrlKey && !e.altKey) { // Ctrl+T and Ctrl+O are the browser's
+      if (k === "o" && this.overlay.viewer < 0) return this.setFog(!this.fog);
+      if (k === "t") { this.graphs = !this.graphs; return; }
+    }
     if (this.me < 0) return;
     if (slot >= 0 && builder && this.buildKeys) { const d = builder.def.build!.options[slot]; if (d) this.startPlace(d); return; }
     if (slot >= 0 && fac && !builder) { const d = fac.def.build!.options[slot]; if (d) { this.queueUnit(d, e.shiftKey ? 5 : 1); return; } }

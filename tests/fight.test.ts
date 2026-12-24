@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { Matrix4 } from "three";
+import { listen } from "../src/audio/mix.ts";
 import { showFight } from "../src/render/fight.ts";
 import { Beams, Particles } from "../src/render/fx.ts";
 import { Guns } from "../src/render/guns.ts";
-import { inSight, partInSight } from "../src/render/sight.ts";
+import { ALL, BOTH, explored, inSight, lookers, partInSight } from "../src/render/sight.ts";
 import { Traces } from "../src/render/traces.ts";
 import { DEFS } from "../src/sim/defs.ts";
 import { Sim, type Fx } from "../src/sim/sim.ts";
@@ -57,6 +58,41 @@ describe("what a player sees of a fight", () => {
       if (seen) expect(boom.shown[0]!.at).toEqual([x, y(x) + 70, 700, 3, y(x)]); // with the height of the land
       expect(show(viewer, { k: "boom", x, y: 0, z: 700, big: 1.5 }).shake).toBe(0);
       for (const owner of [0, 1]) expect([name, owner, show(viewer, { k: "done", owner, x, z: 700, def: "tank" }).kinds]).toEqual([name, owner, seen || owner === 0 ? "add" : ""]);
+    }
+  });
+
+  test("with both sides on show an explosion is seen if either side sees it, and without the fog always", () => {
+    const { show, sim } = stage(), boom = (viewer: number, x: number) => show(viewer, { k: "boom", x, y: 60, z: 700, big: 1 }).kinds !== "", grids = (k: "visible" | "explored") => sim.players[1]![k].forEach((_, i, v) => { v[i] = i % 128 >= 72 ? 1 : 0; });
+    grids("visible"); grids("explored"); sim.players[0]!.explored.set(sim.players[0]!.visible);
+    const places = [WEST, 1100, 1200]; // seen by the first side, by neither and by the second
+    expect([0, 1, BOTH, ALL].map((v) => places.map((x) => boom(v, x)))).toEqual([[true, false, false], [false, false, true], [true, false, true], [true, true, true]]);
+    expect([0, 1, BOTH, ALL].map((v) => places.map((x) => explored(sim, v, x, 700)))).toEqual([[true, false, false], [false, false, true], [true, false, true], [true, true, true]]);
+    expect([0, 1, BOTH, ALL].map((v) => lookers(sim, v).map((p) => p.id))).toEqual([[0], [1], [0, 1], []]);
+    // what a side does itself it sees, also where it is dark
+    expect([inSight(sim, BOTH, 1100, 700), inSight(sim, BOTH, 1100, 700, 1)]).toEqual([false, true]);
+    expect(partInSight(sim, BOTH, [1060, 60, 700], [1100, 60, 700], 1)).toEqual([[1060, 60, 700], [1100, 60, 700]]);
+    // what is not seen is not heard
+    const heard = (viewer: number, x: number) => { sim.fx = [{ k: "boom", x, y: 60, z: 700, big: 1 }]; const cues = listen(sim, viewer, { x, z: 700, dist: 200, wide: 400 }, () => 0.5); sim.fx = []; return cues.length > 0; };
+    expect([0, 1, BOTH, ALL].map((v) => places.map((x) => heard(v, x)))).toEqual([[true, false, false], [false, false, true], [true, false, true], [true, true, true]]);
+  });
+
+  test("the end of a unit is seen and heard by its own side, also when nobody else saw the place and the fog has closed over it", () => {
+    for (let phase = 0; phase < 4; phase++) for (const viewer of [ALL, BOTH, 1, 0]) {
+      const { sim, show } = stage(), u = sim.spawn("mex", 1, 1024, 1024, 1);
+      for (let i = 0; i < 8 + phase; i++) sim.step();
+      sim.fx.length = 0; sim["hurt"](u, 1e6, 0); sim.step();
+      expect(sim.players.some((_, p) => sim.sees(p, { owner: -1, x: u.x, z: u.z }))).toBe(sim.tick % 4 !== 0); // dark once the fog is worked out anew
+      const heard = listen(sim, viewer, { x: u.x, z: u.z, dist: 200, wide: 400 }, () => 0.5).length > 0;
+      expect([phase, viewer, heard, show(viewer).kinds]).toEqual([phase, viewer, viewer !== 0, viewer === 0 ? "" : "boom scorch"]);
+    }
+  });
+
+  test("when a commander falls, one who looks at both sides sees all go up that its side had", () => {
+    for (let phase = 0; phase < 4; phase++) {
+      const { sim, show } = stage(), c = sim.commander(1)!; sim.spawn("mex", 1, 1024, 1024, 1);
+      for (let i = 0; i < 8 + phase; i++) sim.step();
+      sim.fx.length = 0; sim["hurt"](c, 1e6, 0); sim.step();
+      expect([phase, show(BOTH).shown.filter((s) => s.k === "boom").length]).toEqual([phase, 3]); // the commander in two, and the extractor
     }
   });
 

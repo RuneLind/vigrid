@@ -1,9 +1,18 @@
-import type { Sim, Unit } from "../sim/sim.ts";
+import { Nav } from "../sim/nav.ts";
+import type { Player, Sim, Unit } from "../sim/sim.ts";
 
 type Point = readonly [number, number, number];
 
-/** May this player see or hear something that happens here? A spectator (-1) may. */
-export const inSight = (sim: Sim, viewer: number, x: number, z: number, owner = -1): boolean => viewer < 0 || sim.sees(viewer, { owner, x, z });
+/** Whose eyes one looks through: a side by its number, or one of these. With `ALL` there is no fog. With `BOTH` the fog lies where neither side sees. */
+export const ALL = -1, BOTH = -2;
+/** The sides whose sight counts. None: there is no fog. */
+export const lookers = (sim: Sim, viewer: number): Player[] => (viewer === BOTH ? sim.players : viewer < 0 ? [] : [sim.players[viewer]!]);
+
+/** May one see or hear something that happens here? */
+export const inSight = (sim: Sim, viewer: number, x: number, z: number, owner = -1): boolean => viewer === ALL || (viewer === BOTH ? sim.players.some((p) => sim.sees(p.id, { owner, x, z })) : sim.sees(viewer, { owner, x, z }));
+
+/** Has this place ever been in sight? */
+export const explored = (sim: Sim, viewer: number, x: number, z: number): boolean => viewer === ALL || lookers(sim, viewer).some((p) => p.explored[Nav.cell(x, z)]);
 
 /** Is a factory seen and heard to be building? With next to nothing to pay with, it stands still. */
 export const building = (sim: Sim, u: Unit): boolean => !!u.making && u.def.cls === "building" && sim.players[u.owner]!.eff > 0.02;

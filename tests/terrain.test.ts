@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import * as THREE from "three";
 import type { Kind } from "../src/render/plants.ts";
-import { Terrain } from "../src/render/terrain.ts";
+import { Terrain, shared } from "../src/render/terrain.ts";
 import { WORLD } from "../src/sim/defs.ts";
 import { heightAt } from "../src/sim/map.ts";
 import { Nav } from "../src/sim/nav.ts";
@@ -23,6 +23,16 @@ function land(seed = 7) {
 }
 const near = (o: { x: number; z: number }, v: View, sun: number, lee = sun) => o.x > v.x0 - sun && o.x < v.x1 + lee && o.z > v.z0 - sun && o.z < v.z1 + lee;
 const TREES: Kind[] = ["spruce", "tall", "young", "pine", "birch", "dead"];
+
+test("the fog leaves out what any of the sides on show sees, has seen or has on its radar", () => {
+  const { s, t } = land(), [a, b] = s.players as [typeof s.players[0], typeof s.players[0]], goal = (t as unknown as { fogGoal: Uint8Array }).fogGoal;
+  for (const p of [a, b]) for (const k of ["visible", "explored", "radar"] as const) p[k].fill(0);
+  a.visible[5] = a.explored[5] = a.explored[6] = 1; b.visible[7] = b.explored[7] = b.radar[8] = 1;
+  const fog = (...sides: (typeof a)[]) => { t.setFog(sides); return [shared.uFogOn.value, ...[5, 6, 7, 8, 9].map((i) => [...goal.subarray(i * 4, i * 4 + 3)].map((v) => (v ? 1 : 0)).join(""))]; };
+  expect(fog(a, b)).toEqual([1, "110", "010", "110", "001", "000"]);
+  expect(fog(a)).toEqual([1, "110", "010", "000", "000", "000"]); // nothing of the other side is left
+  expect(fog()[0]).toBe(0);
+});
 
 describe("what grows and lies on the land", () => {
   test("stands on the ground, everywhere but where the match starts and on the metal", () => {

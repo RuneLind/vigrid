@@ -49,7 +49,7 @@
     <button id="slower" title="Slower (J)">−</button><button id="pause" title="Pause (K)">Pause</button><button id="faster" title="Faster (L)">+</button><span id="speed">1×</span>
     <button id="help" title="Controls (?)">Controls</button><button id="quit">Quit</button>
   </nav>
-  <aside id="llms"></aside>
+  <aside id="right"><div id="llms"></div><section id="graphs" aria-label="How each side does" hidden></section></aside>
   <div id="toasts" aria-live="polite"></div>
   <nav id="view" aria-label="Whose eyes you look through"></nav>
   <canvas id="mini" width="400" height="400" aria-label="Minimap"></canvas>
@@ -85,6 +85,8 @@
       <dt>Option + 1–9, then 1–9</dt><dd>set and recall a group</dd>
       <dt>J K L</dt><dd>slower, pause, faster</dd>
       <dt>V</dt><dd>see the match through the other side's eyes</dd>
+      <dt>T</dt><dd>graphs, when you watch or the match is over</dd>
+      <dt>O</dt><dd>fog of war, likewise, with both sides on show</dd>
       <dt>Esc</dt><dd>cancel, deselect</dd>
       <dt>F</dt><dd>full screen, on and off</dd>
     </dl>

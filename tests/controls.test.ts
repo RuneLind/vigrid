@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Scene3D } from "../src/render/scene.ts";
+import { ALL, BOTH } from "../src/render/sight.ts";
 import { CELL, DEFS, type DefId } from "../src/sim/defs.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { MAX_ORDERS, Sim, type Unit } from "../src/sim/sim.ts";
@@ -14,10 +15,10 @@ afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Rec
 
 let last: { dispose(): void } | null = null;
 /** The player's hands on a map seen from straight above, where one pixel is one unit of ground. */
-async function hands(s: Sim, sel: Unit[]) {
+async function hands(s: Sim, sel: Unit[], side = 0) {
   const { Controls } = await import("../src/input/controls.ts"), canvas = target(), heard: string[] = [];
   const cam = { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false }) };
-  const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, 0, {} as never, { speed() {}, pause() {}, help() {}, full: () => heard.push("full"), changed() {}, sound: (id) => heard.push(id) });
+  const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, side, {} as never, { speed() {}, pause() {}, help() {}, full: () => heard.push("full"), changed() {}, sound: (id) => heard.push(id) });
   last?.dispose(); last = c; // or those of the test before would hear the same keys
   c.select(sel.map((u) => u.id));
   const at = (p: { x: number; z: number }, more = {}) => ({ clientX: p.x, clientY: p.z, shiftKey: true, altKey: false, target: canvas, pointerId: 1, ...more });
@@ -534,6 +535,35 @@ describe("through the eyes of the other side", () => {
     const seen: number[] = [];
     for (let i = 0; i < 3; i++) { press("v"); seen.push(h.c.overlay.viewer); }
     expect(seen).toEqual([0, 1, -1]);
+  });
+
+  test("who only watches turns the fog on and off with O, and it is as it was when one comes back to both sides", async () => {
+    const { s, e } = setup(), h = await hands(s, [e], -1), viewer = () => h.c.overlay.viewer, after = (key: string, more = {}) => { press(key, more); return viewer(); };
+    expect([viewer(), h.c.fog, h.c.graphs]).toEqual([ALL, false, true]);
+    expect([after("o"), h.c.fog, h.c.selection, h.c.overlay.plans, h.c.eyes]).toEqual([BOTH, true, [e], false, -1]); // only the fog has changed
+    expect([after("v"), after("o"), h.c.fog, after("v")]).toEqual([0, 0, true, 1]); // a side has its own fog
+    expect([after("v"), after("v"), after("v"), after("v")]).toEqual([BOTH, 0, 1, BOTH]);
+    expect([after("o"), after("v"), after("v"), after("v")]).toEqual([ALL, 0, 1, ALL]);
+    h.c.setFog(true); expect(viewer()).toBe(BOTH);
+    h.c.look(1); h.c.setFog(false); expect(viewer()).toBe(1); h.c.look(-1); expect(viewer()).toBe(ALL);
+    for (const more of [{ ctrlKey: true }, { altKey: true }, { metaKey: true }]) { press("t", more); expect([after("o", more), h.c.graphs]).toEqual([ALL, true]); } // those are the browser's
+    press("t"); expect(h.c.graphs).toBe(false); press("t"); expect(h.c.graphs).toBe(true);
+  });
+
+  test("who plays gets neither the graphs nor both sides before the match is over", async () => {
+    const { s, e } = setup(), h = await hands(s, [e]);
+    press("t"); press("o");
+    expect([h.c.open, h.c.graphs, h.c.fog, h.c.overlay.viewer]).toEqual([false, false, false, 0]);
+    s.over = { winner: 0 }; h.c.look(-1); press("t"); press("o");
+    expect([h.c.open, h.c.graphs, h.c.fog, h.c.overlay.viewer]).toEqual([true, true, true, BOTH]);
+  });
+
+  test("when the match is over no key asks where an order should go, and what one was about to order is dropped", async () => {
+    const { s } = setup(), boss = s.commander(0)!, h = await hands(s, [boss]), busy = () => { h.c.update(0); return [h.c.mode, h.c.buildKeys, h.c.overlay.place?.def ?? null]; }, none = [null, false, null];
+    const keys: [string, ReturnType<typeof busy>][] = [["b", [null, true, null]], ["a", ["attackMove", false, null]], ["p", ["patrol", false, null]], ["g", ["guard", false, null]], ["m", ["move", false, null]], ["r", ["repair", false, null]], ["e", ["reclaim", false, null]], ["d", ["overcharge", false, null]]];
+    for (const [k, on] of keys) { press("Escape"); h.c.select([boss.id]); press(k); expect(busy()).toEqual(on); s.over = { winner: 0 }; expect(busy()).toEqual(none); press(k); expect(busy()).toEqual(none); s.over = null; }
+    h.c.startPlace("mex"); expect(busy()).toEqual([null, false, "mex"]); s.over = { winner: 0 }; expect(busy()).toEqual(none);
+    h.c.select([boss.id]); press("b"); press("q"); expect(busy()).toEqual(none);
   });
 });
 /** A box drawn with one finger. */
