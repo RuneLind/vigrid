@@ -157,6 +157,7 @@ class Match {
     const row = (t: string, f: (p: Sim["players"][number]) => number) => el("tr", {}, el("td", { textContent: t }), ...sim.players.map((p) => el("td", { textContent: Math.round(f(p)).toLocaleString("en") })));
     $("end-stats").replaceChildren(el("tr", {}, el("th"), ...sim.players.map((p) => el("th", { textContent: p.name }))), row("Units and structures built", (p) => p.stats.built), row("Lost", (p) => p.stats.lost), row("Destroyed", (p) => p.stats.killed), row("Metal gathered", (p) => p.stats.metalMade), row("Enemy metal destroyed", (p) => p.stats.metalKilled));
     sound.play(me < 0 || w === me ? "won" : "lost");
+    $<HTMLDialogElement>("controls").close(); // or it would lie under this one, and Esc would close it first
     $<HTMLDialogElement>("end").showModal();
   }
 
@@ -191,8 +192,8 @@ const soundPref = () => { save("prefs", prefs); sound.unlock(); sound.apply(); s
 $<HTMLInputElement>("pref-volume").oninput = (e) => { prefs.volume = Number((e.target as HTMLInputElement).value); soundPref(); };
 $<HTMLInputElement>("pref-mute").onchange = (e) => { prefs.muted = (e.target as HTMLInputElement).checked; soundPref(); };
 addEventListener("pointerdown", () => match && sound.unlock()); // some browsers put sound to sleep by themselves
-// a focused button would swallow Space and letters meant for the match
-$("hud").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button")) (document.activeElement as HTMLElement | null)?.blur(); });
+// a focused button or checkbox would swallow Space and letters meant for the match
+$("hud").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button, input[type=checkbox]")) (document.activeElement as HTMLElement | null)?.blur(); });
 addEventListener("resize", () => match?.resize());
 document.addEventListener("keydown", keepEsc);
 // in a match the controls listen for this key

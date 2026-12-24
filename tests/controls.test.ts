@@ -56,6 +56,13 @@ test("F asks for full screen, except where it is the letter of a structure", asy
   for (const d of Object.values(DEFS)) if (d.build && d.cls === "building") expect(d.build.options.length).toBeLessThan(8); // or F could not queue the eighth unit
 });
 
+test("an army without a builder keeps the order it is about to get", async () => {
+  const { s, e } = setup(), h = await hands(s, [s.spawn("tank", 0, e.x + 30, e.z, 1)]);
+  win.emit("keydown", { key: "a", code: "", target: {}, preventDefault() {} }); h.c.update(0);
+  expect(h.c.mode).toBe("attackMove");
+  h.c.dispose();
+});
+
 test("a builder that dies takes the choice of a structure with it, and F is full screen again", async () => {
   const { s, e } = setup(), h = await hands(s, [e, s.spawn("land_factory", 0, e.x + 60, e.z, 1)]), press = (key: string) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {} });
   press("b"); h.c.update(0);
