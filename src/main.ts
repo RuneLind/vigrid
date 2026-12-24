@@ -2,6 +2,7 @@ import { SkirmishAI, levelIncome, type Level } from "./ai/skirmish.ts";
 import { Sound, type SoundPrefs } from "./audio/audio.ts";
 import { Controls } from "./input/controls.ts";
 import type { WheelPrefs } from "./input/wheel.ts";
+import { GAPS, modelName } from "./llm/choices.ts";
 import { LlmDriver } from "./llm/driver.ts";
 import { Scene3D, TEAM, prepare } from "./render/scene.ts";
 import { TICK } from "./sim/defs.ts";
@@ -26,8 +27,7 @@ const setup: Setup = load("setup", { sides: [side("you"), side("llm")], seed: 7,
 let llm: { provider: string | null; models: string[]; efforts: string[] } = { provider: null, models: [], efforts: [] };
 let match: Match | null = null;
 
-const nice = (m: string) => m.replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2").replace(/^./, (c) => c.toUpperCase());
-const nameOf = (s: Side) => (s.who === "you" ? "You" : s.who === "llm" ? nice(s.model) : `Script AI (${s.level})`);
+const nameOf = (s: Side) => (s.who === "you" ? "You" : s.who === "llm" ? modelName(s.model) : `Script AI (${s.level})`);
 
 // ---------------------------------------------------------------- start screen
 
@@ -47,8 +47,8 @@ function sidesForm(): void {
     if (s.who === "script") kids.push(pick("Strength", s.level, [["easy", "Easy: slow, 75% income"], ["normal", "Normal: fair"], ["hard", "Hard: 135% income"]], (v) => (s.level = v as Level)));
     if (s.who === "llm") {
       kids.push(
-        pick("Model", s.model, llm.models.map((m) => [m, nice(m)]), (v) => (s.model = v)),
-        pick("Reports to it", String(s.gap), [["3", "every 3 seconds"], ["5", "every 5 seconds"], ["10", "every 10 seconds"], ["20", "every 20 seconds"]], (v) => (s.gap = Number(v))),
+        pick("Model", s.model, llm.models.map((m) => [m, modelName(m)]), (v) => (s.model = v)),
+        pick("Reports to it", String(s.gap), GAPS, (v) => (s.gap = Number(v))),
       );
       const t = el("textarea", { value: s.style, maxLength: 500, placeholder: "Optional orders, such as: rush with raiders, or turtle and build a Jotun" }) as HTMLTextAreaElement;
       t.oninput = () => { s.style = t.value; save("setup", setup); };
@@ -109,7 +109,7 @@ class Match {
     const me = s.sides.findIndex((p) => p.who === "you");
     s.sides.forEach((p, i) => {
       if (p.who === "script") this.scripts.push(new SkirmishAI(this.sim, i, p.level));
-      if (p.who === "llm") this.drivers.push(new LlmDriver(this.sim, i, p));
+      if (p.who === "llm") this.drivers.push(new LlmDriver(this.sim, i, { ...p, wait: s.wait }));
     });
     this.scene = new Scene3D(canvas, this.sim);
     this.ctl = new Controls(this.sim, this.scene, canvas, me, prefs, {

@@ -3,10 +3,11 @@ import { buildBrief } from "./brief.ts";
 import { LlmCommander } from "./commander.ts";
 import type { LlmReply } from "./schema.ts";
 
-export interface LlmConfig { model: string; effort: string; style: string; /** game seconds between reports, at least */ gap: number }
+export interface LlmConfig { model: string; effort: string; style: string; /** game seconds between reports, at least */ gap: number; /** the match stands still while the model thinks */ wait: boolean }
 export interface LogLine { kind: "say" | "plan" | "me" | "error"; text: string; at: number }
 
-const MAX_TURNS = 500; // a forgotten tab must not talk to the model all night
+const MAX_TURNS = 1500; // a forgotten tab must not talk to the model all night. At a second per turn this is 25 minutes of match
+const MIN_TICKS_WAITING = 10; // with the clock stopped only the pause moves the match, so it cannot be 0
 
 async function api<T>(path: string, body: unknown): Promise<T> {
   const r = await fetch(`/api/llm/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -54,13 +55,14 @@ export class LlmDriver {
       if (r.plan) this.log.push({ kind: "plan", text: r.plan, at: this.sim.time });
       if (r.say) this.log.push({ kind: "say", text: r.say.slice(0, 300), at: this.sim.time });
       if (this.log.length > 120) this.log.splice(0, 40);
+      return; // the match must move a step, or the next report shows the factories as they were before these orders
     }
     if (!this.busy && this.sim.tick >= this.nextAt && this.turns < MAX_TURNS) void this.ask();
   }
 
   private async ask(): Promise<void> {
     this.busySince = performance.now();
-    this.nextAt = this.sim.tick + this.cfg.gap * 10;
+    this.nextAt = this.sim.tick + Math.max(this.cfg.gap * 10, this.cfg.wait ? MIN_TICKS_WAITING : 0);
     try {
       this.id ??= (await api<{ id: string }>("open", { model: this.cfg.model, effort: this.cfg.effort, system: buildBrief(this.sim, this.side, this.cfg.style) })).id;
       if (this.closed) return void api("close", { id: this.id }).catch(() => {});

@@ -44,6 +44,8 @@ If no side is yours, you start with both sides in sight and no fog. **O**, or "F
 
 Choose "An LLM" for a side, pick a model and how often it gets a report, and optionally tell it how to play. During the match you can talk to it and look at its plans. "Stop the clock" pauses the match while it thinks.
 
+The models are Opus 5.6, Sonnet 5.6, Haiku 5.5, Fable 5.2, Opus 5.5 and Opus 5. With reports "as soon as it has answered" a model gives more orders and uses more tokens. If the clock is stopped too, a second of the match goes by between reports.
+
 The model gets a text report of what its side can see, fog of war included, and answers with a plan and orders as JSON. Those orders go through the same `sim.issue()` as mouse clicks, so it has no powers you lack. A bad order is refused, and the next report tells it why.
 
 The server picks the connection:
@@ -57,8 +59,10 @@ Matches also run without a browser:
 
 ```sh
 bun scripts/llm-match.ts --a claude-opus-5-6 --b hard --seed 7 --minutes 15 -v
-bun scripts/llm-match.ts --a claude-sonnet-5-6 --b claude-haiku-5-5
+bun scripts/llm-match.ts --a claude-sonnet-5-6 --b claude-haiku-5-5 --gap 0
 ```
+
+`--gap` is the least number of game seconds between reports. The other options are at the top of the script.
 
 ## Code
 
