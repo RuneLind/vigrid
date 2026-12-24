@@ -12,6 +12,8 @@ const LEVELS: Record<Level, { every: number; engineers: number; wave: number; in
 };
 /** Fighting units it wants before a factory stands still for an upgrade, how near to a land factory an enemy stops one, and how many builders help. */
 const UPGRADE = { army: 7, near: 400, crew: 3 };
+/** How near a Berserk has to be for a gun of the attack to follow it. */
+const FOLLOW = 300;
 export const levelIncome = (l: Level) => LEVELS[l].income;
 
 const d2 = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -24,6 +26,8 @@ export class SkirmishAI {
   private rng: Rng;
   private attacking = new Set<number>();
   private waveAt: number;
+  /** guns that follow a Berserk */
+  private behind = new Set<number>();
   private aim: { x: number; z: number } | null = null;
   private scoutLeg = 0;
   /** the most enemy Berserks it has seen at a time */
@@ -191,9 +195,16 @@ export class SkirmishAI {
     }
     const wave = army.filter((u) => this.attacking.has(u.id));
     if (!wave.length) return;
-    // Berserks are the slowest: the long-range guns stay behind them, or they would meet the enemy first
-    const berserks = wave.filter((u) => u.def.id === "heavy_tank"), guns = berserks.length ? wave.filter((u) => u.def.id === "artillery" || u.def.id === "sniper") : [], front = wave.filter((u) => !guns.includes(u));
-    for (const u of guns) if (u.orders[0]?.t !== "guard") sim.issue(me, { c: "order", units: [u.id], order: { t: "guard", target: berserks.sort((a, b) => d2(a, u) - d2(b, u))[0]!.id } });
+    // Berserks are the slowest: the long-range guns stay behind them, or they would meet the enemy first.
+    // Only behind one close by, and not while they shoot: one that joins at home calls nobody back from the front.
+    for (const u of wave) if (u.def.id === "artillery" || u.def.id === "sniper") {
+      const o = u.orders[0];
+      if (o?.t === "guard" && sim.get(o.target)) continue;
+      const lead = u.target ? undefined : wave.filter((b) => b.def.id === "heavy_tank" && d2(b, u) < FOLLOW).sort((a, b) => d2(a, u) - d2(b, u))[0];
+      if (lead) { this.behind.add(u.id); sim.issue(me, { c: "order", units: [u.id], order: { t: "guard", target: lead.id } }); }
+      else if (this.behind.delete(u.id) && this.aim) sim.issue(me, { c: "order", units: [u.id], order: { t: "attackMove", x: this.aim.x, z: this.aim.z } }); // it lost the one it followed
+    }
+    const front = wave.filter((u) => !this.behind.has(u.id));
     const idle = front.filter((u) => !u.orders.length && !u.target);
     if (this.aim && idle.length < front.length * 0.6) return;
     const lead = front[0]!, ghosts = [...sim.players[me]!.ghosts.values()].sort((a, b) => d2(a, lead) - d2(b, lead));

@@ -25,6 +25,8 @@ export interface Unit {
   orders: Order[]; target: number; reload: number; overcharge: number; lastHit: number;
   ax: number; az: number; pass: number;
   hasGoal: boolean; gx: number; gz: number; fx: number; fz: number; stop: number; arrived: boolean;
+  /** where the goal was when it last counted as a new one */
+  fromX: number; fromZ: number;
   wx: number; wz: number; hasWay: boolean; stuck: number; lastD: number;
   /** how far it still is around what is in the way, 0 while the unit heads straight for its goal, or for the last cell of the way */
   way: number; lastWay: number;
@@ -187,7 +189,7 @@ export class Sim {
       px: x, pz: z, py: y, pheading: 0, pturret: 0,
       hp: def.hp * Math.max(0.05, progress), progress, dead: false,
       orders: [], target: 0, reload: 0, overcharge: 0, lastHit: -999, ax: x, az: z, pass: 0,
-      hasGoal: false, gx: 0, gz: 0, fx: 0, fz: 0, stop: 0, arrived: false, wx: 0, wz: 0, hasWay: false, stuck: 0, lastD: 1e9, way: 0, lastWay: 0,
+      hasGoal: false, gx: 0, gz: 0, fx: 0, fz: 0, stop: 0, arrived: false, fromX: 0, fromZ: 0, wx: 0, wz: 0, hasWay: false, stuck: 0, lastD: 1e9, way: 0, lastWay: 0,
       job: null, queue: [], repeat: false, making: null, rally: null, cells: null, spot: null,
     };
     this.units.push(u);
@@ -566,7 +568,8 @@ export class Sim {
     if (!u.orders.length) this.rest(u);
   }
   private go(u: Unit, x: number, z: number, stop: number, fx = x, fz = z): void {
-    if (!u.hasGoal || dist(u.gx - x, u.gz - z) > 6) { u.arrived = false; u.hasWay = false; u.stuck = 0; u.lastD = 1e9; }
+    // measured over many ticks: something that walks gets less than this ahead in one, and whoever follows it is neither stuck nor there
+    if (!u.hasGoal || dist(u.fromX - x, u.fromZ - z) > 6) { u.arrived = false; u.hasWay = false; u.stuck = 0; u.lastD = 1e9; u.fromX = x; u.fromZ = z; }
     u.hasGoal = true; u.gx = x; u.gz = z; u.fx = fx; u.fz = fz; u.stop = stop;
   }
 

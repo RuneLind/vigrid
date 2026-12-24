@@ -547,6 +547,26 @@ describe("the way around", () => {
   });
 });
 
+describe("following something that moves", () => {
+  test("whoever follows stays with it all the way, also when it is hardly faster", () => {
+    const lost: string[] = [];
+    // follower, order, the one ahead, whose it is, how far ahead, and the most it may get ahead
+    for (const [id, t, on, owner, ahead, most] of [["artillery", "guard", "heavy_tank", 0, 80, 150], ["engineer", "repair", "engineer", 0, 130, 180], ["artillery", "attack", "heavy_tank", 1, 340, 400]] as const) for (const seed of [2, 7, 9, 12]) {
+      const s = duel(seed), [a, b] = s.map.starts as [{ x: number; z: number }, { x: number; z: number }], L = Math.hypot(b.x - a.x, b.z - a.z);
+      const put = (who: DefId, o: number, f: number) => { const q = free(s, a.x + ((b.x - a.x) * f) / L, a.z + ((b.z - a.z) * f) / L); return s.spawn(who, o, q.x, q.z, 1); };
+      const u = put(id, 0, 150), v = put(on, owner, 150 + ahead), gap = () => Math.hypot(u.x - v.x, u.z - v.z);
+      s.detects = () => true;
+      s["fire"] = () => {};
+      expect(s.issue(owner, { c: "order", units: [v.id], order: { t: "move", ...b } })).toBeNull();
+      expect(s.issue(0, { c: "order", units: [u.id], order: { t, target: v.id } })).toBeNull();
+      let widest = 0;
+      for (let i = 0; i < 400; i++) { s.step(); widest = Math.max(widest, gap()); }
+      if (widest >= most) lost.push(`${id} ${t} map ${seed}: ${Math.round(widest)}`);
+    }
+    expect(lost).toEqual([]);
+  });
+});
+
 describe("the script's builders", () => {
   test("a builder that helps a factory gets other work in time", () => {
     const s = duel(), b = boss(s), ai = new SkirmishAI(s, 0, "normal"), at = s.findPlacement("land_factory", b.x + 90, b.z)!, f = s.spawn("land_factory", 0, at.x, at.z, 1), rich = () => Object.assign(s.players[0]!, { metal: 900, energy: 900 });
@@ -667,6 +687,38 @@ describe("the script's upgrades", () => {
       t.ai.tick();
       expect([lead, a.orders[0]!.t]).toEqual([lead, "attackMove"]);
       for (const v of [u, g]) expect(v.orders[0]).toMatchObject(lead === "tank" ? { t: "attackMove" } : { t: "guard", target: a.id });
+    }
+  });
+
+  test("a Berserk that joins the attack at home calls no gun back from the front", () => {
+    const t = base(0), foe = t.s.map.starts[1]!, L = Math.hypot(foe.x - t.b.x, foe.z - t.b.z), at = (f: number) => t.put("artillery", 0, ((foe.x - t.b.x) * f) / L, ((foe.z - t.b.z) * f) / L);
+    const out = at(1000), busy = at(200), prey = t.put("tank", 1, 0, 60);
+    for (const g of [out, busy]) { t.ai["attacking"].add(g.id); t.s.issue(0, { c: "order", units: [g.id], order: { t: "attackMove", ...foe } }); }
+    t.ai["aim"] = foe;
+    busy.target = prey.id;
+    const lead = t.put("heavy_tank"), near = t.put("artillery", 0, 30);
+    for (let i = 0; i < 4; i++) t.put("tank", 0, -40);
+    t.ai["fight"](t.s.units.filter((u) => u.owner === 0), []);
+    expect(t.ai["attacking"].has(lead.id)).toBe(true);
+    expect([out, busy, near].map((g) => g.orders[0]!.t)).toEqual(["attackMove", "attackMove", "guard"]);
+    busy.target = 0; // it is done there, and the Berserk is close by
+    t.ai["fight"](t.s.units.filter((u) => u.owner === 0), []);
+    expect([out, busy, near].map((g) => g.orders[0]!.t)).toEqual(["attackMove", "guard", "guard"]);
+  });
+
+  test("when the last Berserk of an attack dies, its guns go on with the others", () => {
+    for (const others of [4, 0]) for (const late of [1, 0]) {
+      const t = base(0), lead = t.put("heavy_tank"), guns = [t.put("sniper", 0, 20), t.put("artillery", 0, 40)], tanks = Array.from({ length: others }, () => t.put("tank", 0, -40));
+      const step = () => { t.ai.tick(); t.s.step(); };
+      for (let i = 0; i < 50; i++) step();
+      expect(guns.map((g) => g.orders[0])).toEqual(guns.map(() => ({ t: "guard", target: lead.id })));
+      t.s["hurt"](lead, 1e9, 1);
+      if (late) t.s.step(); // the guns know it is dead before the script does
+      expect(guns.map((g) => g.orders.length)).toEqual(guns.map(() => 1 - late));
+      while (t.s.tick % 10) t.s.step();
+      t.ai.tick();
+      for (const g of [...guns, ...tanks]) expect([others, late, g.def.id, g.orders[0]?.t]).toEqual([others, late, g.def.id, "attackMove"]);
+      for (const g of guns) expect(g.orders[0]).toMatchObject({ x: t.ai["aim"]!.x, z: t.ai["aim"]!.z });
     }
   });
 
