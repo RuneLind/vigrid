@@ -7,7 +7,7 @@ import { Scene3D, TEAM, prepare } from "./render/scene.ts";
 import { TICK } from "./sim/defs.ts";
 import { generateMap } from "./sim/map.ts";
 import { Sim } from "./sim/sim.ts";
-import { toggleFull } from "./ui/full.ts";
+import { keepEsc, toggleFull } from "./ui/full.ts";
 import { $, Hud, drawMap, el, mmss } from "./ui/hud.ts";
 
 type Who = "you" | "script" | "llm";
@@ -194,8 +194,9 @@ addEventListener("pointerdown", () => match && sound.unlock()); // some browsers
 // a focused button would swallow Space and letters meant for the match
 $("hud").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button")) (document.activeElement as HTMLElement | null)?.blur(); });
 addEventListener("resize", () => match?.resize());
+document.addEventListener("keydown", keepEsc);
 // in a match the controls listen for this key
-document.addEventListener("keydown", (e) => { if (!match && e.key.toLowerCase() === "f" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest?.("input, textarea, select")) void toggleFull(); });
+document.addEventListener("keydown", (e) => { if (!match && e.key.toLowerCase() === "f" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest?.("input:not([type=checkbox]), textarea, select")) void toggleFull(); });
 addEventListener("pagehide", () => match?.stop());
 
 try { llm = await (await fetch("/api/llm")).json(); } catch { /* opened without the server: script AI still works */ }

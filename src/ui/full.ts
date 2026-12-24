@@ -10,3 +10,10 @@ export async function toggleFull(): Promise<void> {
     await keyboard?.lock(["Escape"]);
   } catch { /* the browser or the player said no */ }
 }
+
+/** Safari leaves full screen on every Esc that the page does not stop. A stopped Esc closes no dialog, so this does. */
+export function keepEsc(e: KeyboardEvent): void {
+  if (e.key !== "Escape" || !document.fullscreenElement) return;
+  e.preventDefault();
+  if (!e.repeat) document.querySelector<HTMLDialogElement>("dialog[open]")?.close();
+}

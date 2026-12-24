@@ -56,6 +56,17 @@ test("F asks for full screen, except where it is the letter of a structure", asy
   for (const d of Object.values(DEFS)) if (d.build && d.cls === "building") expect(d.build.options.length).toBeLessThan(8); // or F could not queue the eighth unit
 });
 
+test("a builder that dies takes the choice of a structure with it, and F is full screen again", async () => {
+  const { s, e } = setup(), h = await hands(s, [e, s.spawn("land_factory", 0, e.x + 60, e.z, 1)]), press = (key: string) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {} });
+  press("b"); h.c.update(0);
+  expect(h.c.buildKeys).toBe(true);
+  e.dead = true; s.step(); h.c.update(0); h.heard();
+  expect([h.c.selection.map((u) => u.def.id), h.c.buildKeys]).toEqual([["land_factory"], false]);
+  press("f");
+  expect(h.heard()).toEqual(["full"]);
+  h.c.dispose();
+});
+
 describe("a line drawn with two fingers", () => {
   test("previews the order that letting go will give", async () => {
     const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e, b]), solar = s.spawn("solar", 0, b.x - 150, b.z, 1), path = [0, 1, 2, 3, 4].map((i) => ({ x: b.x + 60 + i * 20, z: b.z + 120 }));

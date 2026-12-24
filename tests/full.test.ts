@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { toggleFull } from "../src/ui/full.ts";
+import { keepEsc, toggleFull } from "../src/ui/full.ts";
 
 const real = { document: globalThis.document, navigator: globalThis.navigator };
 afterEach(() => { for (const [k, value] of Object.entries(real)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true }); }); // other test files share this process
@@ -36,4 +36,13 @@ test("a no from the browser is not an error", async () => {
   const b = browser({ lock: no });
   await toggleFull();
   expect(b.document.fullscreenElement).toBe(b.document.documentElement);
+});
+
+test("Esc in full screen is the page's, and still closes a dialog", () => {
+  const { document } = browser(), did: string[] = [];
+  Object.assign(document, { querySelector: (q: string) => { expect(q).toBe("dialog[open]"); return { close: () => did.push("close") }; } });
+  const press = (key: string, repeat = false) => { keepEsc({ key, repeat, preventDefault: () => did.push("stop") } as unknown as KeyboardEvent); return did.splice(0); };
+  expect(press("Escape")).toEqual([]); // the browser closes the dialog by itself
+  document.fullscreenElement = document.documentElement;
+  expect([press("Escape"), press("Escape", true), press("a")]).toEqual([["stop", "close"], ["stop"], []]);
 });

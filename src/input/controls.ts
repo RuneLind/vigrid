@@ -67,6 +67,7 @@ export class Controls {
     if (k.has("+") || k.has("=")) this.scene.cam.zoom(Math.exp(-dt * 2.4), this.mx, this.my);
     if (k.has("-")) this.scene.cam.zoom(Math.exp(dt * 2.4), this.mx, this.my);
     for (const id of this.overlay.selected) if (!this.sim.get(id)) this.overlay.selected.delete(id);
+    if (this.buildKeys && !this.selection.some((u) => u.def.build && u.def.cls !== "building")) this.cancel(); // the builder died
     const over = this.down ? null : this.unitAt(this.mx, this.my);
     this.overlay.hover = over?.id ?? 0;
     if (this.overlay.place) this.preview();
@@ -313,7 +314,7 @@ export class Controls {
       return;
     }
     if (k === " ") { e.preventDefault(); this.scene.cam.toggleOverview(this.mx, this.my); return; }
-    if (k === "Escape") { e.preventDefault(); if (this.mode || this.overlay.place || this.buildKeys) this.cancel(); else this.select([]); return; }
+    if (k === "Escape") { if (this.mode || this.overlay.place || this.buildKeys) this.cancel(); else this.select([]); return; }
     if (k === "?") return this.hooks.help();
     if (k === "f" && !this.buildKeys && !e.ctrlKey && !e.altKey) return this.hooks.full(); // Ctrl+F is the browser's
     if (k === "j") return this.hooks.speed(-1);
