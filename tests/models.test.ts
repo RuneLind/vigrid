@@ -29,6 +29,13 @@ describe("models", () => {
     }
   });
 
+  test("a finished upgrade has on it all that was built on the old building", () => {
+    for (const id of ids.filter((id) => DEFS[id].from)) for (const q of [0, 1, 2, 3]) {
+      const { body, extra } = model(id), at = (g: BufferGeometry) => corners(g, q).map((i) => ["position", "normal"].flatMap((k) => [0, 1, 2].map((c) => g.getAttribute(k).getComponent(i, c).toFixed(3))).join()), whole = new Set(at(body)), added = at(extra!);
+      expect([id, q, added.length > 100, added.filter((c) => !whole.has(c)).length]).toEqual([id, q, true, 0]);
+    }
+  });
+
   test("no side of a model is inside out, in any version", () => {
     for (const id of ids) for (const [part, f] of [["body", plans[id].body], ["turret", plans[id].turret], ...Object.entries(plans[id].legs?.parts ?? {})] as [string, ((k: Kit) => void) | undefined][]) {
       if (f) expect([id, part, levels(f, 3).map((k) => measure(k).wrong)]).toEqual([id, part, [0, 0, 0, 0]]);

@@ -13,7 +13,7 @@ import { ICON_BLIP, ICON_SPOT, ICON_WRECK, Sprites, iconIndex, iconSize } from "
 import type { Level } from "./kit.ts";
 import type { Part } from "./legs.ts";
 import { WRECKED, unitMaterial } from "./material.ts";
-import { model, shape, solid, type PartName } from "./models.ts";
+import { model, seam, shape, solid, type PartName } from "./models.ts";
 import { KINDS, growth } from "./plants.ts";
 import { Routes, type Plan } from "./routes.ts";
 import { building, explored, inSight, lookers, partInSight } from "./sight.ts";
@@ -373,8 +373,8 @@ export class Scene3D {
     } else if (d.cls === "air") o.rotation.set(0, h, -Math.max(-0.7, Math.min(0.7, lerpA(0, u.heading - u.pheading, 1) * 3.2)), "YXZ");
     else o.rotation.set(0, d.cls === "building" ? 0 : h, 0);
     o.updateMatrix();
-    const flash = Math.max(0, 1 - (sim.tick + alpha - u.lastHit) / 1.6), p = u.progress >= 1 ? 1 : u.progress;
-    this.part(d.id, "body")!.put(o.matrix, col, p, flash, d.cls === "ground" ? -this.traces.roll(u, x, z, h) : -this.clock(u), solid(d.id, "body", p), y);
+    const flash = Math.max(0, 1 - (sim.tick + alpha - u.lastHit) / 1.6), p = u.progress >= 1 ? 1 : u.progress, up = u.making && DEFS[u.making.def].from ? u.making.progress : 0;
+    this.part(d.id, "body")!.put(o.matrix, col, p + up, flash, d.cls === "ground" ? -this.traces.roll(u, x, z, h) : -this.clock(u), solid(d.id, "body", p), y);
     if (legs) this.drawLegs(u, d, o.matrix, alpha, y, col, p, flash);
     else if (d.cls !== "air") this.contact(d, o.matrix);
     if (d.cls === "ground" && this.cam.dist < 620) this.traces.dust(u, x, y, z, h);
@@ -389,14 +389,16 @@ export class Scene3D {
     }
     if (u.making && d.cls === "building") {
       const md = DEFS[u.making.def], pr = Math.min(0.999, u.making.progress);
-      o.position.set(x, y + 5, z + 6); o.rotation.set(0, 0, 0); o.updateMatrix();
-      this.part(md.id, "body")!.put(o.matrix, col, pr, 0, 0, solid(md.id, "body", pr));
+      // what an upgrade adds rises on the factory itself. Anything else stands on its floor
+      if (md.from) this.part(md.id, "extra")!.put(o.matrix, col, pr, flash, 0, solid(md.id, "extra", pr), y);
+      else { o.position.set(x, y + 5, z + 6); o.rotation.set(0, 0, 0); o.updateMatrix(); this.part(md.id, "body")!.put(o.matrix, col, pr, 0, 0, solid(md.id, "body", pr)); }
       if (model(md.id).legs) this.drawLegs(null, md, o.matrix, alpha, y + 5, col, pr, 0);
       const mt = this.part(md.id, "turret");
       if (mt) { this.m2.makeTranslation(0, model(md.id).ty ?? 0, 0).premultiply(o.matrix); mt.put(this.m2, col, pr, 0, 0, solid(md.id, "turret", pr)); }
       if (building(this.sim, u) && this.cam.dist < 700) for (const s of [-1, 1]) {
         const a = this.time * 3 + s;
-        this.beams.put(x + s * d.radius * 0.6, y + 20, z + Math.sin(a) * 16, x + Math.sin(a * 1.7) * md.radius * 0.6, y + 6 + pr * md.height, z + 6 + Math.cos(a * 1.3) * md.radius * 0.6, 0.5, NANO, 0.55);
+        const [tx, ty, tz] = md.from ? seam(md.id, pr, s * (18 + Math.sin(a * 0.7) * 14), Math.sin(a * 0.4) * 34) : [Math.sin(a * 1.7) * md.radius * 0.6, 6 + pr * md.height, 6 + Math.cos(a * 1.3) * md.radius * 0.6];
+        this.beams.put(x + s * d.radius * 0.6, y + 20, z + Math.sin(a) * 16, x + tx, y + ty, z + tz, 0.5, NANO, 0.55);
       }
     }
     if (u.hp < d.hp * 0.45 && p >= 1 && Math.random() < 0.09 && this.cam.dist < 900) this.fx.add(x, y + d.height * 0.7, z, (Math.random() - 0.5) * 4, 9, (Math.random() - 0.5) * 4, 1.4, d.radius * 0.3, d.radius * 0.9, -1, 0.04, 0.04, 0.045, 0);

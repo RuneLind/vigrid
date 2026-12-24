@@ -1,5 +1,5 @@
 import { DEFS, type DefId } from "../sim/defs.ts";
-import type { Command, Sim, Unit } from "../sim/sim.ts";
+import { onOrder, type Command, type Sim, type Unit } from "../sim/sim.ts";
 import { parsePlace, sectorCenter, sectorOf } from "./places.ts";
 import type { LlmOrder, LlmReply } from "./schema.ts";
 
@@ -163,6 +163,7 @@ export class LlmCommander {
       case "build": {
         const def = tidyDef(o.what);
         if (!isDef(def) || DEFS[def].cls !== "building") return `no structure called "${o.what}"`;
+        if (DEFS[def].from) return `${def} is an upgrade: tell a ${DEFS[def].from} to produce it`;
         const near = at(), us = this.who(o.who).filter((u) => u.def.build && u.def.cls !== "building");
         const ids = need(us), sector = sectorCenter(o.where ?? ""), spot = def === "mex" ? sim.spotAt(near.x, near.z, 24) : undefined;
         if (spot && sim.spotOwner(spot.id) === me) return `${spot.id} already has your extractor`;
@@ -185,9 +186,21 @@ export class LlmCommander {
       case "produce": case "cancel": {
         const def = tidyDef(o.what);
         if (!isDef(def)) return `no unit called "${o.what}"`;
-        const fs = this.who(o.who).filter((u) => u.def.cls === "building" && u.def.build), pick = fs.length ? fs : this.mine().filter((u) => u.progress >= 1 && u.def.cls === "building" && u.def.build?.options.includes(def)).slice(0, 1);
+        // ids are the only ones meant, also those that cannot be used. A digit in a name is no id
+        const ids = [...new Set((o.who?.match(/(?<=#)\d+|\b\d+\b/g) ?? []).map(Number))], able = this.mine().filter((u) => u.progress >= 1 && u.def.cls === "building" && u.def.build?.options.includes(def));
+        // an upgrade goes to a factory that does not have it on order, and is called off at one that has
+        const right = DEFS[def].from ? able.filter((f) => onOrder(f, def) === (o.do === "cancel")) : able, pick = ids.length ? ids : (right.length ? right : able).slice(0, 1).map((f) => f.id);
         if (!pick.length) return `no finished factory that makes ${def}`;
-        for (const f of pick) { const e = send({ c: "produce", factory: f.id, def, count: o.do === "cancel" ? -n : n }); if (e) return e; }
+        const took: string[] = [], refused = new Map<string, string[]>(); // why, and who said so
+        for (const id of pick) {
+          const f = sim.get(id), soon = f?.owner === me && f.progress < 1 && f.def.build?.options.includes(def); // the sim would fill its queue
+          const e = soon ? "still being built" : send({ c: "produce", factory: id, def, count: o.do === "cancel" ? -n : n });
+          if (!e) took.push(`#${id}`); else refused.set(e, [...(refused.get(e) ?? []), `#${id}`]);
+        }
+        if (!refused.size) return null;
+        const why = [...refused].map(([e, ids]) => `refused by ${ids.join(", ")}: ${e}`).join(", ");
+        if (!took.length) return why;
+        this.problems.push(`${label(o)}: taken by ${took.join(", ")}, ${why}`);
         return null;
       }
       case "repeat": { for (const id of need(this.who(o.who))) { const e = send({ c: "repeat", factory: id, on: !/off|false/i.test(o.what ?? "on") }); if (e) return e; } return null; }

@@ -1,7 +1,7 @@
 import { DEF_IDS, DEFS, WORLD, type DefId } from "../sim/defs.ts";
 import { heightAt, type GameMap } from "../sim/map.ts";
 import type { Sim, Unit } from "../sim/sim.ts";
-import { GRID_KEYS, type Controls, type Mode } from "../input/controls.ts";
+import { GRID_KEYS, factories, factoryMenu, type Choice, type Controls, type Mode } from "../input/controls.ts";
 import type { LlmDriver } from "../llm/driver.ts";
 import { LETTERS, SECTOR } from "../llm/places.ts";
 import { iconUrl } from "../render/icons.ts";
@@ -46,8 +46,6 @@ const CMDS: { mode: Mode | "stop"; key: string; label: string; ok: (us: Unit[]) 
   { mode: "reclaim", key: "E", label: "Reclaim", ok: (us) => us.some((u) => u.def.build) },
   { mode: "overcharge", key: "D", label: "Overcharge", ok: (us) => us.some((u) => u.def.id === "commander") },
 ];
-/** The factory whose queue the panel shows. */
-const factory = (sel: Unit[]) => sel.find((s) => s.def.build && s.def.cls === "building" && s.progress >= 1);
 const HINTS: Record<Mode, string> = {
   attackMove: "Click where to attack", patrol: "Click patrol points, Shift for several", guard: "Click a friendly unit to guard", repair: "Click a friendly unit, site or factory",
   reclaim: "Click a wreck to turn it into metal", overcharge: "Click an enemy near the commander (500 energy)", move: "Click where to go",
@@ -260,25 +258,27 @@ export class Hud {
     $("panel").hidden = !sel.length;
     if (!sel.length) { this.sig = ""; return; }
     const one = sel.length === 1 ? sel[0]! : null, mine = sel[0]!.owner === ctl.me && !sim.over, u = one;
+    // of what lies out of sight the player knows no more than he remembers
+    const sees = (s: Unit) => this.viewer < 0 || sim.sees(this.viewer, s), type = (s: Unit) => (!sees(s) && sim.players[this.viewer]!.ghosts.get(s.id)?.def) || s.def, seen = !u || sees(u);
     const kinds = new Map<DefId, number>();
-    for (const id of DEF_IDS) { const n = sel.filter((s) => s.def.id === id).length; if (n) kinds.set(id, n); } // in a fixed order, so that they do not change places when a unit dies
-    const builder = mine ? sel.find((s) => s.def.build && s.def.cls !== "building") : undefined, fac = mine && !builder ? factory(sel) : undefined;
-    const maker = builder ?? fac, pl = mine ? sim.players[ctl.me]! : null;
-    const q = (id: DefId) => sel.reduce((n, f) => n + f.queue.reduce((m, e) => m + (e.def === id ? e.n : 0), 0) + (f.making?.def === id ? 1 : 0), 0);
+    for (const id of DEF_IDS) { const n = sel.filter((s) => type(s).id === id).length; if (n) kinds.set(id, n); } // in a fixed order, so that they do not change places when a unit dies
+    const own = sim.over ? [] : sel.filter((s) => s.owner === ctl.me), builder = own.find((s) => s.def.build && s.def.cls !== "building"), menu = builder ? null : factoryMenu(own, ctl.me);
+    const fac = menu?.maker, options: Choice[] = menu?.choices ?? builder?.def.build!.options.map((def, i) => ({ def, key: GRID_KEYS[i]! })) ?? [], pl = own.length ? sim.players[ctl.me]! : null, makers = factories(own, ctl.me);
+    const q = (id: DefId) => makers.reduce((n, f) => n + f.queue.reduce((m, e) => m + (e.def === id ? e.n : 0), 0) + (f.making?.def === id ? 1 : 0), 0);
     const next = u && !mine && (this.viewer < 0 || u.owner === this.viewer) ? DEF_IDS.map((id) => [u.queue.reduce((n, e) => n + (e.def === id ? e.n : 0), 0), DEFS[id].name] as const).filter(([n]) => n).map(([n, name]) => `${n} ${name}`).join(", ") : "";
-    const live = u ? `${Math.ceil(u.hp)}/${u.def.hp}/${Math.round(u.progress * 100)}/${u.orders[0]?.t ?? ""}${u.orders.length}/${u.making ? Math.round(u.making.progress * 100) : ""}` : "";
-    const sig = [[...kinds].join(), live, next, ctl.mode, p?.def, ctl.buildKeys, maker?.id, fac?.repeat, maker?.def.build!.options.map((d) => `${fac ? q(d) : ""}${pl && pl.metal < DEFS[d].metal * 0.25 ? "p" : ""}`).join()].join("|");
+    const live = !seen ? "unseen" : u ? `${Math.ceil(u.hp)}/${u.def.hp}/${Math.round(u.progress * 100)}/${u.orders[0]?.t ?? ""}${u.orders.length}/${u.making ? Math.round(u.making.progress * 100) : ""}` : "";
+    const sig = [[...kinds].join(), live, next, ctl.mode, p?.def, ctl.buildKeys, (builder ?? fac)?.id, fac?.repeat, options.map(({ def: d }) => `${fac ? q(d) : ""}${pl && pl.metal < DEFS[d].metal * 0.25 ? "p" : ""}`).join()].join("|");
     if (sig === this.sig) return;
     this.sig = sig;
 
     const color = TEAM[sel[0]!.owner]!;
     if (u) {
-      const now = u.progress < 1 ? `Under construction, ${Math.round(u.progress * 100)}%` : u.making ? `Building ${DEFS[u.making.def].name}, ${Math.round(u.making.progress * 100)}%${next && `, then ${next}`}` : u.orders.length ? { move: "Moving", attackMove: "Attacking", patrol: "On patrol", attack: "Attacking", guard: "Guarding", repair: "Repairing or assisting", overcharge: "Overcharging", reclaim: "Reclaiming", build: "Building" }[u.orders[0]!.t] + (u.orders.length > 1 ? `, ${u.orders.length - 1} more queued` : "") : u.owner === ctl.eyes && u.def.build ? "Idle" : "";
-      const [, , hp, does] = this.fill("info", `one ${u.def.id}`, () => [el("h3", { textContent: u.def.name }), el("p", { textContent: u.def.role }), el("p"), el("p")]);
-      hp!.textContent = `${Math.ceil(u.hp)} of ${u.def.hp} hit points`;
+      const d = type(u), now = !seen ? "" : u.progress < 1 ? `Under construction, ${Math.round(u.progress * 100)}%` : u.making ? `${DEFS[u.making.def].from ? "Becoming a" : "Building"} ${DEFS[u.making.def].name}, ${Math.round(u.making.progress * 100)}%${next && `, then ${next}`}` : u.orders.length ? { move: "Moving", attackMove: "Attacking", patrol: "On patrol", attack: "Attacking", guard: "Guarding", repair: "Repairing or assisting", overcharge: "Overcharging", reclaim: "Reclaiming", build: "Building" }[u.orders[0]!.t] + (u.orders.length > 1 ? `, ${u.orders.length - 1} more queued` : "") : u.owner === ctl.eyes && u.def.build ? "Idle" : "";
+      const [, , hp, does] = this.fill("info", `one ${d.id}`, () => [el("h3", { textContent: d.name }), el("p", { textContent: d.role }), el("p"), el("p")]);
+      hp!.textContent = seen ? `${Math.ceil(u.hp)} of ${u.def.hp} hit points` : "Out of sight";
       does!.textContent = now;
     } else {
-      const [title, chips] = this.fill("info", `${[...kinds.keys()].join()} ${color}`, () => [el("h3"), el("div", { className: "chips" }, ...[...kinds.keys()].map((id) => el("button", { title: `Only ${DEFS[id].name}`, onclick: () => ctl.select(ctl.selection.filter((s) => s.def.id === id).map((s) => s.id)) }, el("img", { src: iconUrl(id, color), alt: DEFS[id].name }), el("span"))))]);
+      const [title, chips] = this.fill("info", `${[...kinds.keys()].join()} ${color}`, () => [el("h3"), el("div", { className: "chips" }, ...[...kinds.keys()].map((id) => el("button", { title: `Only ${DEFS[id].name}`, onclick: () => ctl.select(ctl.selection.filter((s) => type(s).id === id).map((s) => s.id)) }, el("img", { src: iconUrl(id, color), alt: DEFS[id].name }), el("span"))))]);
       title!.textContent = `${sel.length} selected`;
       [...kinds.values()].forEach((n, i) => { chips!.children[i]!.lastElementChild!.textContent = String(n); });
     }
@@ -287,19 +287,18 @@ export class Hud {
     const buttons = this.fill("cmds", cmds.map((c) => c.mode).join(), () => cmds.map((c) => el("button", { onclick: () => (c.mode === "stop" ? ctl.stop() : ctl.setMode(c.mode)) }, el("kbd", { textContent: c.key }), c.label)));
     cmds.forEach((c, i) => buttons[i]!.classList.toggle("on", ctl.mode === c.mode));
 
-    const options = maker?.def.build!.options ?? [];
-    const items = this.fill("build", options.join(), () => [
-      ...options.map((id, i) => {
+    const items = this.fill("build", options.map((c) => c.def + c.key).join(), () => [
+      ...options.map(({ def: id, key }) => {
         const d = DEFS[id];
         return el("button", {
-          title: `${d.name}: ${d.role}\n${d.metal} metal, ${d.energy} energy, ${d.hp} hit points${d.weapon ? `, range ${d.weapon.range}` : ""}${fac ? "\nClick to add, Shift for five, two-finger click to remove" : ""}`,
+          title: `${d.from ? "Upgrade to " : ""}${d.name}: ${d.role}\n${d.metal} metal, ${d.energy} energy, ${d.hp} hit points${d.weapon ? `, range ${d.weapon.range}` : ""}${d.from ? "\nThe factory makes nothing meanwhile. Two-finger click to cancel and get back what it has cost, as far as there is room for it" : fac ? "\nClick to add, Shift for five, two-finger click to remove" : ""}`,
           onclick: (e: MouseEvent) => (fac ? ctl.queueUnit(id, e.shiftKey ? 5 : 1) : ctl.startPlace(id)),
           oncontextmenu: (e: MouseEvent) => { e.preventDefault(); if (fac) ctl.queueUnit(id, e.shiftKey ? -5 : -1); },
-        }, el("kbd", { textContent: GRID_KEYS[i]!.toUpperCase() }), el("img", { src: iconUrl(id, color), alt: "" }), d.name, el("small", { textContent: `${num(d.metal)} · ${num(d.energy)}` }), el("span", { className: "q" }));
+        }, ...(key ? [el("kbd", { textContent: key.toUpperCase() })] : []), el("img", { src: iconUrl(id, TEAM[ctl.me]!), alt: "" }), d.from ? "Upgrade" : d.name, el("small", { textContent: `${num(d.metal)} · ${num(d.energy)}` }), el("span", { className: "q" }));
       }),
       ...(fac ? [el("button")] : []),
     ]);
-    options.forEach((id, i) => {
+    options.forEach(({ def: id }, i) => {
       const b = items[i]!, n = fac ? q(id) : 0;
       b.classList.toggle("on", p?.def === id);
       b.classList.toggle("poor", pl!.metal < DEFS[id].metal * 0.25);
@@ -307,7 +306,7 @@ export class Hud {
     });
     // Repeat alone is a new button when it says something else, so that a slow click never does the opposite
     const again = !!fac?.repeat, says = again ? "Repeating the queue" : "Repeat the queue", rep = items[options.length];
-    if (rep && rep.textContent !== says) rep.replaceWith(el("button", { className: again ? "rep on" : "rep", textContent: says, onclick: () => { for (const s of ctl.selection) sim.issue(ctl.me, { c: "repeat", factory: s.id, on: !again }); } }));
+    if (rep && rep.textContent !== says) rep.replaceWith(el("button", { className: again ? "rep on" : "rep", textContent: says, onclick: () => { for (const s of factories(ctl.selection, ctl.me)) sim.issue(ctl.me, { c: "repeat", factory: s.id, on: !again }); } }));
   }
 
   /**

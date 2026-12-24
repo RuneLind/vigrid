@@ -84,6 +84,62 @@ test("a slow click on a factory at work is heard", async () => {
   expect(f.repeat).toBe(false);
 });
 
+test("the panel upgrades a factory, shows how far it has come and calls it off", async () => {
+  const { s, f } = setup(), h = await panel(s, [f]), up = () => h.button("Upgrade"), keys = () => h.all().filter((b) => $("build").children.includes(b)).map((b) => b.children.find((k) => k.tag === "kbd")?.textContent ?? "").slice(0, -1).join("");
+  expect(keys()).toBe("QWERASD");
+  expect(up().textContent).toContain("Upgrade");
+  expect(up().title).not.toContain("Shift"); // one is all there is
+  expect(h.click("Upgrade", () => {})).toEqual(["queue land_factory_2 1"]);
+  up().oncontextmenu!({ preventDefault() {}, shiftKey: false }); expect(h.asked.splice(0)).toEqual(["queue land_factory_2 -1"]);
+  f.making = { def: "land_factory_2", progress: 0.42 }; h.draw();
+  expect($("info").textContent).toContain(`Becoming a ${DEFS.land_factory_2.name}, 42%`);
+  expect(up().children.at(-1)!.textContent).toBe("1");
+  f.making = null; f.def = DEFS.land_factory_2; h.draw();
+  expect([keys(), !!up(), !!h.button(DEFS.heavy_tank.name), !!h.button(DEFS.sniper.name)]).toEqual(["QWERASDZ", false, true, true]);
+  // the higher of the two decides, wherever it stands in the selection, and the other can still be upgraded with the button
+  const g = s.spawn("land_factory", 0, f.x + 90, f.z + 90, 1);
+  for (const both of [[f, g], [g, f]]) { h.ctl.selection = both; h.draw(); expect([keys(), h.click("Upgrade", () => {})]).toEqual(["QWERASDZ", ["queue land_factory_2 1"]]); }
+});
+
+test("the panel offers what your own, finished factories make, whatever else is selected", async () => {
+  const { s, f } = setup(), h = await panel(s, [f]), foe = s.spawn("land_factory_2", 1, f.x + 90, f.z + 90, 1), forge = s.spawn("forge", 0, f.x, f.z + 200, 0.5), site = s.spawn("land_factory", 0, f.x + 200, f.z, 0.5);
+  const offers = () => $("build").children.map((b) => `${b.children[0]?.textContent ?? ""} ${b.children.at(-1)?.textContent ?? ""}`).join(), icons = () => $("build").children.map((b) => b.children[1]?.src).join(), alone = [offers(), icons()];
+  foe.queue = [{ def: "tank", n: 7 }]; forge.queue = [{ def: "jotun", n: 3 }]; site.queue = [{ def: "tank", n: 4 }];
+  for (const other of [foe, forge, site]) for (const both of [[f, other], [other, f]]) {
+    h.ctl.selection = [other]; h.draw(); expect($("build").children.length).toBe(0);
+    h.ctl.selection = both; h.draw();
+    expect([offers(), icons()]).toEqual(alone); // nor does a button count or show what is the enemy's
+    h.click("Repeat", () => {}); expect([f.repeat, other.repeat]).toEqual([true, false]); f.repeat = false;
+  }
+  const digger = s.spawn("engineer", 1, f.x, f.z - 90, 1);
+  for (const both of [[f, digger], [digger, f]]) { h.ctl.selection = both; h.draw(); expect(offers()).toBe(alone[0]!); }
+  // what is too dear goes by your own metal
+  const dear = () => { h.draw(); return $("build").children.filter((b) => b.className.includes("poor")).length; };
+  for (const both of [[f, foe], [foe, f]]) { h.ctl.selection = both; for (const [mine, theirs, n] of [[900, 0, 0], [0, 900, DEFS.land_factory.build!.options.length]] as const) { s.players[0]!.metal = mine; s.players[1]!.metal = theirs; expect(dear()).toBe(n); } }
+});
+
+test("the panel tells of what the player does not see now only what he remembers", async () => {
+  const { s, f } = setup(), foe = s.spawn("land_factory", 1, f.x + 90, f.z + 90, 1), p = s.players[0]!, h = await panel(s, [foe]), says = () => { h.draw(); return $("info").textContent; }, chips = () => { h.draw(); return h.all().filter((c) => c.title.startsWith("Only")).map((c) => c.title); };
+  const [one, two] = [DEFS.land_factory, DEFS.land_factory_2], sight = (v: number) => p.visible.fill(v), unseen = `${one.name}${one.role}Out of sight`;
+  p.ghosts.set(foe.id, { id: foe.id, def: one, owner: 1, x: foe.x, z: foe.z });
+  sight(1); foe.making = { def: "land_factory_2", progress: 0.22 };
+  expect(says()).toBe(`${one.name}${one.role}${one.hp} of ${one.hp} hit pointsBecoming a ${two.name}, 22%`);
+  sight(0); expect(says()).toBe(unseen);
+  p.radar.fill(1); foe.hp -= 100; foe.making.progress = 0.5; expect(says()).toBe(unseen);
+  foe.making = null; foe.def = two; foe.hp = two.hp; expect(says()).toBe(unseen);
+  // in a group too, and a chip picks those it shows
+  const old = s.spawn("land_factory", 1, f.x + 90, f.z - 90, 1); h.ctl.selection = [foe, old];
+  expect(chips()).toEqual([`Only ${one.name}`]); expect([$("info").textContent, h.click("Only", () => {})]).toEqual(["2 selected2", [`select ${foe.id},${old.id}`]]);
+  sight(1); expect(chips()).toEqual([`Only ${one.name}`, `Only ${two.name}`]);
+  h.ctl.selection = [foe]; expect(says()).toBe(`${two.name}${two.role}${two.hp} of ${two.hp} hit points`);
+  // one who watches without fog sees all. A side always sees its own
+  sight(0); for (const viewer of [ALL, BOTH, 1]) { h.ctl.overlay.viewer = viewer; expect(says()).toContain(`${two.name}${two.role}${two.hp} of`); }
+  h.ctl.overlay.viewer = 0; expect(says()).toBe(unseen);
+  h.ctl.selection = [f]; expect(says()).toContain("hit points");
+  // of a dot on the radar one gets to know what it is, as before
+  const t = s.spawn("tank", 1, f.x + 60, f.z, 1); t.orders = [{ t: "move", x: 0, z: 0 }]; h.ctl.selection = [t]; expect(says()).toBe(`${DEFS.tank.name}${DEFS.tank.role}Out of sight`);
+});
+
 test("a slow click on a command, a building or a kind of unit is heard", async () => {
   const { s, b } = setup(), t = s.spawn("tank", 0, b.x + 60, b.z + 60, 1), u = s.spawn("tank", 0, b.x + 60, b.z + 90, 1), h = await panel(s, [b]);
   expect(h.click("Patrol", () => { b.hp -= 50; })).toEqual(["mode patrol"]);

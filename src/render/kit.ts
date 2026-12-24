@@ -5,7 +5,7 @@ export type V3 = [number, number, number];
 /** What the shader paints on a surface, see `material.ts`. */
 export const PLATE = 0, TREAD = 1, PLAIN = 2, GRILLE = 3, CELLS = 4, EDGE = 5, HAZARD = 6, CONCRETE = 7, GLASS = 8, MESH = 9, HOT = 10, BARE = 11, BELT = 12;
 /** How a part moves by itself, see `material.ts`. */
-export const KICK = 1, SHIFT = 2, ROLL = 3, SPIN = 4, PUMP = 5, TURBINE = 6, SWAY = 7;
+export const KICK = 1, SHIFT = 2, ROLL = 3, SPIN = 4, PUMP = 5, TURBINE = 6, SWAY = 7, CRANE = 8;
 
 /** The size of a face is a whole number of 1/64, so that the shader can get it back exactly. */
 export const GRID = 64;
@@ -69,7 +69,8 @@ export class Kit {
   private paint = [0, 0, 0];
   private mark = [0, 0, 0, 0];
   private motion = [0, 0, 0, 0];
-  private seed = 0;
+  /** decides how the plates on the next part are laid out */
+  seed = 0;
 
   /** @param grid large faces are cut into squares of about this size, so that shade can change across them */
   constructor(readonly q: Level = 3, readonly grid = 3) {}

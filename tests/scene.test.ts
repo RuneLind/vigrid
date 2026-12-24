@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { Color, Euler, Matrix4, MeshBasicMaterial, Object3D, Quaternion, Scene, Vector3, type InstancedBufferAttribute, type InstancedBufferGeometry, type InstancedMesh, type WebGLRenderer } from "three";
+import { Color, Euler, Matrix4, MeshBasicMaterial, Object3D, Quaternion, Scene, Triangle, Vector3, type InstancedBufferAttribute, type InstancedBufferGeometry, type InstancedMesh, type WebGLRenderer } from "three";
 import { StrategicCamera } from "../src/render/camera.ts";
 import { Beams, Particles } from "../src/render/fx.ts";
 import { ICON_SPOT } from "../src/render/icons.ts";
+import { CRANE, SWAY } from "../src/render/kit.ts";
 import { WRECKED } from "../src/render/material.ts";
 import { model } from "../src/render/models.ts";
 import { Routes } from "../src/render/routes.ts";
@@ -10,10 +11,11 @@ import { Batch, Scene3D } from "../src/render/scene.ts";
 import { ALL, BOTH } from "../src/render/sight.ts";
 import { Terrain } from "../src/render/terrain.ts";
 import { Traces } from "../src/render/traces.ts";
+import { DEFS, type DefId } from "../src/sim/defs.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { Sim, angleDiff, type Unit } from "../src/sim/sim.ts";
 import { sameLuck } from "./luck.ts";
-import { things } from "./measure.ts";
+import { pieces, things } from "./measure.ts";
 
 sameLuck();
 
@@ -76,6 +78,72 @@ test("a builder's beams come out of its tool once it has turned to its work, and
     expect((x! - u.x) * sin + (z! - u.z) * cos).toBeGreaterThan(u.def.radius * 0.5); // on the side of its work
     expect(Math.hypot(x! - u.x, z! - u.z)).toBeLessThan(u.def.radius * 1.2);
   }
+});
+
+test("what an upgrade adds rises on the factory itself, and a unit on its floor", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("land_factory", b.x + 90, b.z)!, f = sim.spawn("land_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
+  cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
+  const seen: [string, number[], number][] = [], part = (id: string, name: string) => (name === "turret" && id !== "tank" ? null : { put: (m: Matrix4, _c: Color, p: number) => { if (id !== "commander") seen.push([`${id} ${name}`, new Vector3().setFromMatrixPosition(m).toArray(), p]); } });
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part }), look = () => { seen.length = 0; draw(scene, -1); return seen.map(([what, , p]) => [what, p]); };
+  f.making = { def: "land_factory_2", progress: 0.5 };
+  expect(look()).toEqual([["land_factory body", 1.5], ["land_factory_2 extra", 0.5]]); // over 1 the cranes rise, see `CRANE`
+  expect(seen[1]![1]).toEqual(seen[0]![1]);
+  f.making = { def: "tank", progress: 0.5 }; expect(look()[0]).toEqual(["land_factory body", 1]);
+  // fully lifted they hang where those of the new factory do, so nothing jumps
+  const cranes = (id: DefId, up: number) => { const g = model(id).body, p = g.getAttribute("position"), move = g.getAttribute("move"), out: string[] = []; for (let i = 0; i < p.count; i++) if (g.getAttribute("info").getW(i) === CRANE) out.push([p.getX(i), p.getY(i) + up * move.getX(i), p.getZ(i), move.getY(i), move.getZ(i), move.getW(i)].map((v) => v.toFixed(3)).join()); return out; };
+  expect([cranes("land_factory", 1).length > 100, cranes("land_factory", 1)]).toEqual([true, cranes("land_factory_2", 0)]);
+  expect(cranes("land_factory_2", 1)).toEqual(cranes("land_factory_2", 0));
+  // nor does the paint: its plates are laid out by the same numbers
+  const paint = (id: DefId, part: "body" | "extra") => { const g = model(id)[part]!, { start, count } = (g.userData.lod as { start: number; count: number }[])[3]!; return [...g.index!.array.slice(start, start + count)].map((i) => g.getAttribute("info").getZ(i)); }, added = paint("land_factory_2", "extra"), whole = paint("land_factory_2", "body").slice(-added.length);
+  expect([added.length > 1000, added.filter((v, i) => v !== whole[i]).length]).toEqual([true, 0]);
+  f.making = null; f.def = DEFS.land_factory_2; expect(look()).toEqual([["land_factory_2 body", 1]]);
+  f.making = { def: "tank", progress: 0.5 }; look(); expect(seen[1]![1][1]).toBeGreaterThan(seen[0]![1][1]! + 3);
+});
+
+test("the cranes of a land factory go clear of every unit that is made under them", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("land_factory", b.x + 90, b.z)!, f = sim.spawn("land_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
+  cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
+  const put: [DefId, "body" | "turret", Matrix4][] = [], scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part: (id: DefId, name: "body") => (name === "turret" as string && !model(id).turret ? null : { put: (m: Matrix4) => { if (id !== "commander") put.push([id, name, m.clone()]); } }) });
+  const hit = new Set<string>(), thin = new Set<string>();
+  for (const level of ["land_factory", "land_factory_2"] as const) {
+    f.def = DEFS[level];
+    const g = model(level).body, info = g.getAttribute("info"), move = g.getAttribute("move"), cranes = pieces(g, (i) => info.getW(i) >= SWAY && move.getY(i) === 6).map((c) => c.box); // two, of five pieces each, that go 6 to each side
+    expect([level, cranes.length]).toEqual([level, 10]);
+    for (const c of cranes) { c.min.z -= 6; c.max.z += 6; }
+    for (const id of f.def.build!.options) {
+      if (DEFS[id].from) continue;
+      put.length = 0; f.making = { def: id, progress: 0.5 }; draw(scene, -1);
+      const floor = put[0]![2].clone().invert(), t = new Triangle();
+      expect(put.map(([d, name]) => `${d} ${name}`)).toEqual([`${level} body`, `${id} body`, ...(model(id).turret ? [`${id} turret`] : [])]);
+      for (const [, name, m] of put.slice(1)) for (const { box, at } of pieces(model(id)[name]!)) {
+        const into = box.max.x - box.min.x < 0.5 ? thin : hit;
+        for (const p of at) p.applyMatrix4(m).applyMatrix4(floor);
+        for (let i = 0; i < at.length; i += 3) if (cranes.some((c) => c.intersectsTriangle(t.set(at[i]!, at[i + 1]!, at[i + 2]!)))) { into.add(`${level}: ${id} ${name}`); break; }
+      }
+    }
+  }
+  expect([...hit]).toEqual(["land_factory: artillery turret"]); // its raised barrel has always gone through the low crane
+  // what is thinner than half a unit is let through: the aerials of these do go through a crane, and nothing bends them
+  expect([...thin]).toEqual(["land_factory: tank turret", "land_factory: artillery turret", "land_factory_2: heavy_tank turret"]);
+});
+
+test("the beams of a factory play over what an upgrade adds, where it is being built, and over a unit on the floor", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("land_factory", b.x + 90, b.z)!, f = sim.spawn("land_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), beams: number[][] = [];
+  cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), beams: { begin: () => { beams.length = 0; }, end: () => {}, flash: () => {}, put: (...a: number[]) => beams.push(a) } });
+  const g = model("land_factory_2").extra!, all = pieces(g), low = Math.min(...all.map((p) => p.box.min.y)), top = Math.max(...all.map((p) => p.box.max.y)), sides = new Set<string>();
+  for (const pr of [0, 0.01, 0.05, 0.3, 0.5, 0.7, 0.97, 0.9999]) for (let i = 0; i < 40; i++) {
+    f.making = { def: "land_factory_2", progress: pr }; draw(scene, -1);
+    expect(beams.length).toBe(2);
+    for (const [, , , x, y, z] of beams as [number, number, number, number, number, number][]) {
+      const p = new Vector3(x - f.x, y - f.y, z - f.z), h = low + (top - low) * pr;
+      expect([pr, Math.abs(p.y - h) < 0.3, all.some((q) => q.box.distanceToPoint(p) < 0.01)]).toEqual([pr, true, true]);
+      if (pr === 0.3 || pr === 0.5) sides.add(`${pr} ${p.x > 0 ? "right" : "left"} ${p.z > 20 ? "gate" : p.z < -20 ? "storey" : "roof"}`);
+    }
+  }
+  expect([...sides].sort()).toEqual(["0.3 left gate", "0.3 left roof", "0.3 right gate", "0.3 right roof", "0.5 left gate", "0.5 left storey", "0.5 right gate", "0.5 right storey"]); // first the houses on the roofs, then the storey
+  f.making = { def: "tank", progress: 0.5 }; draw(scene, -1);
+  for (const [, , , x, y, z] of beams as [number, number, number, number, number, number][]) expect([Math.abs(x - f.x) < DEFS.tank.radius, Math.abs(z - f.z - 6) < DEFS.tank.radius, y - f.y]).toEqual([true, true, 6 + DEFS.tank.height / 2]);
 });
 
 test("what an enemy builds out of sight leaves the metal and the trees there as they are, until the player has seen it", () => {

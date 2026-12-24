@@ -53,8 +53,10 @@
   <div id="toasts" aria-live="polite"></div>
   <nav id="view" aria-label="Whose eyes you look through"></nav>
   <canvas id="mini" width="400" height="400" aria-label="Minimap"></canvas>
-  <section id="panel" hidden><div id="info"></div><div id="cmds"></div><div id="build"></div></section>
-  <div id="hint" hidden></div>
+  <div id="dock">
+    <div id="hint" hidden></div>
+    <section id="panel" hidden><div id="info"></div><div id="cmds"></div><div id="build"></div></section>
+  </div>
 </div>
 
 <dialog id="controls">
@@ -79,7 +81,7 @@
       <dt>P, G, S</dt><dd>patrol, guard, stop</dd>
       <dt>R, E</dt><dd>repair or assist, reclaim</dd>
       <dt>B, then a letter</dt><dd>build a structure</dd>
-      <dt>Q W E R A S</dt><dd>queue a unit in the selected factory</dd>
+      <dt>Q W E R A S D Z</dt><dd>queue a unit or an upgrade in the selected factory</dd>
       <dt>Tab</dt><dd>next idle builder</dd>
       <dt>C, X</dt><dd>commander, whole army</dd>
       <dt>Option + 1–9, then 1–9</dt><dd>set and recall a group</dd>

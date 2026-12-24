@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import * as THREE from "three";
 import { StrategicCamera } from "../src/render/camera.ts";
+import { ICON_WRECK, Sprites, iconUrl } from "../src/render/icons.ts";
 import { Lines, Rings } from "../src/render/signs.ts";
-import { DEFS } from "../src/sim/defs.ts";
+import { DEF_IDS, DEFS, type DefId } from "../src/sim/defs.ts";
 
 test("rings and lines show what was put this frame, no more than there is room for, and nothing when there is nothing", () => {
   const rings = new Rings(3, new StrategicCamera(() => 0)), lines = new Lines(3), c = new THREE.Color("#62c466"), g = lines.mesh.geometry as THREE.InstancedBufferGeometry;
@@ -39,4 +40,45 @@ test("the square that a ring is drawn on has room for its line and dark rim, and
     }
   }
   expect(wrong.slice(0, 5)).toEqual([]);
+});
+
+test("the sheet of symbols has a place for each of them, the wreck last, and level 2 looks like level 1 with something more", () => {
+  const at: number[][] = [], drawn: number[] = [];
+  let sheet = { width: 0, height: 0 }, deep = 0, strokes = 0;
+  const c = new Proxy({} as Record<string, unknown>, { set: () => true, get: (_, k) => (...a: number[]) => {
+    if (k === "save") { if (!deep++) { at.push([]); strokes = 0; } } else if (k === "restore") { if (!--deep) drawn.push(strokes); }
+    else if (k === "translate" && deep === 1) at.at(-1)!.push(...a); else if (k === "fill" || k === "stroke") strokes++;
+  } });
+  Object.assign(globalThis, { document: { createElement: () => (sheet = { width: 0, height: 0, getContext: () => c } as never) } });
+  try { new Sprites("icons", 1); } finally { delete (globalThis as Record<string, unknown>).document; }
+  expect([at.length, ICON_WRECK]).toEqual([DEF_IDS.length + 3, DEF_IDS.length + 2]);
+  expect(new Set(at.map((p) => p.slice(0, 2).join())).size).toBe(at.length);
+  for (const [x, y] of at) expect([x! > 0, x! < sheet.width, y! > 0, y! < sheet.height]).toEqual([true, true, true, true]);
+  expect(drawn[DEF_IDS.indexOf("land_factory_2")]!).toBeGreaterThan(drawn[DEF_IDS.indexOf("land_factory")]!);
+});
+
+/** The boxes round all that `f` fills with white, on every canvas it asks for. A box: left, right, top, bottom. */
+function whites(f: () => void): number[][] {
+  const out: number[][] = [];
+  const canvas = () => {
+    let [x, y, k] = [0, 0, 1], path: number[][] = [];
+    const was: number[][] = [], to = (px: number, py: number) => { path.push([x + px * k, y + py * k]); }, c = {
+      fillStyle: "", save: () => { was.push([x, y, k]); }, restore: () => { [x, y, k] = was.pop() as [number, number, number]; }, translate: (dx: number, dy: number) => { x += dx * k; y += dy * k; }, scale: (s: number) => { k *= s; },
+      beginPath: () => { path = []; }, moveTo: to, lineTo: to, arc: (px: number, py: number, r: number) => { to(px - r, py - r); to(px + r, py + r); },
+      fill: () => { if (c.fillStyle === "#fff") out.push([0, 1].flatMap((i) => { const l = path.map((p) => p[i]!); return [Math.min(...l), Math.max(...l)]; })); },
+    };
+    return { getContext: () => new Proxy(c, { get: (o, n) => o[n as keyof typeof c] ?? (() => {}) }), toDataURL: () => "" };
+  };
+  Object.assign(globalThis, { document: { createElement: canvas } });
+  try { f(); } finally { delete (globalThis as Record<string, unknown>).document; }
+  return out;
+}
+
+test("what comes after an upgrade is level 2, the Forge and what it makes level 3, and every symbol of level 2 stands over two bars", () => {
+  const of = (level: number) => DEF_IDS.filter((id) => DEFS[id].level === level).sort(), two: DefId[] = ["heavy_tank", "land_factory_2", "sniper"];
+  expect([of(2), of(3), of(1).length]).toEqual([two, ["forge", "jotun"], DEF_IDS.length - 5]);
+  /** Which side of the middle the white shapes are on that lie wholly below the symbol. */
+  const bars = (boxes: number[][], x: number, y: number) => boxes.filter((b) => b[0]! > x - 32 && b[1]! < x + 32 && b[2]! > y + 18 && b[3]! < y + 32).map((b) => (b[1]! < x ? "left" : b[0]! > x ? "right" : "across")).join(), all = whites(() => { new Sprites("icons", 1); });
+  const sheet = DEF_IDS.filter((_, i) => bars(all, ((i % 8) + 0.5) * 64, (Math.floor(i / 8) + 0.5) * 64) === "left,right"), panel = DEF_IDS.filter((id) => bars(whites(() => { iconUrl(id, "a colour of its own"); }), 32, 32) === "left,right");
+  expect([sheet.sort(), panel.sort()]).toEqual([two, two]);
 });

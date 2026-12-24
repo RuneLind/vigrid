@@ -1,4 +1,4 @@
-import { CELL, COLS, DEFS, type DefId } from "../sim/defs.ts";
+import { CELL, COLS, DEFS, wasOnce, type DefId } from "../sim/defs.ts";
 import { Nav } from "../sim/nav.ts";
 import { MAX_ORDERS, REACH, backOff, type Order, type Sim, type Unit } from "../sim/sim.ts";
 
@@ -164,7 +164,7 @@ export class Routes {
             if (stay.length && d2(from, end) > CLUMP) { follow(stay.map((g) => g.u), from, k + 1, air); follow(go1.map((g) => g.u), end, k + 1, air); }
             else follow(all.map((g) => g.u), end, k + 1, air);
           }
-          mark({ ...s, x: at.x, z: at.z, ok, stands, def: o.t === "build" ? o.def : undefined, begun: o.t === "build" && sim.units.some((v) => !v.dead && v.owner === viewer && v.def.id === o.def && d2(v, o) < 2) });
+          mark({ ...s, x: at.x, z: at.z, ok, stands, def: o.t === "build" ? o.def : undefined, begun: o.t === "build" && sim.units.some((v) => !v.dead && v.owner === viewer && wasOnce(v.def, o.def) && d2(v, o) < 2) });
         } else {
           const to = (u: Unit) => { const q = chains.get(u)![k] as Walk; return { x: q.fx ?? q.x, z: q.fz ?? q.z }; };
           for (const c of clumps(part, to, 48)) {
