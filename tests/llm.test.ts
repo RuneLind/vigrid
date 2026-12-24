@@ -122,6 +122,16 @@ describe("orders", () => {
     expect(say({ do: "build", who: `#${b.id}`, what: "land_factory_2", where: "home" })).toBe(0); expect(failed()).toContain("produce");
   });
 
+  test("a unit for which no factory is named goes to the first factory that can make it", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, all = (["air_factory", "land_factory", "land_factory", "land_factory_2", "land_factory_2"] as const).map((d, i) => s.spawn(d, 0, b.x + 90 * i, b.z + 90, 1));
+    const say = (what: string, o: "produce" | "cancel" = "produce") => [c.execute({ plan: "", orders: [{ do: o, what, count: 2 }] }).length, ...all.map((f) => f.queue.map((q) => `${q.n} ${q.def}`).join())];
+    expect(say("tank")).toEqual([1, "", "2 tank", "", "", ""]);
+    expect(say("tank")).toEqual([1, "", "4 tank", "", "", ""]); // also when it has some on order
+    expect(say("heavy_tank")).toEqual([1, "", "4 tank", "", "2 heavy_tank", ""]);
+    expect(say("tank", "cancel")).toEqual([1, "", "2 tank", "", "2 heavy_tank", ""]);
+    all[1]!.progress = 0.5; expect(say("raider")).toEqual([1, "", "2 tank", "2 raider", "2 heavy_tank", ""]);
+  });
+
   test("an order to several factories goes to every one that can take it, and the model hears who refused", () => {
     const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, put = (def: "land_factory" | "land_factory_2", dx: number) => { const at = s.findPlacement("land_factory", b.x + dx, b.z)!; return s.spawn(def, 0, at.x, at.z, 1); };
     const [f, g, two] = [put("land_factory", 90), put("land_factory", -90), put("land_factory_2", 180)], up = "land_factory_2";

@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import type { InstancedBufferAttribute, Mesh } from "three";
+import { ShaderLib, type InstancedBufferAttribute, type Mesh, type WebGLProgramParametersWithUniforms, type WebGLRenderer } from "three";
 import { behind } from "../src/render/frame.ts";
+import { CRANE, SWAY } from "../src/render/kit.ts";
+import { unitMaterial } from "../src/render/material.ts";
 import { Scene3D } from "../src/render/scene.ts";
 import { shared } from "../src/render/terrain.ts";
 import { Sim } from "../src/sim/sim.ts";
@@ -31,6 +33,18 @@ test("the finished shaders ask how something changes from pixel to pixel only wh
   expect([[...new Set(all.flatMap((s) => s.match(/\bv(Inst|Shape|Col) = [^;]*/g) ?? []))].sort(), [...brings].sort()]).toEqual([["vCol = aCol", "vInst = iInfo", "vShape = aSiz.w"], ["aCol true", "aSiz true", "iInfo true"]]);
   expect(pixel.some((s) => s.includes("if (holo && mod("))).toBe(true); // what is not built yet is drawn see-through
 }, 30000);
+
+test("an upgrade lifts the cranes of a factory in the shader, and nothing else that sways", () => {
+  const { paint, depth } = unitMaterial();
+  for (const [m, lib] of [[paint, ShaderLib.standard], [depth, ShaderLib.depth]] as const) {
+    const s = { uniforms: {}, vertexShader: lib.vertexShader, fragmentShader: lib.fragmentShader }; m.onBeforeCompile(s as WebGLProgramParametersWithUniforms, null as unknown as WebGLRenderer);
+    // the line of the shader that a part of this kind comes to, worked out with its own numbers
+    const lines = [...s.vertexShader.matchAll(/^ *(?:\} )?else (?:if \((kind < [\d.]+)\) )?(.*)$/gm)].map(([, when, what]) => ({ when, what: what! })), sums = (code: string, kind: number, x: number, run: number) => new Function("kind", "iInfo", "run", "m", `const { sin, max } = Math, vec2 = (...a) => a; return ${code}`)(kind, { x }, run, { x: 5, y: 6, z: 0.33, w: 2.1 });
+    const line = (kind: number) => lines.find(({ when }) => !when || sums(when, kind, 1, 0))!.what, lift = /^p\.yz \+= (vec2\(.*\));/.exec(line(CRANE))![1]!;
+    expect(line(SWAY)).toStartWith("p.xz +="); // to the sides only
+    for (const [x, up] of [[0.9999, 0], [1, 0], [1.5, 2.5], [2, 5]] as const) for (const run of [0, 7]) expect(sums(lift, CRANE, x, run)).toEqual([up, 6 * Math.sin(0.33 * run + 2.1)]);
+  }
+});
 
 test("the check of the shaders lists what not all four pixels are certain to ask, and nothing that a shader of ours needs", () => {
   // vA differs from pixel to pixel, but for vA.z. vInst and uOn do not

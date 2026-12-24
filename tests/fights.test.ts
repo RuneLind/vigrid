@@ -1,9 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { fight, read, verdict } from "../scripts/fights.ts";
 import type { DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 
-const SCRIPT = `${import.meta.dir}/../scripts/fights.ts`;
+const SCRIPT = Bun.resolveSync("../scripts/fights.ts", import.meta.dir);
 const stage = (seed: number) => { const sim = new Sim(seed, [{ name: "a" }, { name: "b" }]); return { sim, jarls: [0, 1].map((p) => sim.commander(p)!) }; };
 
 describe("the test battles", () => {
@@ -49,6 +49,38 @@ describe("what the script is asked for", () => {
     const { exitCode, stdout, stderr } = Bun.spawnSync([process.execPath, SCRIPT, "tank:tank", "--maps", "9-8", "3500"]);
     expect([exitCode, stdout.toString()]).toEqual([1, ""]);
     expect(stderr.toString()).toContain("9-8");
+  });
+});
+
+describe("the whole script", () => {
+  let runs = 0;
+  /** Runs it here, as if it had been started with these words. `child`: what its processes answer, and how they end. */
+  const start = async (args: string[], child = { says: "", ends: 0 }) => {
+    const { main } = Bun, { argv, exitCode } = process, said: string[] = [], log = spyOn(console, "log").mockImplementation((s) => { said.push(s); }), jobs: string[][] = [];
+    const spawn = spyOn(Bun, "spawn").mockImplementation(((cmd: string[]) => { jobs.push(cmd.slice(2)); return { stdout: new Blob([child.says]).stream(), exited: Promise.resolve(child.ends) }; }) as never);
+    try {
+      Object.assign(Bun, { main: SCRIPT }); process.argv = [...argv.slice(0, 2), ...args]; process.exitCode = 0;
+      const error = await import(`${SCRIPT}?${++runs}`).then(() => "", (e: Error) => e.message);
+      return { said, jobs, error, code: process.exitCode };
+    } finally { Object.assign(Bun, { main }); process.argv = argv; process.exitCode = exitCode ?? 0; log.mockRestore(); spawn.mockRestore(); }
+  };
+
+  test("a pair that misses its limit makes it fail, and one that meets it does not", async () => {
+    for (const [won, lost, code] of [[2, 0, 0], [0, 2, 1]] as const) {
+      const { said, jobs, ...end } = await start(["heavy_tank:tank", "--maps", "7-7"], { says: JSON.stringify({ won, lost, even: 0, skipped: 0 }), ends: 0 });
+      expect([end, jobs.length, jobs[0], said.length, said[0]]).toEqual([{ error: "", code }, 5, ["--one", "heavy_tank:tank", "2800", "7", "7"], 1, expect.stringContaining(`${won * 5}-${lost * 5}, `)]);
+    }
+  });
+
+  test("so does a process that stops, whatever it has said", async () => {
+    const { said, error } = await start(["heavy_tank:tank"], { says: '{"won":2,"lost":0,"even":0,"skipped":0}', ends: 1 });
+    expect([said, error]).toEqual([[], "heavy_tank:tank at 2800 metal stopped"]);
+  });
+
+  test("on each map each army has both sides once, and what it wins there counts for it", async () => {
+    const tally = async (pair: string) => JSON.parse((await start(["--one", pair, "2800", "9", "9"])).said[0]!);
+    expect(await tally("tank:tank")).toEqual({ won: 1, lost: 1, even: 0, skipped: 0 }); // the same side wins twice, with either army
+    expect(await tally("heavy_tank:tank")).toEqual({ won: 2, lost: 0, even: 0, skipped: 0 });
   });
 });
 

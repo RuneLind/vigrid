@@ -104,7 +104,7 @@ test("the cranes of a land factory go clear of every unit that is made under the
   const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("land_factory", b.x + 90, b.z)!, f = sim.spawn("land_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
   cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
   const put: [DefId, "body" | "turret", Matrix4][] = [], scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part: (id: DefId, name: "body") => (name === "turret" as string && !model(id).turret ? null : { put: (m: Matrix4) => { if (id !== "commander") put.push([id, name, m.clone()]); } }) });
-  const hit: string[] = [];
+  const hit = new Set<string>(), thin = new Set<string>();
   for (const level of ["land_factory", "land_factory_2"] as const) {
     f.def = DEFS[level];
     const g = model(level).body, info = g.getAttribute("info"), move = g.getAttribute("move"), cranes = pieces(g, (i) => info.getW(i) >= SWAY && move.getY(i) === 6).map((c) => c.box); // two, of five pieces each, that go 6 to each side
@@ -116,13 +116,15 @@ test("the cranes of a land factory go clear of every unit that is made under the
       const floor = put[0]![2].clone().invert(), t = new Triangle();
       expect(put.map(([d, name]) => `${d} ${name}`)).toEqual([`${level} body`, `${id} body`, ...(model(id).turret ? [`${id} turret`] : [])]);
       for (const [, name, m] of put.slice(1)) for (const { box, at } of pieces(model(id)[name]!)) {
-        if (box.max.x - box.min.x < 0.5) continue; // an aerial bends out of the way
+        const into = box.max.x - box.min.x < 0.5 ? thin : hit;
         for (const p of at) p.applyMatrix4(m).applyMatrix4(floor);
-        for (let i = 0; i < at.length; i += 3) if (cranes.some((c) => c.intersectsTriangle(t.set(at[i]!, at[i + 1]!, at[i + 2]!)))) { hit.push(`${level}: ${id} ${name}`); break; }
+        for (let i = 0; i < at.length; i += 3) if (cranes.some((c) => c.intersectsTriangle(t.set(at[i]!, at[i + 1]!, at[i + 2]!)))) { into.add(`${level}: ${id} ${name}`); break; }
       }
     }
   }
-  expect([...new Set(hit)]).toEqual(["land_factory: artillery turret"]); // its raised barrel has always gone through the low crane
+  expect([...hit]).toEqual(["land_factory: artillery turret"]); // its raised barrel has always gone through the low crane
+  // what is thinner than half a unit is let through: the aerials of these do go through a crane, and nothing bends them
+  expect([...thin]).toEqual(["land_factory: tank turret", "land_factory: artillery turret", "land_factory_2: heavy_tank turret"]);
 });
 
 test("the beams of a factory play over what an upgrade adds, where it is being built, and over a unit on the floor", () => {

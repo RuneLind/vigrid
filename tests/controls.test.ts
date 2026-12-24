@@ -74,6 +74,7 @@ test("with factories of two levels selected the keys follow the higher one, and 
   press("d"); expect(queues()).toEqual(["", "", "1 heavy_tank"]);
   press("z"); expect(queues()).toEqual(["", "", "1 sniper"]);
   press("r"); expect(queues()).toEqual(["1 tank", "1 tank", "1 tank"]);
+  press("R", { shiftKey: true }); expect(queues()).toEqual(["5 tank", "5 tank", "5 tank"]);
   h.c.queueUnit("land_factory_2", 1); expect(queues()).toEqual(["1 land_factory_2", "1 land_factory_2", ""]); // the button
   expect(h.heard()).not.toContain("refused");
   h.c.select([a.id]); press("D", { shiftKey: true }); expect(queues()).toEqual(["1 land_factory_2", "", ""]);
@@ -111,6 +112,21 @@ describe("the keys of a factory go by your own, finished factories", () => {
     for (const both of [[own, other], [other, own]]) expect(factoryMenu(both, 0)!.maker.id).toBe(own.id);
     expect(factoryMenu([other], 0)).toBeNull();
     press("d"); expect(queues()).toEqual(["1 land_factory_2", ""]);
+    h.c.dispose();
+  });
+  test("of what another factory makes, the menu has only the upgrade, and no key for it", async () => {
+    const { factoryMenu } = await import("../src/input/controls.ts"), { s, e } = setup(), [air, one, two] = (["air_factory", "land_factory", "land_factory_2"] as const).map((d, i) => s.spawn(d, 0, e.x + 90 * i, e.z, 1)) as [Unit, Unit, Unit], menu = (...sel: Unit[]) => factoryMenu(sel, 0)!.choices;
+    for (const both of [[air, two], [two, air]]) expect(menu(...both)).toEqual(menu(two));
+    expect(menu(air, one)).toEqual([...menu(air), { def: "land_factory_2", key: "" }]);
+  });
+  test("with a builder selected too the letters are the builder's", async () => {
+    const { s, e } = setup(), f = s.spawn("land_factory", 0, e.x + 60, e.z, 1), h = await hands(s, []);
+    for (const both of [[f, e], [e, f]]) {
+      h.c.select(both.map((u) => u.id));
+      for (const k of "qwerasdz") press(k);
+      expect([f.queue, h.c.mode]).toEqual([[], "attackMove"]); // from A, the last of them that a builder knows and that is not Stop
+      press("e"); expect(h.c.mode).toBe("reclaim");
+    }
     h.c.dispose();
   });
 });

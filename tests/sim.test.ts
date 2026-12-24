@@ -60,6 +60,7 @@ describe("economy and building", () => {
     run(s, 2);
     expect(s.players[0]!.incM).toBeCloseTo(inc + 3, 5);
     expect(s.canPlace("mex", spot.x, spot.z)).toBe(false);
+    expect(s.fx.filter((e) => e.k === "done")).toEqual([{ k: "done", owner: 0, x: spot.x, z: spot.z, def: "mex" }]);
   });
 
   test("costs exactly its price, and running dry slows work instead of stopping it", () => {
@@ -139,24 +140,46 @@ describe("economy and building", () => {
       expect(until(s, () => { rich(s); return f.making?.def === "scout"; })).toBe(true);
       expect([f.def.id, Math.round((f.hp / f.def.hp) * 100), f.rally, f.cells, f.queue]).toEqual(["land_factory_2", 25, rally, cells, []]);
       expect(s.players[0]!.news.filter((n) => n.kind === "built").map((n) => n.def)).toEqual(["land_factory_2"]);
+      expect(s.fx.filter((e) => e.k === "done")).toEqual([{ k: "done", owner: 0, x: f.x, z: f.z, def: "land_factory_2" }]);
       for (const def of f.def.build!.options) expect(ask(s, f, def)).toBeNull();
       expect(f.def.build!.options).toEqual([...DEFS.land_factory.build!.options.slice(0, 6), "heavy_tank", "sniper"]);
       expect(until(s, () => { rich(s); return !f.making && !f.queue.length; })).toBe(true);
       expect(s.units.filter((u) => u.owner === 0 && ["heavy_tank", "sniper"].includes(u.def.id)).length).toBe(2);
     });
 
+    test("makes the same unit twice as fast as before, and stores as much", () => {
+      const { s, f } = plant(), p = s.players[0]!;
+      run(s, 2); boss(s).x = 1900; boss(s).z = 1900;
+      const work = () => { ask(s, f, "tank"); s.step(); rich(s); const was = f.making!.progress; run(s, 10); const part = f.making!.progress - was; ask(s, f, "tank", -1); return { part, store: [p.capM, p.capE] }; }, before = work();
+      ask(s, f, up.id); expect(until(s, () => { rich(s); return f.def === up; })).toBe(true);
+      const after = work();
+      expect(before.part).toBeGreaterThan(0); expect(after.part / before.part).toBeCloseTo(2, 6);
+      expect(after.store).toEqual(before.store); expect(before.store).toEqual([DEFS.commander.store!.metal + 100, DEFS.commander.store!.energy + 100]);
+    });
+
+    test("goes on repeating the rest of its queue", () => {
+      const { s, f } = plant(), made = (def: Unit["def"]["id"]) => s.units.filter((u) => u.def.id === def).length;
+      s.issue(0, { c: "repeat", factory: f.id, on: true }); ask(s, f, "scout"); ask(s, f, up.id); ask(s, f, "raider");
+      expect(until(s, () => { rich(s); return f.def === up; })).toBe(true);
+      expect([f.repeat, made("scout"), made("raider")]).toEqual([true, 1, 0]);
+      expect(until(s, () => { rich(s); return made("scout") >= 3 && made("raider") >= 3; })).toBe(true);
+    });
+
     test("gives back what the upgrade has cost when it is called off, but a unit that is called off is lost", () => {
       for (const def of [up.id, "tank"] as const) {
         const { s, f } = plant(), p = s.players[0]!, d = DEFS[def];
-        run(s, 2); ask(s, f, def); run(s, 60);
+        run(s, 2); boss(s).x = 1900; boss(s).z = 1900; ask(s, f, def); run(s, 60);
+        p.metal = p.energy = 5; // so there is room for all of it
         const part = f.making!.progress, was = { m: p.metal, e: p.energy }, back = def === up.id ? part : 0;
-        expect(part).toBeGreaterThan(0.05);
+        expect([part > 0.05, d.energy * part < p.capE - 5]).toEqual([true, true]);
         s.issue(0, { c: "produce", factory: f.id, def, count: -1 });
         expect([f.making, f.def.id]).toEqual([null, "land_factory"]);
-        expect(p.metal - was.m).toBeCloseTo(d.metal * back, 6); expect(p.energy - was.e).toBeCloseTo(Math.min(p.capE - was.e, d.energy * back), 6);
+        expect(p.metal - was.m).toBeCloseTo(d.metal * back, 6); expect(p.energy - was.e).toBeCloseTo(d.energy * back, 6);
         run(s, 5); expect(f.making).toBeNull();
       }
       const { s, f } = plant(), p = s.players[0]!;
+      ask(s, f, up.id); run(s, 60); p.metal = p.capM - 5; p.energy = p.capE - 5;
+      ask(s, f, up.id, -1); expect([p.metal, p.energy]).toEqual([p.capM, p.capE]); // what there is no room for is lost
       ask(s, f, "tank"); ask(s, f, up.id); s.step(); const was = p.metal;
       s.issue(0, { c: "produce", factory: f.id, def: up.id, count: -1 }); // not begun, so nothing was spent
       expect([p.metal, f.queue, f.making?.def]).toEqual([was, [], "tank"]);
