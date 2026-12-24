@@ -1,4 +1,4 @@
-import { CELL, COLS, DEFS, OVERCHARGE, TICK, UNIT_CAP, WORLD, WRECK_SHARE, type DefId, type UnitDef, type WeaponKind } from "./defs.ts";
+import { CELL, COLS, DEFS, OVERCHARGE, TICK, UNIT_CAP, WORLD, WRECK_SHARE, worth, type DefId, type UnitDef, type WeaponKind } from "./defs.ts";
 import { generateMap, heightAt, SEA, type GameMap, type MetalSpot } from "./map.ts";
 import { Nav } from "./nav.ts";
 import { Rng } from "./rng.ts";
@@ -171,7 +171,7 @@ export class Sim {
     for (const p of this.players) {
       for (let i = 0; i < p.visible.length; i++) if (p.visible[i]) p.explored[i] = 1;
       for (const u of this.units)
-        if (u.owner !== p.id && u.def.cls === "building" && !u.dead && !p.ghosts.has(u.id) && this.sees(p.id, u))
+        if (u.owner !== p.id && u.def.cls === "building" && !u.dead && p.ghosts.get(u.id)?.def !== u.def && this.sees(p.id, u)) // new, or upgraded since
           p.ghosts.set(u.id, { id: u.id, def: u.def, owner: u.owner, x: u.x, z: u.z });
       for (const g of p.ghosts.values()) if (p.visible[Nav.cell(g.x, g.z)] && !this.get(g.id)) p.ghosts.delete(g.id);
     }
@@ -268,7 +268,10 @@ export class Sim {
       else if (cmd.c === "rally") f.rally = { x: cmd.x, z: cmd.z };
       else {
         if (!f.def.build.options.includes(cmd.def)) return `${f.def.id} cannot build ${cmd.def}`;
-        if (cmd.count > 0) {
+        if (cmd.count > 0 && DEFS[cmd.def].from) {
+          if (onOrder(f, cmd.def)) return `${cmd.def} is already on order there`;
+          f.queue.push({ def: cmd.def, n: 1 }); // once is enough, however many were asked for
+        } else if (cmd.count > 0) {
           const last = f.queue[f.queue.length - 1];
           if (last?.def === cmd.def) last.n = Math.min(99, last.n + cmd.count);
           else f.queue.push({ def: cmd.def, n: Math.min(99, cmd.count) });
@@ -281,7 +284,12 @@ export class Sim {
             q.n -= take; left -= take;
             if (q.n <= 0) f.queue.splice(i, 1);
           }
-          if (left > 0 && f.making?.def === cmd.def) f.making = null;
+          if (left > 0 && f.making?.def === cmd.def) {
+            const d = DEFS[cmd.def], p = this.players[player]!;
+            // a unit that is called off is lost. An upgrade has held up the factory as well, so what went into it comes back, as far as there is room
+            if (d.from) { p.metal = Math.min(p.capM, p.metal + d.metal * f.making.progress); p.energy = Math.min(p.capE, p.energy + d.energy * f.making.progress); }
+            f.making = null;
+          }
         }
       }
       return null;
@@ -453,12 +461,13 @@ export class Sim {
   // ------------------------------------------------------------------ economy
 
   private stepFactory(f: Unit): void {
-    if (f.making || !f.queue.length) return;
-    if (this.players[f.owner]!.count >= UNIT_CAP) return;
-    const q = f.queue[0]!;
+    if (f.making) return;
+    // an upgrade adds no unit, so at the limit it goes ahead of the units that wait
+    const i = this.players[f.owner]!.count < UNIT_CAP ? 0 : f.queue.findIndex((q) => DEFS[q.def].from), q = f.queue[i];
+    if (!q) return;
     f.making = { def: q.def, progress: 0 };
-    if (--q.n <= 0) f.queue.shift();
-    if (f.repeat) {
+    if (--q.n <= 0) f.queue.splice(i, 1);
+    if (f.repeat && !DEFS[q.def].from) {
       const last = f.queue[f.queue.length - 1];
       if (last?.def === q.def) last.n++;
       else f.queue.push({ def: q.def, n: 1 });
@@ -517,16 +526,21 @@ export class Sim {
       if (u.making && u.making.progress >= 1) this.finishUnit(u);
       else if (u.def.cls === "building" && u.progress >= 1 && u.progress !== 1) {
         u.progress = 1;
-        p.stats.built++;
-        this.fx.push({ k: "done", owner: p.id, x: u.x, z: u.z, def: u.def.id });
-        this.tell(p.id, "built", u, `${u.def.id} finished`);
+        this.finishBuilding(u);
       }
     }
+  }
+
+  private finishBuilding(u: Unit): void {
+    this.players[u.owner]!.stats.built++;
+    this.fx.push({ k: "done", owner: u.owner, x: u.x, z: u.z, def: u.def.id });
+    this.tell(u.owner, "built", u, `${u.def.id} finished`);
   }
 
   private finishUnit(f: Unit): void {
     const def = DEFS[f.making!.def], p = this.players[f.owner]!;
     f.making = null;
+    if (def.from) { f.hp *= def.hp / f.def.hp; f.def = def; return this.finishBuilding(f); }
     const to = f.rally ?? { x: WORLD / 2, z: WORLD / 2 };
     const a = Math.atan2(to.x - f.x, to.z - f.z), r = (f.def.size * CELL) / 2 + def.radius + 8;
     let x = f.x + Math.sin(a) * r, z = f.z + Math.cos(a) * r;
@@ -869,10 +883,10 @@ export class Sim {
     const k = this.players[by];
     if (k && by !== v.owner) {
       k.stats.killed++;
-      k.stats.metalKilled += v.def.metal * v.progress;
+      k.stats.metalKilled += worth(v.def) * v.progress;
       if (this.detects(by, v)) this.tell(by, "killed", v, `destroyed enemy ${v.def.id}`);
     }
-    const metal = v.def.metal * WRECK_SHARE * v.progress;
+    const metal = worth(v.def) * WRECK_SHARE * v.progress;
     if (v.def.cls !== "air" && v.def.id !== "commander" && metal >= 12) {
       const id = this.nextId++;
       this.wrecks.set(id, { id, def: v.def, x: v.x, z: v.z, heading: v.heading, metal, full: metal });
@@ -1024,6 +1038,9 @@ export class Sim {
     return `${this.tick}:${this.units.length}:${h.toString(16)}`;
   }
 }
+
+/** Is a factory making one of these, or about to? */
+export const onOrder = (f: Unit, def: DefId): boolean => f.making?.def === def || f.queue.some((q) => q.def === def);
 
 export function canHit(u: Unit, v: Unit): boolean {
   const h = u.def.weapon?.hits;

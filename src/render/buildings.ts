@@ -200,6 +200,27 @@ export const buildings: Partial<Record<DefId, Plan>> = {
     },
   },
 
+  /** The old one with more on it, so that one sees it has been upgraded. */
+  land_factory_2: {
+    body: (k) => { buildings.land_factory!.body(k); buildings.land_factory_2!.extra!(k); },
+    extra: (k) => {
+      // another floor on the high hall
+      k.box(26, 11.6, 11, 0, 27, -31, PALE, { bevel: 0.45, taper: [0.94, 0.86] }).box(25.6, 0.9, 10.4, 0, 33, -31, DARK, M).box(20, 0.5, 6.4, 0, 33.6, -31, WHITE, { ...TEAM, bevel: 0.12 }).box(20, 2.4, 0.5, 0, 29.4, -25.7, "#9fd4e6", { skin: GLASS, lod: 1, glow: 0.9, rx: -0.13 }).box(23, 1.3, 1.2, 0, 26, -25.4, WHITE, TEAM);
+      for (let i = 0; i < 6; i++) k.box(0.35, 2.7, 0.6, -10 + i * 4, 29.4, -25.5, DARK, { ...S, rx: -0.13 }); aerial(k, 8, 33.6, -33, 9); aerial(k, -9, 33.6, -33, 12);
+      // a gate where the heavy units drive out, with the two bars of level 2 on it
+      k.box(46, 4.4, 5, 0, 25.4, 29.6, HULL, { bevel: 0.4 }).box(47, 0.7, 5.8, 0, 27.8, 29.6, DARK, M).box(38, 0.4, 3.4, 0, 28.2, 29.6, WHITE, { ...TEAM, bevel: 0.1 }).box(44, 0.8, 0.8, 0, 22.9, 31.4, LAMP, { ...MP, glow: 0.8 });
+      k.both((b) => {
+        b.box(5.4, 2.6, 0.5, 4.2, 25.4, 32.2, WHITE, shine(1.7)).box(5.4, 0.4, 2.2, 4.2, 28.5, 29.6, WHITE, shine(1.5));
+        b.box(8.6, 24, 8, 25, 14.4, 29.4, HULL, { taper: 0.86, bevel: 0.5 }).box(7, 10, 0.7, 25, 11.4, 33.6, WHITE, { ...TEAM, rx: -0.05, bevel: 0.2 }).box(8.4, 1.2, 8, 25, 27, 29.4, DARK, M).prism([[-4, 0], [4, 0], [2.6, 2.4], [-2.6, 2.4]], 7, 25, 27.6, 29.4, OCHRE, { bevel: 0.3 }).ball(0.9, 25, 31, 29.4, "#ff5a3c", { ...MP, glow: 1.8 });
+        b.box(5, 1.6, 0.5, 25, 19.4, 33.2, IRON, { ...M, skin: GRILLE }); danger(b, 8.8, 1, 0.4, 25, 4.6, 33.9, { bevel: 0.05 }); ladder(b, 20.4, 3, 25, 29.4, -Math.PI / 2, 1.4); b.pipe([[21, 9, 27], [17.6, 9, 27], [17.6, 21, 28.4], [17.6, 23.6, 29]], 0.45, RUST, { lod: 1, bend: 1.4 });
+        // a power house on the roof of each hall, with a large fan, and what it feeds
+        b.box(12.6, 7.4, 21, 30, 18.4, -3.6, DARK, { taper: [0.9, 0.95], bevel: 0.4 }).box(11, 0.8, 19.6, 30, 22.4, -3.6, HULL, { bevel: 0.2 }).box(0.6, 3.2, 16, 36.1, 18.4, -3.6, WHITE, { ...TEAM, rz: 0.09, bevel: 0.14 }).box(0.5, 1, 15, 23.7, 20, -3.6, WHITE, shine(1.3)); fan(b, 4, 30, 22.8, -8, 5); fan(b, 4, 30, 22.8, 1.4, -5);
+        for (const z of [10, 15.2]) b.lathe([[0, -4.6], [1.6, -4.6], [2.3, -3.8], [2.3, 3.8], [1.6, 4.6], [0, 4.6]], 30, 20.4, z, BRASS, { rz: Math.PI / 2, skin: PLAIN }).box(1, 3.4, 3.8, 27.4, 18.4, z, DARK, M).box(1, 3.4, 3.8, 32.6, 18.4, z, DARK, M); b.pipe([[25.6, 20.4, 10], [23.6, 20.4, 10], [23.6, 20.4, 7.6]], 0.5, STEEL, { lod: 1 });
+        b.lathe([[0, 0], [2.2, 0], [1.9, 4], [1.6, 14], [2, 14.4], [2, 15.8], [1.5, 15.8], [1.3, 12], [0, 12]], 20, 20, -34.4, RUST, { skin: PLAIN }).ring(1.85, 0.2, 20, 28.6, -34.4, STEEL, S).ring(1.8, 0.2, 20, 31.4, -34.4, STEEL, S).lathe([[0, 0], [1.25, 0], [0, 0.1]], 20, 34.6, -34.4, "#ff8a3c", { ...MP, glow: 1.1 });
+      });
+    },
+  },
+
   air_factory: {
     body: (k) => {
       base(k, 78, 2.6, 11);

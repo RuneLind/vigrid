@@ -8,7 +8,20 @@ import { readWheel, type WheelPrefs } from "./wheel.ts";
 
 export type Mode = "attackMove" | "patrol" | "guard" | "repair" | "reclaim" | "overcharge" | "move";
 export const GRID_KEYS = ["q", "w", "e", "r", "a", "s", "d", "f", "z", "x", "c", "v"];
+/** A factory has nothing on F, which is full screen, and only Z after that: the other letters are taken. */
+const FACTORY_KEYS = [...GRID_KEYS.slice(0, 7), "z"];
 const DRAG = 6;
+
+/** What the panel offers to build, and the key for each. A key of "" is none. */
+export interface Choice { def: DefId; key: string }
+/** The choices of the factory with the highest level, the first of them if there are more. Whatever another one can be upgraded to comes last. */
+export function factoryMenu(sel: Unit[]): { maker: Unit; choices: Choice[] } | null {
+  const all = sel.filter((u) => u.def.build && u.def.cls === "building");
+  if (!all.length) return null;
+  const maker = all.reduce((a, b) => (b.def.level > a.def.level ? b : a)), own = maker.def.build!.options;
+  const more = new Set(all.flatMap((u) => u.def.build!.options.filter((d) => DEFS[d].from && !own.includes(d))));
+  return { maker, choices: [...own.map((def, i) => ({ def, key: FACTORY_KEYS[i] ?? "" })), ...[...more].map((def) => ({ def, key: "" }))] };
+}
 
 export interface Hooks { speed(step: number): void; pause(): void; help(): void; full(): void; changed(): void; sound(id: SoundId): void }
 
@@ -352,7 +365,7 @@ export class Controls {
     if (k === "k") return this.hooks.pause();
     if (k === "l") return this.hooks.speed(1);
     const sel = this.selection.filter((u) => u.owner === this.me);
-    const slot = GRID_KEYS.indexOf(k), builder = sel.find((u) => u.def.build && u.def.cls !== "building"), fac = sel.find((u) => u.def.build && u.def.cls === "building");
+    const slot = GRID_KEYS.indexOf(k), builder = sel.find((u) => u.def.build && u.def.cls !== "building"), menu = builder ? null : factoryMenu(sel);
     if (k === "v" && !(builder && (this.buildKeys || this.overlay.place))) { const all = this.views; return this.look(all[(all.indexOf(Math.max(-1, this.overlay.viewer)) + 1) % all.length]!); }
     if (this.open && !e.ctrlKey && !e.altKey) { // Ctrl+T and Ctrl+O are the browser's
       if (k === "o" && this.overlay.viewer < 0) return this.setFog(!this.fog);
@@ -360,7 +373,8 @@ export class Controls {
     }
     if (this.me < 0) return;
     if (slot >= 0 && builder && this.buildKeys) { const d = builder.def.build!.options[slot]; if (d) this.startPlace(d); return; }
-    if (slot >= 0 && fac && !builder) { const d = fac.def.build!.options[slot]; if (d) { this.queueUnit(d, e.shiftKey ? 5 : 1); return; } }
+    const made = menu?.choices.find((c) => c.key === k);
+    if (made) return this.queueUnit(made.def, e.shiftKey ? 5 : 1);
     if (k === "Tab") {
       e.preventDefault();
       const idle = this.sim.units.filter((u) => u.owner === this.me && !u.dead && u.progress >= 1 && u.def.build && u.def.cls !== "building" && !u.orders.length);

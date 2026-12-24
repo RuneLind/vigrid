@@ -6,10 +6,10 @@ export const CELL = 16; // nav / footprint cell
 export const COLS = WORLD / CELL; // 128
 
 export type DefId =
-  | "commander" | "engineer" | "scout" | "raider" | "tank" | "artillery" | "flak" | "jotun"
+  | "commander" | "engineer" | "scout" | "raider" | "tank" | "artillery" | "flak" | "heavy_tank" | "sniper" | "jotun"
   | "fighter" | "bomber"
   | "mex" | "solar" | "fusion" | "fabricator" | "silo" | "radar"
-  | "land_factory" | "air_factory" | "forge"
+  | "land_factory" | "land_factory_2" | "air_factory" | "forge"
   | "laser_tower" | "aa_tower" | "bastion";
 
 export type WeaponKind = "laser" | "shell" | "arty" | "missile" | "bomb";
@@ -32,6 +32,10 @@ export interface UnitDef {
   /** one line shown to the player and to the LLM */
   role: string;
   cls: "building" | "ground" | "air";
+  /** 1 from the start, 2 after an upgrade, 3 for the Forge and what it makes */
+  level: 1 | 2 | 3;
+  /** the building this one is an upgrade of. Its price comes on top of that one's */
+  from?: DefId;
   metal: number;
   energy: number;
   /** build-power seconds */
@@ -99,9 +103,19 @@ const spec: Record<DefId, Spec> = {
     cls: "ground", metal: 125, energy: 1000, work: 110, hp: 560, radius: 6, height: 9, speed: 40, turn: 3, vision: 200,
     weapon: { kind: "missile", range: 230, damage: 48, reload: 0.9, speed: 330, splash: 22, hits: "air" },
   },
+  heavy_tank: {
+    name: "Berserk", role: "heavy tank: few and tough, breaks a line of tanks, loses to bastions and to long-range guns behind tanks",
+    cls: "ground", level: 2, metal: 700, energy: 6500, work: 560, hp: 4500, radius: 10, height: 12, speed: 27, turn: 1.8, vision: 190,
+    weapon: { kind: "shell", range: 145, damage: 250, reload: 1.7, speed: 240, splash: 18, hits: "ground" },
+  },
+  sniper: {
+    name: "Ull", role: "long-range gun: kills heavy tanks from behind your own, slow to reload, loses to crowds and to anything that gets close",
+    cls: "ground", level: 2, metal: 520, energy: 5200, work: 430, hp: 700, radius: 7, height: 10, speed: 31, turn: 2, vision: 200,
+    weapon: { kind: "laser", range: 270, damage: 1250, reload: 4, speed: 0, splash: 0, hits: "ground" },
+  },
   jotun: {
     name: "Jotun", role: "experimental walker: slow, enormous, breaks bases",
-    cls: "ground", metal: 5200, energy: 52000, work: 4200, hp: 34000, radius: 20, height: 50, speed: 21, turn: 1.2, vision: 260,
+    cls: "ground", level: 3, metal: 5200, energy: 52000, work: 4200, hp: 34000, radius: 20, height: 50, speed: 21, turn: 1.2, vision: 260,
     weapon: { kind: "laser", range: 215, damage: 520, reload: 0.9, speed: 0, splash: 26, hits: "ground" },
   },
   fighter: {
@@ -141,7 +155,13 @@ const spec: Record<DefId, Spec> = {
   land_factory: {
     name: "Land factory", role: "builds ground units",
     cls: "building", metal: 480, energy: 900, work: 260, hp: 3000, radius: 38, height: 24, size: 5, vision: 150,
-    build: { power: 10, range: 0, options: ["engineer", "scout", "raider", "tank", "artillery", "flak"] },
+    build: { power: 10, range: 0, options: ["engineer", "scout", "raider", "tank", "artillery", "flak", "land_factory_2"] },
+    store: { metal: 100, energy: 100 },
+  },
+  land_factory_2: {
+    name: "Level 2 land factory", role: "builds ground units, the heavy ones too, twice as fast",
+    cls: "building", level: 2, from: "land_factory", metal: 700, energy: 5000, work: 450, hp: 6000, radius: 38, height: 24, size: 5, vision: 160,
+    build: { power: 20, range: 0, options: ["engineer", "scout", "raider", "tank", "artillery", "flak", "heavy_tank", "sniper"] },
     store: { metal: 100, energy: 100 },
   },
   air_factory: {
@@ -151,7 +171,7 @@ const spec: Record<DefId, Spec> = {
   },
   forge: {
     name: "Forge", role: "builds the experimental Jotun",
-    cls: "building", metal: 1600, energy: 12000, work: 1100, hp: 5500, radius: 54, height: 40, size: 7, vision: 170,
+    cls: "building", level: 3, metal: 1600, energy: 12000, work: 1100, hp: 5500, radius: 54, height: 40, size: 7, vision: 170,
     build: { power: 30, range: 0, options: ["jotun"] },
   },
   laser_tower: {
@@ -174,11 +194,14 @@ const spec: Record<DefId, Spec> = {
 export const DEFS = Object.fromEntries(
   Object.entries(spec).map(([id, s]) => [
     id,
-    { height: 10, speed: 0, turn: 3, vision: 150, radar: 0, size: 0, ...s, id: id as DefId } satisfies UnitDef,
+    { level: 1, height: 10, speed: 0, turn: 3, vision: 150, radar: 0, size: 0, ...s, id: id as DefId } satisfies UnitDef,
   ]),
 ) as Record<DefId, UnitDef>;
 
 export const DEF_IDS = Object.keys(DEFS) as DefId[];
+
+/** All the metal that has gone into one: an upgraded building has been paid for twice. */
+export const worth = (d: UnitDef): number => d.metal + (d.from ? worth(DEFS[d.from]) : 0);
 
 /** Overcharge: the commander's manual one-shot weapon. */
 export const OVERCHARGE = { energy: 500, damage: 1800, splash: 22, range: 135, cooldown: 5 };

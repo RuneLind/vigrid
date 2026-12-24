@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import * as THREE from "three";
 import { StrategicCamera } from "../src/render/camera.ts";
+import { ICON_WRECK, Sprites } from "../src/render/icons.ts";
 import { Lines, Rings } from "../src/render/signs.ts";
-import { DEFS } from "../src/sim/defs.ts";
+import { DEF_IDS, DEFS } from "../src/sim/defs.ts";
 
 test("rings and lines show what was put this frame, no more than there is room for, and nothing when there is nothing", () => {
   const rings = new Rings(3, new StrategicCamera(() => 0)), lines = new Lines(3), c = new THREE.Color("#62c466"), g = lines.mesh.geometry as THREE.InstancedBufferGeometry;
@@ -39,4 +40,19 @@ test("the square that a ring is drawn on has room for its line and dark rim, and
     }
   }
   expect(wrong.slice(0, 5)).toEqual([]);
+});
+
+test("the sheet of symbols has a place for each of them, the wreck last, and level 2 looks like level 1 with something more", () => {
+  const at: number[][] = [], drawn: number[] = [];
+  let sheet = { width: 0, height: 0 }, deep = 0, strokes = 0;
+  const c = new Proxy({} as Record<string, unknown>, { set: () => true, get: (_, k) => (...a: number[]) => {
+    if (k === "save") { if (!deep++) { at.push([]); strokes = 0; } } else if (k === "restore") { if (!--deep) drawn.push(strokes); }
+    else if (k === "translate" && deep === 1) at.at(-1)!.push(...a); else if (k === "fill" || k === "stroke") strokes++;
+  } });
+  Object.assign(globalThis, { document: { createElement: () => (sheet = { width: 0, height: 0, getContext: () => c } as never) } });
+  try { new Sprites("icons", 1); } finally { delete (globalThis as Record<string, unknown>).document; }
+  expect([at.length, ICON_WRECK]).toEqual([DEF_IDS.length + 3, DEF_IDS.length + 2]);
+  expect(new Set(at.map((p) => p.slice(0, 2).join())).size).toBe(at.length);
+  for (const [x, y] of at) expect([x! > 0, x! < sheet.width, y! > 0, y! < sheet.height]).toEqual([true, true, true, true]);
+  expect(drawn[DEF_IDS.indexOf("land_factory_2")]!).toBeGreaterThan(drawn[DEF_IDS.indexOf("land_factory")]!);
 });

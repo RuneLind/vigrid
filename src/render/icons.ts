@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { DEFS, DEF_IDS, type DefId } from "../sim/defs.ts";
 
-const COLS = 8, ROWS = 4, PX = 64;
 export const ICON_BLIP = DEF_IDS.length, ICON_SPOT = DEF_IDS.length + 1, ICON_WRECK = DEF_IDS.length + 2;
+/** The sheet of symbols grows a row at a time, so that there is always a place for the last one. */
+const COLS = 8, ROWS = Math.ceil((ICON_WRECK + 1) / COLS), PX = 64;
 export const iconIndex = (id: DefId) => DEF_IDS.indexOf(id);
 
 type Ctx = CanvasRenderingContext2D;
@@ -25,6 +26,8 @@ const draw: Record<DefId, (c: Ctx) => void> = {
   tank: (c) => { diamond(c, 26); ink(c, 5); line(c, -12, 0, 0, -11, 12, 0); line(c, -12, 10, 0, -1, 12, 10); },
   artillery: (c) => { diamond(c); ink(c, 5); dot(c, 0, 5, 5); line(c, 0, 5, 0, -13); },
   flak: (c) => { diamond(c); ink(c, 5); line(c, 0, 11, 0, -10); line(c, -7, -2, 0, -10, 7, -2); },
+  heavy_tank: (c) => { diamond(c, 26); ink(c, 6); line(c, -13, 0, 0, -12, 13, 0); poly(c, [[0, -2], [13, 9], [0, 19], [-13, 9]]); c.fill(); },
+  sniper: (c) => { diamond(c); ink(c, 4); c.beginPath(); c.arc(0, 0, 7, 0, 7); c.stroke(); line(c, 0, -15, 0, 15); line(c, -15, 0, 15, 0); },
   jotun: (c) => { hex(c, 29); ink(c, 6); line(c, -13, -11, -5, 2, -13, 14); line(c, 13, -11, 5, 2, 13, 14); line(c, 0, -15, 0, 15); },
   fighter: (c) => { tri(c); ink(c, 5); line(c, 0, -8, 0, 12); },
   bomber: (c) => { tri(c); ink(c); dot(c, 0, 5, 7); },
@@ -35,6 +38,7 @@ const draw: Record<DefId, (c: Ctx) => void> = {
   silo: (c) => { square(c, 16); ink(c, 5); line(c, -10, -5, 10, -5); line(c, -10, 5, 10, 5); },
   radar: (c) => { square(c, 15); ink(c, 4); c.beginPath(); c.arc(0, 7, 12, 3.9, 5.5); c.stroke(); dot(c, 0, 6, 4); },
   land_factory: (c) => { square(c, 23); ink(c, 6); poly(c, [[0, -13], [13, 0], [0, 13], [-13, 0]]); c.fill(); },
+  land_factory_2: (c) => draw.land_factory(c),
   air_factory: (c) => { square(c, 23); ink(c); poly(c, [[0, -14], [14, 11], [-14, 11]]); c.fill(); },
   forge: (c) => { square(c, 27); ink(c, 6); poly(c, Array.from({ length: 6 }, (_, i) => [Math.sin(i * 1.0472) * 16, -Math.cos(i * 1.0472) * 16])); c.fill(); },
   laser_tower: (c) => { square(c, 15); ink(c, 5); line(c, 0, -11, 0, 11); },
@@ -42,7 +46,12 @@ const draw: Record<DefId, (c: Ctx) => void> = {
   bastion: (c) => { square(c, 20); ink(c, 6); line(c, -6, -14, -6, 14); line(c, 6, -14, 6, 14); },
 };
 
-export function drawIcon(c: Ctx, id: DefId): void { draw[id](c); }
+export function drawIcon(c: Ctx, id: DefId): void {
+  if (DEFS[id].level !== 2) return draw[id](c);
+  // level 2: the symbol a little smaller, over two bars
+  c.save(); c.translate(0, -6); c.scale(0.8, 0.8); draw[id](c); c.restore();
+  for (const x of [-10, 10]) { poly(c, [[x - 7, 20], [x + 7, 20], [x + 7, 27], [x - 7, 27]]); c.lineWidth = 7; c.strokeStyle = "#000"; c.stroke(); c.fillStyle = "#fff"; c.fill(); }
+}
 
 /** The same symbol as a data URL, for the build menu. */
 const urls = new Map<string, string>();
@@ -53,7 +62,7 @@ export function iconUrl(id: DefId, color: string): string {
     const layer = () => { const cv = document.createElement("canvas"); cv.width = cv.height = PX; return { cv, c: cv.getContext("2d")! }; };
     const mark = layer(), out = layer();
     mark.c.translate(PX / 2, PX / 2);
-    draw[id](mark.c);
+    drawIcon(mark.c, id);
     out.c.drawImage(mark.cv, 0, 0);
     out.c.globalCompositeOperation = "multiply"; // white becomes the team colour, black stays
     out.c.fillStyle = color;
@@ -70,7 +79,7 @@ function atlas(): THREE.CanvasTexture {
   cv.width = COLS * PX; cv.height = ROWS * PX;
   const c = cv.getContext("2d")!;
   const cell = (i: number, f: (c: Ctx) => void) => { c.save(); c.translate(((i % COLS) + 0.5) * PX, (Math.floor(i / COLS) + 0.5) * PX); f(c); c.restore(); };
-  DEF_IDS.forEach((id, i) => cell(i, draw[id]));
+  DEF_IDS.forEach((id, i) => cell(i, (c) => drawIcon(c, id)));
   cell(ICON_BLIP, (k) => { k.beginPath(); k.arc(0, 0, 11, 0, 7); frame(k); });
   cell(ICON_SPOT, (k) => { k.lineWidth = 12; k.strokeStyle = "#000"; k.beginPath(); k.arc(0, 0, 15, 0, 7); k.stroke(); k.lineWidth = 6; k.strokeStyle = "#fff"; k.stroke(); });
   cell(ICON_WRECK, (k) => { k.lineWidth = 11; k.strokeStyle = "#000"; line(k, -10, -10, 10, 10); line(k, 10, -10, -10, 10); k.lineWidth = 5; k.strokeStyle = "#fff"; line(k, -10, -10, 10, 10); line(k, 10, -10, -10, 10); });
@@ -139,5 +148,5 @@ export const iconSize = (id: DefId): number => {
   const d = DEFS[id];
   if (id === "commander") return 17;
   if (id === "jotun") return 19;
-  return d.cls === "building" ? (d.size >= 5 ? 15 : d.size === 3 ? 11 : 9.5) : 11;
+  return (d.cls === "building" ? (d.size >= 5 ? 15 : d.size === 3 ? 11 : 9.5) : 11) * (d.level === 2 ? 1.25 : 1); // room for the bars
 };

@@ -84,6 +84,23 @@ test("a slow click on a factory at work is heard", async () => {
   expect(f.repeat).toBe(false);
 });
 
+test("the panel upgrades a factory, shows how far it has come and calls it off", async () => {
+  const { s, f } = setup(), h = await panel(s, [f]), up = () => h.button("Upgrade"), keys = () => h.all().filter((b) => $("build").children.includes(b)).map((b) => b.children.find((k) => k.tag === "kbd")?.textContent ?? "").slice(0, -1).join("");
+  expect(keys()).toBe("QWERASD");
+  expect(up().textContent).toContain("Upgrade");
+  expect(up().title).not.toContain("Shift"); // one is all there is
+  expect(h.click("Upgrade", () => {})).toEqual(["queue land_factory_2 1"]);
+  up().oncontextmenu!({ preventDefault() {}, shiftKey: false }); expect(h.asked.splice(0)).toEqual(["queue land_factory_2 -1"]);
+  f.making = { def: "land_factory_2", progress: 0.42 }; h.draw();
+  expect($("info").textContent).toContain(`Becoming a ${DEFS.land_factory_2.name}, 42%`);
+  expect(up().children.at(-1)!.textContent).toBe("1");
+  f.making = null; f.def = DEFS.land_factory_2; h.draw();
+  expect([keys(), !!up(), !!h.button(DEFS.heavy_tank.name), !!h.button(DEFS.sniper.name)]).toEqual(["QWERASDZ", false, true, true]);
+  // the higher of the two decides, wherever it stands in the selection, and the other can still be upgraded with the button
+  const g = s.spawn("land_factory", 0, f.x + 90, f.z + 90, 1);
+  for (const both of [[f, g], [g, f]]) { h.ctl.selection = both; h.draw(); expect([keys(), h.click("Upgrade", () => {})]).toEqual(["QWERASDZ", ["queue land_factory_2 1"]]); }
+});
+
 test("a slow click on a command, a building or a kind of unit is heard", async () => {
   const { s, b } = setup(), t = s.spawn("tank", 0, b.x + 60, b.z + 60, 1), u = s.spawn("tank", 0, b.x + 60, b.z + 90, 1), h = await panel(s, [b]);
   expect(h.click("Patrol", () => { b.hp -= 50; })).toEqual(["mode patrol"]);

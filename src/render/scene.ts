@@ -389,8 +389,9 @@ export class Scene3D {
     }
     if (u.making && d.cls === "building") {
       const md = DEFS[u.making.def], pr = Math.min(0.999, u.making.progress);
-      o.position.set(x, y + 5, z + 6); o.rotation.set(0, 0, 0); o.updateMatrix();
-      this.part(md.id, "body")!.put(o.matrix, col, pr, 0, 0, solid(md.id, "body", pr));
+      // what an upgrade adds rises on the factory itself. Anything else stands on its floor
+      if (md.from) this.part(md.id, "extra")!.put(o.matrix, col, pr, flash, 0, solid(md.id, "extra", pr), y);
+      else { o.position.set(x, y + 5, z + 6); o.rotation.set(0, 0, 0); o.updateMatrix(); this.part(md.id, "body")!.put(o.matrix, col, pr, 0, 0, solid(md.id, "body", pr)); }
       if (model(md.id).legs) this.drawLegs(null, md, o.matrix, alpha, y + 5, col, pr, 0);
       const mt = this.part(md.id, "turret");
       if (mt) { this.m2.makeTranslation(0, model(md.id).ty ?? 0, 0).premultiply(o.matrix); mt.put(this.m2, col, pr, 0, 0, solid(md.id, "turret", pr)); }

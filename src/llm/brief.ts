@@ -9,8 +9,10 @@ export function buildBrief(sim: Sim, me: number, style: string): string {
     const bits = [`${d.metal}M ${d.energy}E`, `hp ${d.hp}`];
     if (d.speed) bits.push(`speed ${d.speed}`);
     if (w) bits.push(`range ${w.range}${w.minRange ? ` (min ${w.minRange})` : ""}`, `dps ${Math.round(w.damage / w.reload)} vs ${w.hits}`);
-    return `- ${id}: ${d.role}. ${bits.join(", ")}`;
+    return `- ${id}: ${d.role}. ${d.from ? `Upgrade of ${d.from}, at this price. ` : ""}${bits.join(", ")}`;
   }).join("\n");
+  const factories = DEF_IDS.filter((id) => DEFS[id].cls === "building" && DEFS[id].build).map((id) => `${id} makes: ${DEFS[id].build!.options.filter((o) => !DEFS[o].from).join(", ")}.`).join(" ");
+  const upgrades = DEF_IDS.flatMap((id) => (DEFS[id].from ? [`A finished ${DEFS[id].from} becomes a ${id} with {"do":"produce","who":"#31","what":"${id}"}.`] : [])).join(" ");
 
   const rows: string[] = [];
   for (let r = 0; r < 16; r++) {
@@ -37,7 +39,8 @@ Metal (M) and energy (E) flow in per second and are spent gradually while things
 UNITS AND STRUCTURES (cost, stats)
 ${units}
 Builders (commander, engineer) can build: ${DEFS.engineer.build!.options.join(", ")}.
-land_factory makes: ${DEFS.land_factory.build!.options.join(", ")}. air_factory makes: ${DEFS.air_factory.build!.options.join(", ")}. forge makes: jotun.
+${factories}
+${upgrades} The upgrade waits its turn in the queue, and the factory makes nothing while it runs. Builders can assist. It is taken once, also with repeat on, and keeps the queue. Cancelling it gives back what it has cost so far.
 Raiders are cheap map control and kill undefended extractors. Tanks win straight fights. Artillery outranges towers but needs tanks in front. Aircraft ignore terrain. Units fire on their own at anything in range.
 
 MAP ${16}x${16} sectors, ${CELL * 8} units each, columns ${LETTERS[0]}-${LETTERS[15]} west to east, rows 1-16 north to south.
@@ -54,7 +57,7 @@ Each order: {"do":KIND,"who":...,"what":...,"where":...,"count":N,"type":...,"qu
 Places ("where"): a sector "F7", a metal spot "m12", a unit or building "#31", or "home". M7 is a sector, m7 a metal spot.
 Who: ids "#5" or "#5,#8", a squad name, "idle" (idle builders), "builders", or "army" (all squads and the reserve).
 - build: who=builder, what=structure, where=place. {"do":"build","who":"#5","what":"mex","where":"m4"}. A free legal position near the place is chosen for you. Several orders for the same unit or squad in one reply are carried out one after the other. The first one replaces what it was doing, unless you add "queue":true.
-- produce: who=factory id, what=unit, count. repeat: who=factory id, what="on" or "off" (keeps cycling the queue). cancel: who=factory, what=unit, count.
+- produce: who=factory id, what=unit or upgrade, count. repeat: who=factory id, what="on" or "off" (keeps cycling the queue). cancel: who=factory, what=unit or upgrade, count.
 - rally: who=factory id or "all", where. New combat units join the squad "reserve".
 - squad: move units between squads. who=source squad or ids, what=target squad name, optional count and type. {"do":"squad","who":"reserve","what":"alpha","type":"raider","count":6}
 - attack: who=squad, where. Moves there and fights everything on the way. move: goes there without stopping to fight (use it to retreat). patrol: who, where.

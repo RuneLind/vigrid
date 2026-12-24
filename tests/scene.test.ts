@@ -10,6 +10,7 @@ import { Batch, Scene3D } from "../src/render/scene.ts";
 import { ALL, BOTH } from "../src/render/sight.ts";
 import { Terrain } from "../src/render/terrain.ts";
 import { Traces } from "../src/render/traces.ts";
+import { DEFS } from "../src/sim/defs.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { Sim, angleDiff, type Unit } from "../src/sim/sim.ts";
 import { sameLuck } from "./luck.ts";
@@ -76,6 +77,18 @@ test("a builder's beams come out of its tool once it has turned to its work, and
     expect((x! - u.x) * sin + (z! - u.z) * cos).toBeGreaterThan(u.def.radius * 0.5); // on the side of its work
     expect(Math.hypot(x! - u.x, z! - u.z)).toBeLessThan(u.def.radius * 1.2);
   }
+});
+
+test("what an upgrade adds rises on the factory itself, and a unit on its floor", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("land_factory", b.x + 90, b.z)!, f = sim.spawn("land_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
+  cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
+  const seen: [string, number[], number][] = [], part = (id: string, name: string) => (name === "turret" && id !== "tank" ? null : { put: (m: Matrix4, _c: Color, p: number) => { if (id !== "commander") seen.push([`${id} ${name}`, new Vector3().setFromMatrixPosition(m).toArray(), p]); } });
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part }), look = () => { seen.length = 0; draw(scene, -1); return seen.map(([what, , p]) => [what, p]); };
+  f.making = { def: "land_factory_2", progress: 0.5 };
+  expect(look()).toEqual([["land_factory body", 1], ["land_factory_2 extra", 0.5]]);
+  expect(seen[1]![1]).toEqual(seen[0]![1]);
+  f.making = null; f.def = DEFS.land_factory_2; expect(look()).toEqual([["land_factory_2 body", 1]]);
+  f.making = { def: "tank", progress: 0.5 }; look(); expect(seen[1]![1][1]).toBeGreaterThan(seen[0]![1][1]! + 3);
 });
 
 test("what an enemy builds out of sight leaves the metal and the trees there as they are, until the player has seen it", () => {

@@ -67,6 +67,15 @@ describe("report", () => {
     expect(buildBrief(s, 0, "rush")).toBe(a);
     expect(a).toContain("rush");
   });
+
+  test("the brief says what each factory makes, and how one is upgraded", () => {
+    const a = buildBrief(duel(), 0, "");
+    expect(a).toContain("land_factory_2 makes: engineer, scout, raider, tank, artillery, flak, heavy_tank, sniper.");
+    expect(a).toContain("land_factory makes: engineer, scout, raider, tank, artillery, flak.");
+    expect(a).toContain("forge makes: jotun.");
+    expect(a).toContain('A finished land_factory becomes a land_factory_2 with {"do":"produce","who":"#31","what":"land_factory_2"}.');
+    for (const id of ["land_factory_2", "heavy_tank", "sniper"]) expect(a).toContain(`- ${id}: `);
+  });
 });
 
 describe("orders", () => {
@@ -97,6 +106,19 @@ describe("orders", () => {
     const failed = r.split("\n").find((l) => l.startsWith("ORDERS THAT FAILED"))!;
     expect(failed).toContain("ghosts"); expect(failed).toContain("death_star"); expect(failed).toContain("no such enemy in sight");
     expect(c.report()).not.toContain("ORDERS THAT FAILED"); // told once
+  });
+
+  test("a model can upgrade a factory, once each, and call it off", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, [f, g] = [90, -90].map((dx) => { const at = s.findPlacement("land_factory", b.x + dx, b.z)!; return s.spawn("land_factory", 0, at.x, at.z, 1); }) as [Unit, Unit];
+    const say = (o: Omit<LlmReply["orders"][number], "do"> & { do: string }) => c.execute({ plan: "", orders: [o] } as LlmReply).length, failed = () => c.report().split("\n").find((l) => l.startsWith("ORDERS THAT FAILED")) ?? "";
+    expect(say({ do: "produce", what: "land_factory_2", who: `#${f.id}` })).toBe(1);
+    expect(f.queue).toEqual([{ def: "land_factory_2", n: 1 }]);
+    expect(say({ do: "produce", what: "land_factory_2", who: `#${f.id}` })).toBe(0); expect(failed()).toContain("already on order");
+    expect(say({ do: "produce", what: "Land factory 2" })).toBe(1); // no factory named: one that does not have it on order
+    expect(g.queue).toEqual([{ def: "land_factory_2", n: 1 }]);
+    expect(say({ do: "cancel", what: "land_factory_2", who: `#${f.id}` })).toBe(1); expect(f.queue).toEqual([]);
+    expect(say({ do: "cancel", what: "land_factory_2" })).toBe(1); expect(g.queue).toEqual([]);
+    expect(say({ do: "build", who: `#${b.id}`, what: "land_factory_2", where: "home" })).toBe(0); expect(failed()).toContain("produce");
   });
 
   test("orders to one squad in the same reply run in sequence, the next reply replaces them", () => {

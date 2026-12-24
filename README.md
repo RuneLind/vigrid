@@ -72,4 +72,4 @@ bun scripts/llm-match.ts --a claude-sonnet-5-6 --b claude-haiku-5-5
 | `src/input/`, `src/ui/` | touchpad, mouse and keyboard; panels, minimap and graphs |
 | `server/` | serves the page and holds the LLM sessions |
 
-`bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`.
+`bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`. After a change to them, run `bun scripts/fights.ts`: armies of equal price fight it out, and it fails if a unit no longer beats what it is meant to beat.

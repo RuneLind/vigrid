@@ -57,7 +57,27 @@ test("F asks for full screen, except where it is the letter of a structure", asy
   press("f"); // the structure is chosen, so the letters are free again
   expect([h.c.overlay.place?.def, h.heard()]).toEqual([DEFS.engineer.build!.options[7], ["full"]]);
   h.c.dispose();
-  for (const d of Object.values(DEFS)) if (d.build && d.cls === "building") expect(d.build.options.length).toBeLessThan(8); // or F could not queue the eighth unit
+});
+
+test("each thing a factory can make has a key of its own, none of them one that does something else", async () => {
+  const { factoryMenu } = await import("../src/input/controls.ts"), { s, e } = setup();
+  for (const d of Object.values(DEFS)) if (d.build && d.cls === "building") {
+    const keys = factoryMenu([s.spawn(d.id, 0, e.x + 60, e.z, 1)])!.choices.map((c) => c.key);
+    expect(keys).toEqual(["q", "w", "e", "r", "a", "s", "d", "z"].slice(0, d.build.options.length)); // F is full screen, X the army, C the commander, V the view
+  }
+});
+
+test("with factories of two levels selected the keys follow the higher one, and each order goes to those that can take it", async () => {
+  const { s, e } = setup(), [a, b] = [0, 1].map((i) => s.spawn("land_factory", 0, e.x + 60, e.z + 90 * i, 1)) as [Unit, Unit], two = s.spawn("land_factory_2", 0, e.x + 160, e.z, 1);
+  const press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more }), queues = () => [a, b, two].map((f) => f.queue.splice(0).map((q) => `${q.n} ${q.def}`).join());
+  const h = await hands(s, [a, b, two]); h.heard();
+  press("d"); expect(queues()).toEqual(["", "", "1 heavy_tank"]);
+  press("z"); expect(queues()).toEqual(["", "", "1 sniper"]);
+  press("r"); expect(queues()).toEqual(["1 tank", "1 tank", "1 tank"]);
+  h.c.queueUnit("land_factory_2", 1); expect(queues()).toEqual(["1 land_factory_2", "1 land_factory_2", ""]); // the button
+  expect(h.heard()).not.toContain("refused");
+  h.c.select([a.id]); press("D", { shiftKey: true }); expect(queues()).toEqual(["1 land_factory_2", "", ""]);
+  h.c.dispose();
 });
 
 test("an army without a builder keeps the order it is about to get", async () => {
@@ -245,7 +265,7 @@ describe("what the cursor gives away", () => {
 
   test("a remembered building that has been destroyed out of sight", async () => {
     const kinds = (Object.keys(DEFS) as DefId[]).filter((id) => DEFS[id].cls === "building");
-    expect(kinds.length).toBe(12);
+    expect(kinds.length).toBe(13);
     for (const id of kinds) for (const older of [false, true]) {
       const { s, e } = setup(), h = await hands(s, [e]), me = s.players[0]!, p = s.map.spots.filter((q) => !me.explored[Nav.cell(q.x, q.z)]).at(-1)!, at = id === "mex" ? p : s.findPlacement(id, p.x + 90, p.z)!, spot = { x: at.x, z: at.z };
       const wreck = (x: number, z: number) => { const n = s["nextId"]++; s.wrecks.set(n, { id: n, def: DEFS.tank, x, z, heading: 0, metal: 50, full: 50 }); return n; }, hover = () => { const plain = h.over(spot); h.c.setMode("reclaim"); const reclaim = h.over(spot); h.c.setMode(null); return { plain, reclaim }; };

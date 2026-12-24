@@ -16,7 +16,7 @@ export interface Legs {
   /** how high a foot is lifted, and how much the body goes up and down */
   lift: number; bob: number;
 }
-export interface Plan { body: (k: Kit) => void; turret?: (k: Kit) => void; /** height of the turret */ ty?: number; legs?: Legs & { parts: Record<"thigh" | "shin" | "foot", (k: Kit) => void> } }
+export interface Plan { body: (k: Kit) => void; turret?: (k: Kit) => void; /** height of the turret */ ty?: number; /** what an upgrade puts on the building it comes from. It is in the body too */ extra?: (k: Kit) => void; legs?: Legs & { parts: Record<"thigh" | "shin" | "foot", (k: Kit) => void> } }
 
 const FORE: Opt = { rx: Math.PI / 2 };
 /** A barrel: how far it jumps back, on which side it is where there are two, and how steeply it points up. */
@@ -317,6 +317,84 @@ export const units: Partial<Record<DefId, Plan>> = {
       k.box(1.3, 0.6, 0.8, 0, 1.4, 1.5, DARK, M).box(0.8, 0.25, 0.1, 0, 1.45, 1.93, "#9fe0ff", { ...SP, glow: 0.9 });
       const up = Math.sin(0.6), out = Math.cos(0.6);
       k.muzzle(2.75, 2.6 + up * 3.66, out * 3.66 + 0.02).muzzle(-2.75, 2.6 + up * 3.66, out * 3.66 + 0.02);
+    },
+  },
+
+  heavy_tank: {
+    ty: 7.1,
+    body: (k) => {
+      k.track = [7.3, 3.8];
+      k.both((b, s) => {
+        belt(b, 7.3, 3.8, [[-8.4, 2.7, 1.3], [8.5, 2.75, 1.2], [6.4, 1.39, 1.05], [-6.4, 1.39, 1.05]]);
+        for (let i = 0; i < 7; i++) wheel(b, 7.3, 1.39, -6.3 + i * 2.1, 1.05, 3.2); sprocket(b, 7.3, 2.7, -8.4, 1.3, 3.2); wheel(b, 7.3, 2.75, 8.5, 1.2, 3);
+        // guards over the belts, and thick plates that hang down over most of the wheels
+        b.box(4.3, 0.44, 17.6, 7.3, 4.95, -0.4, HULL).box(4.3, 0.4, 2.7, 7.3, 4.36, 9.4, HULL, { rx: 0.5 }).box(3.8, 1.7, 0.18, 7.3, 3.9, -9.4, RUBBER, { lod: 1, skin: PLAIN });
+        for (let i = 0; i < 4; i++) { const z = -6.7 + i * 4.3; b.box(0.55, 2.7, 4.1, 9.5, 3.85, z, i > 1 ? WHITE : HULL, { team: i > 1, rz: 0.06, bevel: 0.16 }); bolts(b, [[9.86, 4.7, z - 1.5], [9.86, 4.7, z + 1.5], [9.78, 3, z - 1.5], [9.78, 3, z + 1.5]], 0.17, { rz: Math.PI / 2 }); }
+        b.box(3.7, 0.6, 7.6, 7.2, 5.4, 3.6, WHITE, { ...TEAM, bevel: 0.16 }).box(3.9, 0.34, 0.6, 7.2, 5.5, -0.7, DARK, M);
+        b.box(3.4, 1.6, 4.6, 7.1, 5.9, -5.4, HULL, { bevel: 0.18, lod: 1 }).box(2.8, 0.2, 4, 7.1, 6.75, -5.4, DARK, S); if (s > 0) crate(b, 2.6, 1.1, 1.7, 7.1, 5.2, -1.9, OLIVE, 0.05); else for (const x of [6.2, 7.9]) b.tube(0.62, 2.1, x, 5.8, -1.9, OLIVE, SP);
+        lamp(b, 4.1, 5.9, 8.6, 0.56); b.pipe([[3.3, 5.5, 8.8], [3.3, 6.6, 9.2], [4.9, 6.6, 9.2], [4.9, 5.5, 8.8]], 0.1, IRON, { bend: 0.25 });
+        // tusks on the ram
+        for (const [x, l] of [[1.5, 1], [4.3, 1.15], [7.1, 0.9]] as const) b.lathe([[0, 0], [0.75, 0], [0.62, 0.7], [0.4, 1.7 * l], [0, 2.7 * l]], x, 2.3, 10.7, STEEL, { ...FORE, rx: Math.PI / 2 - 0.12, skin: PLAIN, lod: 1 });
+        // two chimneys at the back
+        b.lathe([[0, 0], [0.95, 0], [0.95, 1.4], [0.72, 1.7], [0.72, 3.6], [0.95, 3.8], [0.95, 4.3], [0.66, 4.3], [0.6, 3], [0, 3]], 3.6, 6.4, -8.6, RUST, { skin: PLAIN, lod: 1, rx: -0.3 }).ring(0.8, 0.1, 3.6, 8.4, -9.2, STEEL, { ...SP, rx: -0.3 }); vent(b, 3, 3, 2, 7.14, -6);
+      });
+      k.prism([[-9, 2.1], [7, 1.7], [9.4, 3.4], [8.8, 4.7], [-9.3, 4.7]], 10.2, 0, 0, 0, DARK).prism([[-9.3, 4.5], [9.1, 4.5], [9.8, 5], [5.2, 6.8], [-8.2, 7.1], [-9.6, 6]], 10.6, 0, 0, 0, HULL, { lean: [-0.06, 0], bevel: 0.24 });
+      // the ram: it does not go around things
+      k.prism([[8.9, 1], [10.9, 0.9], [11.3, 2.2], [10.6, 3.6], [8.9, 4.2]], 16.6, 0, 0, 0, DARK, { bevel: 0.22 }).box(16.8, 0.5, 0.8, 0, 3.9, 10, BRASS, { ...M, rx: 0.35 });
+      k.prism([[5.6, 6.5], [7.9, 5.6], [7.7, 6.1], [5.8, 7]], 3.4, 0, 0, 0, PALE, M).box(2.2, 0.34, 0.26, 0, 6.4, 7.35, "#16242b", { skin: GLASS, lod: 2, rx: -0.4 }); for (const x of [-3.2, -1.6, 1.6, 3.2]) k.box(1.3, 0.36, 1, x, 5.75, 8.35, "#3b4042", { ...SP, rx: 0.38, skin: TREAD });
+      k.box(8.6, 1.8, 0.6, 0, 4, -9.5, IRON, { ...M, skin: GRILLE }).box(0.7, 0.4, 3.2, 0, 7.2, -6, DARK, S);
+    },
+    turret: (k) => {
+      k.lathe([[0, -0.3], [4.8, -0.3], [4.8, 0.4], [4.3, 0.7], [0, 0.7]], 0, 0, -0.6, IRON, { skin: PLAIN, lod: 1 });
+      k.prism([[-6, 0.7], [4, 0.6], [5.6, 1.8], [3.2, 3.9], [-4.6, 4.2], [-6.5, 3]], 8.2, 0, 0, 0, HULL, { lean: [-0.2, 0], bevel: 0.3 });
+      k.both((b, s) => {
+        // shoulders
+        b.prism([[-3.4, 0.7], [3.4, 0.7], [6.2, 1.8], [5.6, 2.6], [2.6, 3.9], [-3, 3.9]], 2, 4.5, 0, 0, HULL, { ry: -0.15, lean: [-0.17, 0], bevel: 0.24 }).box(0.36, 1.9, 4.2, 5.5, 2.2, -0.2, WHITE, { ...TEAM, ry: -0.15, rz: 0.17, bevel: 0.1 }).box(1.5, 0.3, 4.6, 4.2, 4, -0.4, WHITE, { ...TEAM, ry: -0.15, bevel: 0.08 });
+        for (let i = 0; i < 4; i++) b.lathe([[0, 0], [0.38, 0], [0.38, 1.3], [0.26, 1.3], [0.26, 0.9], [0, 0.9]], 5, 2.8 + (i % 2) * 0.12, -3 - i * 0.8, IRON, { ...SP, rx: 0.9, ry: 0.9 });
+        // two short, fat guns. They fire in turn
+        b.lathe([[0, 0], [1.2, 0], [1.2, 1.5], [0.92, 1.8], [0.8, 7.7], [1.24, 7.9], [1.24, 9.7], [0.7, 9.7], [0, 9]], 1.75, 2.2, 5.2, IRON, { ...FORE, ...kick(2.2, s), skin: PLAIN }); b.tube(1.16, 1.7, 1.75, 2.2, 10.2, DARK, { skin: PLAIN, lod: 1, ...kick(2.2, s) });
+        for (const z of [13.5, 14.2]) b.box(0.2, 0.8, 0.4, 1.75 + 1.2, 2.2, z, "#050606", { ...SP, ...kick(2.2, s) }); b.muzzle(1.75, 2.2, 14.85);
+        b.pipe([[3.4, 1.4, -5.8], [3.4, 1.4, -8], [0, 1.4, -8]], 0.13, IRON, { bend: 0.4 }).pipe([[3.4, 2.9, -5.6], [3.4, 2.9, -8], [0, 2.9, -8]], 0.13, IRON, { bend: 0.4 }); hatch(b, 1.05, 2.1, 4.12, -2.6);
+      });
+      k.axle(1.7, 5.8, 0, 2.2, 4.4, DARK, { skin: PLAIN, lod: 1 }).prism([[4, 0.8], [6, 1.1], [6.4, 2.2], [6, 3.3], [4, 3.7]], 5.6, 0, 0, 0, HULL, { bevel: 0.22 }).box(4.4, 0.3, 1.2, 0, 3.6, 5, WHITE, { ...TEAM, rx: 0.2, bevel: 0.08 });
+      k.box(4.2, 0.34, 3, 0, 4.18, 0.9, DARK, M).box(1.3, 1, 1.5, 0, 4.7, 1.2, DARK, M).box(0.9, 0.5, 0.12, 0, 4.76, 2, "#ff6a4a", { ...SP, glow: 1.4 });
+      crate(k, 2.7, 1.3, 1.7, 1.5, 1.45, -7, OLIVE); k.tube(0.6, 2.8, -1.5, 2.1, -7.1, "#6b6148", { ...SP, rx: 0, rz: Math.PI / 2 }).box(3.4, 0.2, 1, 0, 4.2, -4.2, IRON, { ...S, skin: GRILLE });
+      aerial(k, 3.1, 3.9, -4.6, 7); aerial(k, -3.2, 3.9, -4.8, 5);
+    },
+  },
+
+  sniper: {
+    ty: 4.5,
+    body: (k) => {
+      k.track = [4.4, 2];
+      k.both((b, s) => {
+        belt(b, 4.4, 2, [[-5.5, 1.9, 0.86], [5.6, 2, 0.76], [4.2, 1.04, 0.7], [-4.1, 1.04, 0.7]]);
+        for (let i = 0; i < 6; i++) wheel(b, 4.4, 1.04, -4 + i * 1.62, 0.7, 1.6); sprocket(b, 4.4, 1.9, -5.5, 0.86, 1.6); wheel(b, 4.4, 2, 5.6, 0.76, 1.5);
+        b.box(2.2, 0.26, 11.6, 4.4, 3.1, -0.1, HULL).box(2.2, 0.24, 1.4, 4.4, 2.82, 6.2, HULL, { rx: 0.45, lod: 1 }).box(1.9, 0.24, 3.6, 4.4, 3.34, 3.4, WHITE, { ...TEAM, bevel: 0.07 });
+        // what the shot is stored in: a row of cells on each side
+        for (let i = 0; i < 4; i++) b.lathe([[0, 0], [0.62, 0], [0.62, 1.1], [0.46, 1.4], [0, 1.45]], 4.4, 3.2, -4.8 + i * 1.45, BRASS, { skin: PLAIN, lod: 1 }).ring(0.63, 0.09, 4.4, 3.8, -4.8 + i * 1.45, WHITE, shine(1.4, 2)); b.box(0.2, 0.7, 6, 5.4, 3.5, -2.6, DARK, S);
+        b.pipe([[3.6, 4.2, -3.4], [2.8, 4.6, -3], [2, 4.3, -2]], 0.18, IRON);
+        // feet that take the kick
+        b.box(0.6, 2.8, 0.7, 2.3, 2.6, -6.7, DARK, { ...M, rx: 0.5 }).box(1.8, 0.3, 1.5, 2.3, 1.1, -7.5, IRON, { ...M, rx: 0.12 }); piston(b, [2.3, 3.8, -5.9], [2.3, 1.7, -7.2], 0.2); lamp(b, 2.4, 3.6, 6.1, 0.34); if (s > 0) aerial(b, 3.2, 3.8, -5.4, 5);
+      });
+      k.prism([[-6.1, 1.3], [4.8, 1.2], [6.2, 2.2], [5.9, 3], [-6.2, 3]], 6.2, 0, 0, 0, DARK).prism([[-6.3, 2.9], [5.9, 2.9], [6.4, 3.2], [2.6, 4.1], [-5.6, 4.3], [-6.5, 3.7]], 6.4, 0, 0, 0, HULL, { lean: [-0.1, 0] });
+      k.box(1.5, 0.3, 0.24, 0, 3.9, 4, "#16242b", { skin: GLASS, lod: 2, rx: -0.3 }); vent(k, 2.6, 1.6, 0, 4.32, -5);
+    },
+    turret: (k) => {
+      k.lathe([[0, -0.3], [2.6, -0.3], [2.6, 0.2], [2.3, 0.4], [0, 0.4]], 0, 0, -0.6, IRON, { skin: PLAIN });
+      k.prism([[-5, 0.5], [0.8, 0.4], [1.8, 1.3], [0.6, 2.8], [-4, 3.2], [-5.4, 2.1]], 3.4, 0, 0, 0, HULL, { lean: [-0.16, 0] }).box(1.7, 0.24, 3.2, 0, 3.12, -2, WHITE, { ...TEAM, bevel: 0.07, rx: 0.08 });
+      k.box(2.7, 1.9, 1.7, 0, 1.7, -5.9, DARK, { bevel: 0.16 }); for (let i = 0; i < 4; i++) k.box(3, 0.16, 1.9, 0, 1.05 + i * 0.44, -5.9, STEEL, S);
+      // two rails with light between them, and the coils around
+      k.both((b) => {
+        b.box(0.52, 1.25, 14.2, 0.78, 1.9, 7.1, DARK, { ...kick(1), bevel: 0.1 }).box(0.2, 0.36, 12.6, 1.12, 1.9, 6.8, STEEL, { ...S, ...kick(1) });
+        // arms like those of a bow
+        b.slab([[0.9, 1.9, 5.6], [3.7, 1.9, 4.6], [3.4, 1.9, 3.3], [0.9, 1.9, 3.9]], [0, 0.62, 0], HULL).slab([[3.7, 1.9, 4.6], [6.3, 1.9, 1.5], [5.6, 1.9, 1.1], [3.4, 1.9, 3.3]], [0, 0.5, 0], WHITE, { ...TEAM, bevel: 0.08 }).cable([5.9, 2, 1.4], [1.5, 2.2, -2.8], 0, 0.09, STEEL, { lod: 1 }).ball(0.32, 5.95, 1.9, 1.3, WHITE, shine(1.6, 2));
+        b.box(0.2, 1, 2.6, 1.95, 1.7, -2.2, WHITE, { ...TEAM, rz: 0.16, bevel: 0.05 });
+      });
+      k.box(0.8, 0.4, 13.6, 0, 1.9, 7, WHITE, { ...shine(1.7), ...kick(1) }); for (const [z, r] of [[2.6, 1.4], [6.8, 1.24], [9.2, 1.14], [11.6, 1.04]] as const) k.box(r * 2, r * 1.7, 0.7, 0, 1.9, z, BRASS, { ...M, ...kick(1), bevel: 0.14 });
+      k.box(2.1, 1.8, 0.9, 0, 1.9, 13.7, IRON, { ...kick(1), bevel: 0.2 }).muzzle(0, 1.9, 14.15); piston(k, [0, 0.7, 1], [0, 1, 6.4], 0.26);
+      // the scope
+      k.tube(0.46, 3, 0.9, 3.7, -0.4, IRON, { skin: PLAIN, lod: 1 }).tube(0.6, 0.5, 0.9, 3.7, 1.1, DARK, MP).tube(0.44, 0.1, 0.9, 3.7, 1.38, "#9fe0ff", { ...SP, glow: 1.2 }).box(0.4, 0.8, 1, 0.9, 3.2, -0.6, DARK, S); hatch(k, 0.7, -0.7, 3, -3);
     },
   },
 
