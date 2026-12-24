@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type * as THREE from "three";
 import { Particles } from "../src/render/fx.ts";
 import { Traces } from "../src/render/traces.ts";
+import type { Woods } from "../src/render/woods.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 import { sameLuck } from "./luck.ts";
 
@@ -76,7 +77,7 @@ describe("what driving and fighting leave behind", () => {
       for (const w of wrecks) (m.s as unknown as { hurt(v: Unit, dmg: number, by: number): void }).hurt(w, 1e6, 1);
       // flames and smoke of one wreck in a second, in stretches of so many seconds of the match
       const [start, middle, , end, last, after] = [5, 6, 5, 4, 2.3, 5].map((t) => m.run(t / speed).dust / (t / speed) / 12) as [number, number, number, number, number, number];
-      expect([speed, start > 16, start < 25, middle < start, end > 1.5, end < start / 2, last < end, last > 0, after]).toEqual([speed, true, true, true, true, true, true, true, 0]);
+      expect([speed, start > 20, start < 33, middle < start, end > 1.5, end < start / 2, last < end, last > 0, after]).toEqual([speed, true, true, true, true, true, true, true, 0]);
     }
   });
 
@@ -133,10 +134,32 @@ describe("what driving and fighting leave behind", () => {
     expect(tank.mine.reduce((n, m) => n + m.side, 0)).toBeGreaterThan(54); // without holes, along the 58 it drove
     const { sides, mine } = walk("commander", 0, 0);
     expect([mine.length > 4, mine.every((m) => m.k === "foot"), sides.every((v, i) => !i || v === -sides[i - 1]!)]).toEqual([true, true, true]);
-    const jotun = walk("jotun", 0, 0).sides; // on four legs: both sides at once
-    expect([jotun.length > 1, jotun.length % 2, jotun.every((v, i) => v === (i % 2 ? 1 : -1))]).toEqual([true, 0, true]);
+    const jotun = walk("jotun", 0, 0), pairs = Array.from({ length: jotun.mine.length >> 1 }, (_, i) => [i * 2, i * 2 + 1].map((k) => ({ side: jotun.sides[k]!, z: jotun.mine[k]!.z })).sort((a, b) => b.z - a.z)); // on four legs: one in front and the one across from it behind
+    expect([pairs.length > 1, jotun.mine.length % 2, pairs.every(([a, b]) => a!.side === -b!.side && a!.z - b!.z > 12), pairs.every(([a], i) => !i || a!.side === -pairs[i - 1]![0]!.side)]).toEqual([true, 0, true, true]);
     expect(walk("tank", 1, 0).mine).toEqual([]);
     expect(walk("tank", 1, -1).mine.length).toBeGreaterThan(5);
+  });
+
+  test("what drives over trees pushes them ahead of it, and so does a large explosion, but not one high in the air", () => {
+    const s = new Sim(7, [{ name: "a" }, { name: "b" }]), c = s.commander(0)!, felled: number[][] = [], t = new Traces(s, new Particles(), { fell: (...a: number[]) => { felled.push(a.map((v) => Math.round(v * 100) / 100)); } } as unknown as Woods), u = s.spawn("tank", 0, c.x + 60, c.z, 1), y = s.height(c.x, c.z);
+    c.dead = true;
+    const go = (x: number, z: number, viewer = 0) => { felled.length = 0; u.x += x; u.z += z; s.tick++; t.frame(0, 0.1, viewer); return felled.map(([, , r, dx, dz]) => [r! > 2, dx, dz]); };
+    go(0, 0); expect([go(3, 4), go(0, 0), go(-4, 0)]).toEqual([[[true, 0.6, 0.8]], [], [[true, -1, 0]]]);
+    felled.length = 0; t.scorch(c.x, y + 4, c.z, 0.9); t.scorch(c.x, y + 60, c.z, 2); expect(felled).toEqual([]);
+    t.scorch(c.x, y + 4, c.z, 2); expect(felled.map((f) => f.length)).toEqual([3]); // in all directions
+  });
+
+  test("a heavy foot throws up dust as it comes down, but not in water", () => {
+    const dust = (id: "scout" | "commander" | "jotun", wet = false) => {
+      const s = new Sim(7, [{ name: "a" }, { name: "b" }]), c = s.commander(0)!, fx = new Particles(), t = new Traces(s, fx), u = id === "commander" ? c : s.spawn(id, 0, c.x + 80, c.z + 80, 1);
+      let n = 0, feet = 0;
+      fx.extra = () => { n++; }; const foot = t.marks.foot.bind(t.marks); t.marks.foot = (...a) => { feet++; foot(...a); };
+      if (wet) s.height = () => 0;
+      if (u !== c) c.dead = true;
+      for (let i = 0; i < 30; i++) { u.z += 2; s.tick++; t.frame(0, 0.1, 0); }
+      return feet ? n / feet : n;
+    };
+    expect([dust("scout"), dust("commander") > 0, dust("jotun") > 2 * dust("commander"), dust("jotun", true)]).toEqual([0, true, true, 0]);
   });
 
   test("burnt ground only where something big enough went off near it", () => {
@@ -207,7 +230,8 @@ describe("the list of particles", () => {
 
   test("what has changed since the last frame, and nothing else, goes to the graphics card", () => {
     const fx = new Particles(), card = lists(fx).map((a) => (a.array as Float32Array).slice());
-    let time = 0, sent = 0;
+    let time = 0, sent = 0, made = 0;
+    const set = lists(fx)[0]!.setXYZW.bind(lists(fx)[0]!); lists(fx)[0]!.setXYZW = (...a) => { made++; return set(...a); };
     for (let i = 0; i < 700; i++) {
       fx.update((time += 1 / 60));
       if (i % 9) for (let k = 0; k < 4; k++) fx.boom(i, k, 0, 1.2, 0);
@@ -218,7 +242,7 @@ describe("the list of particles", () => {
       if (i % 5 === 0) lists(fx).forEach((a, k) => expect(Buffer.compare(Buffer.from(card[k]!.buffer), Buffer.from((a.array as Float32Array).buffer))).toBe(0));
     }
     expect(sent).toBeGreaterThan(30000); // both rings have gone round
-    expect(sent).toBeLessThan(700 * 200);
+    expect(sent).toBeLessThan(made * 1.3); // and little that was sent before
   });
 
   test("dust thins out as there is more of it, never takes the place of what still lives, and comes back", () => {
@@ -227,12 +251,24 @@ describe("the list of particles", () => {
     born.setXYZW = (i, ...v) => { made++; if (born.getW(i) >= 0 && born.getW(i) + life.getW(i) > time) cut++; return set(i, ...v); };
     const burst = (n: number) => { made = 0; fx.update(time); for (let i = 0; i < n; i++) dust(fx, 2); return made / n; };
     expect(burst(1000)).toBe(1);
-    burst(8000);
+    burst(14000);
     expect(burst(1000)).toBeLessThan(0.5);
     Math.random = () => 0; // luck lets everything in
     try { burst(30000); } finally { Math.random = random; }
     expect(cut).toBe(0);
     time += 1; expect(burst(1000)).toBeLessThan(0.05);
     time += 1.5; expect(burst(1000)).toBe(1);
+  });
+
+  test("what is still to come keeps its place, and shows at its time", () => {
+    const fx = new Particles(), [born] = lists(fx) as [THREE.InstancedBufferAttribute], waiting = () => { let n = 0; for (let i = 0; i < born.count; i++) if (born.getX(i) === 77) n++; return n; };
+    fx.update(1);
+    for (let i = 0; i < 50; i++) { fx.add(77, 0, 0, 0, 0, 0, 0.5, 1, 1, 0, 1, 1, 1, 1, 0, 3); fx.extra(77, 0, 0, 0, 0, 0, 0.5, 1, 1, 0, 1, 1, 1, 1, 0, 3); }
+    for (let i = 0; i < born.count; i++) if (born.getX(i) === 77) expect(born.getW(i)).toBe(4);
+    expect(waiting()).toBe(100);
+    for (let i = 1; i < 170; i++) { fx.update(1 + i / 60); for (let k = 0; k < 400; k++) { fx.add(0, 0, 0, 0, 0, 0, 0.1, 1, 1, 0, 1, 1, 1, 1); fx.extra(0, 0, 0, 0, 0, 0, 0.1, 1, 1, 0, 1, 1, 1, 1); } } // both rings go round
+    expect(waiting()).toBe(100);
+    fx.update(5); for (let n = 0; n < 5; n++) { fx.update(5 + n); for (let k = 0; k < 10000; k++) { fx.add(0, 0, 0, 0, 0, 0, 0.1, 1, 1, 0, 1, 1, 1, 1); fx.extra(0, 0, 0, 0, 0, 0, 0.1, 1, 1, 0, 1, 1, 1, 1); } }
+    expect(waiting()).toBe(0);
   });
 });

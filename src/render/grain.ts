@@ -4,7 +4,7 @@ import { Rng } from "../sim/rng.ts";
 const SIZE = 512;
 
 /** Smooth noise from 0 to 1 that repeats every `px` by `py` cells, so that the picture has no seams. */
-function noise(rng: Rng, px: number, py: number): (u: number, v: number) => number {
+export function noise(rng: Rng, px: number, py: number): (u: number, v: number) => number {
   const g = Float32Array.from({ length: px * py }, () => rng.range(0, 1)), s = (t: number) => t * t * (3 - 2 * t);
   return (u, v) => {
     const x = u * px, y = v * py, i = Math.floor(x), j = Math.floor(y), fx = s(x - i), fy = s(y - j), a = i % px, b = (i + 1) % px, c = (j % py) * px, d = ((j + 1) % py) * px;
@@ -31,8 +31,12 @@ function picture(at: (u: number, v: number) => [height: number, stain: number], 
     out[k * 4 + 1] = byte(0.5 + (h[j * N + ((i + 1) % N)]! - h[j * N + ((i + N - 1) % N)]!) * steep);
     out[k * 4 + 2] = byte(0.5 + (h[((j + 1) % N) * N + i]! - h[((j + N - 1) % N) * N + i]!) * steep);
   }
-  const t = new THREE.DataTexture(out, N, N, THREE.RGBAFormat);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return texture(out, N);
+}
+/** A picture from its dots, for surfaces: it blurs evenly with distance. */
+export function texture(dots: Uint8Array<ArrayBuffer>, N: number, wrap: THREE.Wrapping = THREE.RepeatWrapping): THREE.DataTexture {
+  const t = new THREE.DataTexture(dots, N, N, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = wrap;
   t.magFilter = THREE.LinearFilter;
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;

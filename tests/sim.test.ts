@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { SkirmishAI } from "../src/ai/skirmish.ts";
-import { CELL, COLS, DEFS, WORLD } from "../src/sim/defs.ts";
+import { CELL, COLS, DEFS, TICK, WORLD } from "../src/sim/defs.ts";
 import { generateMap, heightAt } from "../src/sim/map.ts";
 import { Nav } from "../src/sim/nav.ts";
-import { MAX_ORDERS, Sim, type Command, type Order, type Unit } from "../src/sim/sim.ts";
+import { MAX_ORDERS, Sim, angleDiff, type Command, type Order, type Unit } from "../src/sim/sim.ts";
 
 const duel = (seed = 7) => new Sim(seed, [{ name: "A" }, { name: "B" }]);
 const run = (s: Sim, n: number) => { for (let i = 0; i < n; i++) s.step(); };
@@ -87,6 +87,52 @@ describe("economy and building", () => {
     s.issue(0, { c: "repeat", factory: f.id, on: true });
     s.issue(0, { c: "produce", factory: f.id, def: "scout", count: 1 });
     expect(until(s, () => { s.players[0]!.metal = s.players[0]!.energy = 900; return scouts().length >= 5; })).toBe(true);
+  });
+
+  describe("a builder faces what it works on", () => {
+    const off = (a: number, u: Unit, v: { x: number; z: number }) => Math.abs(angleDiff(a, Math.atan2(v.x - u.x, v.z - u.z)));
+    /** Both sides have all they need. `u` stands with its back to what it is to work on. */
+    const work = (id: "commander" | "engineer", start: (s: Sim, u: Unit) => { x: number; z: number }) => {
+      const s = duel(), b = boss(s), u = id === "commander" ? b : s.spawn(id, 0, b.x + 30, b.z + 30, 1);
+      if (u !== b) { b.x = 1900; b.z = 1900; } // out of the way, he would join in
+      const on = start(s, u), away = Math.atan2(u.x - on.x, u.z - on.z);
+      u.heading = u.pheading = u.turret = u.pturret = away;
+      return { s, u, on };
+    };
+    const near = (s: Sim, u: Unit, def: Unit["def"]["id"], by = 50) => s.findPlacement(def, u.x - by, u.z)!;
+    const starts: Record<string, (s: Sim, u: Unit) => { x: number; z: number }> = {
+      "a building of its own": (s, u) => { const at = near(s, u, "silo"); s.issue(0, { c: "order", units: [u.id], order: { t: "build", def: "silo", ...at } }); return at; },
+      "one it helps with, without an order": (s, u) => { const at = near(s, u, "silo"); return s.spawn("silo", 0, at.x, at.z, 0.1); },
+      "a repair": (s, u) => { const at = near(s, u, "silo"), v = s.spawn("silo", 0, at.x, at.z, 1); v.hp = 10; s.issue(0, { c: "order", units: [u.id], order: { t: "repair", target: v.id } }); return v; },
+      "a unit in a factory": (s, u) => { const at = near(s, u, "land_factory", 70), f = s.spawn("land_factory", 0, at.x, at.z, 1); f.making = { def: "artillery", progress: 0 }; s.issue(0, { c: "order", units: [u.id], order: { t: "guard", target: f.id } }); return f; },
+      "a wreck": (s, u) => { const q = free(s, u.x - 40, u.z); s.wrecks.set(9999, { id: 9999, def: DEFS.tank, ...q, heading: 0, metal: 5000, full: 5000 }); s.issue(0, { c: "order", units: [u.id], order: { t: "reclaim", target: 9999 } }); return q; },
+    };
+    for (const id of ["commander", "engineer"] as const) for (const [what, start] of Object.entries(starts)) test(`${id}: ${what}`, () => {
+      const { s, u, on } = work(id, start);
+      expect(until(s, () => !!u.job && u.speed === 0, 100)).toBe(true);
+      const at = { x: u.x, z: u.z }, first = off(u.heading, u, on);
+      s.step(); expect(off(u.heading, u, on)).toBeLessThan(first); // turns, and does not jump
+      expect(off(u.turret, u, on)).toBeLessThan(off(u.heading, u, on) - 0.05); // the arm is quicker than the legs
+      expect(first - off(u.heading, u, on)).toBeLessThan(u.def.turn * TICK + 1e-9);
+      run(s, 14);
+      expect([u.job !== null, off(u.heading, u, on) < 1e-6, off(u.turret, u, on) < 1e-6]).toEqual([true, true, true]);
+      expect({ x: u.x, z: u.z }).toEqual(at);
+    });
+
+    test("not before it stands still, so it stops where it did", () => {
+      const { s, u, on } = work("engineer", (s, u) => { const at = near(s, u, "silo", 190); s.issue(0, { c: "order", units: [u.id], order: { t: "build", def: "silo", ...at } }); return at; });
+      expect(until(s, () => !!u.job, 200)).toBe(true);
+      u.heading += 0.5; u.speed = 30; const way = u.heading; // as if it had come in from the side
+      for (let i = 0; u.speed > 0.01 && i < 20; i++) { expect(u.heading).toBe(way); s.step(); }
+      run(s, 5); expect(off(u.heading, u, on)).toBeLessThan(1e-6);
+    });
+
+    test("the commander shoots at an enemy meanwhile", () => {
+      const { s, u, on } = work("commander", starts["a building of its own"]!), foe = s.spawn("silo", 1, u.x + 60, u.z + 40, 1);
+      run(s, 30);
+      expect([u.job !== null, off(u.heading, u, on) < 1e-6, off(u.turret, u, foe) < 0.01, foe.hp < DEFS.silo.hp]).toEqual([true, true, true, true]);
+      foe.dead = true; run(s, 15); expect(off(u.turret, u, on)).toBeLessThan(1e-6);
+    });
   });
 
   test("engineers finish what others started and reclaim wrecks for metal", () => {

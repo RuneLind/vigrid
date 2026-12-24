@@ -407,7 +407,7 @@ export class Sim {
       else this.think(u);
     }
     for (const p of this.players) if (p.alive) this.stepEconomy(p);
-    for (const u of this.units) if (!u.dead && u.progress >= 1 && u.def.weapon) this.stepWeapon(u);
+    for (const u of this.units) if (!u.dead && u.progress >= 1) { if (u.def.weapon) this.stepWeapon(u); else if (u.def.build && u.def.cls === "ground") this.lookAhead(u); }
     for (const u of this.units) {
       if (u.dead) continue;
       if (u.def.cls === "ground") this.moveGround(u);
@@ -712,6 +712,17 @@ export class Sim {
     else u.hasGoal = false;
   }
 
+  /** Where a builder at work looks: at what it works on. */
+  private workAt(u: Unit): number | null {
+    const on = u.job && (u.job.kind === "reclaim" ? this.wrecks.get(u.job.id) : this.get(u.job.id));
+    return on ? Math.atan2(on.x - u.x, on.z - u.z) : null;
+  }
+  /** Turn the upper body, or the arm, to its work. With none: the way the unit walks. */
+  private lookAhead(u: Unit): void {
+    const work = this.workAt(u);
+    u.turret = work === null ? turnTo(u.turret, u.heading, 3 * TICK) : turnTo(u.turret, work, 5 * TICK);
+  }
+
   // ------------------------------------------------------------------ weapons
 
   private acquire(u: Unit, r: number): number {
@@ -749,7 +760,7 @@ export class Sim {
       }
     }
     if (w.kind === "bomb") return this.stepBomber(u, v);
-    if (!v) { if (u.def.cls !== "building") u.turret = turnTo(u.turret, u.heading, 3 * TICK); return; }
+    if (!v) { if (u.def.cls !== "building") this.lookAhead(u); return; }
     const d = dist(v.x - u.x, v.z - u.z), want = Math.atan2(v.x - u.x, v.z - u.z);
     if (u.def.cls === "air") u.turret = u.heading;
     else u.turret = turnTo(u.turret, want, 5 * TICK);
@@ -920,7 +931,7 @@ export class Sim {
     if (u.speed > 0.01) {
       const nx = u.x + Math.sin(u.heading) * u.speed * TICK, nz = u.z + Math.cos(u.heading) * u.speed * TICK;
       this.shift(u, nx, nz);
-    }
+    } else if (u.job) u.heading = turnTo(u.heading, this.workAt(u) ?? u.heading, u.def.turn * TICK); // once it stands: turning before that would change where it stops
     if (nav.blockedAt(u.x, u.z)) {
       // a building went up on top of us: walk out
       const c = nav.nearestFree(u.x, u.z);

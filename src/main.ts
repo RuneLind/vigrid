@@ -3,7 +3,7 @@ import { Sound, type SoundPrefs } from "./audio/audio.ts";
 import { Controls } from "./input/controls.ts";
 import type { WheelPrefs } from "./input/wheel.ts";
 import { LlmDriver } from "./llm/driver.ts";
-import { Scene3D, TEAM } from "./render/scene.ts";
+import { Scene3D, TEAM, prepare } from "./render/scene.ts";
 import { TICK } from "./sim/defs.ts";
 import { generateMap } from "./sim/map.ts";
 import { Sim } from "./sim/sim.ts";
@@ -197,5 +197,6 @@ addEventListener("pagehide", () => match?.stop());
 
 try { llm = await (await fetch("/api/llm")).json(); } catch { /* opened without the server: script AI still works */ }
 void sound.prepare();
+prepare();
 for (const s of setup.sides) { if (!llm.models.includes(s.model)) s.model = llm.models[0] ?? s.model; if (s.who === "llm" && !llm.provider) s.who = "script"; }
 showMenu();

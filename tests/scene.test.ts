@@ -1,16 +1,28 @@
 import { expect, test } from "bun:test";
+import { Color, Euler, Matrix4, MeshBasicMaterial, Object3D, Quaternion, Scene, Vector3, type InstancedMesh, type WebGLRenderer } from "three";
 import { StrategicCamera } from "../src/render/camera.ts";
 import { Particles } from "../src/render/fx.ts";
 import { WRECKED } from "../src/render/material.ts";
-import { Scene3D } from "../src/render/scene.ts";
+import { model } from "../src/render/models.ts";
+import { Routes } from "../src/render/routes.ts";
+import { Batch, Scene3D } from "../src/render/scene.ts";
+import { Terrain } from "../src/render/terrain.ts";
 import { Traces } from "../src/render/traces.ts";
-import { Sim, type Unit } from "../src/sim/sim.ts";
+import { Nav } from "../src/sim/nav.ts";
+import { Sim, angleDiff, type Unit } from "../src/sim/sim.ts";
 import { sameLuck } from "./luck.ts";
+import { things } from "./measure.ts";
 
 sameLuck();
 
 /** Stands in for all that needs a graphics card: whatever is asked of it, it answers with itself, with no elements and as the number 0. */
 const nothing: object = new Proxy(() => {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : k === Symbol.iterator ? () => [].values() : nothing), set: () => true, apply: () => nothing });
+
+/** The scene without a graphics card. `real` are the parts of it that do their work. */
+const staged = (real: object) => new Proxy(Object.assign(Object.create(Scene3D.prototype) as object, { parts: new Map(), time: 0, shake: 0 }, real), { get: (o, k) => (k in o ? o[k as never] : nothing) }) as unknown as Scene3D;
+/** What it needs to place units, without drawing them. */
+const hands = () => ({ o: new Object3D(), m2: new Matrix4(), m3: new Matrix4(), q: new Quaternion(), q2: new Quaternion(), up: new Vector3(), v: new Vector3(), tip: new Vector3(), e: new Euler(), part: (id: Unit["def"]["id"], name: string) => (name === "turret" && !model(id).turret ? null : { put: () => {} }) });
+const draw = (scene: Scene3D, viewer: number) => scene.render(1, 0.1, { viewer, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, next: [] });
 
 test("a wreck that the player does not see now does not glow in the picture either, also when the view changes between two ticks", () => {
   const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), tank = sim.spawn("tank", 1, 1024, 1024, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
@@ -18,10 +30,84 @@ test("a wreck that the player does not see now does not glow in the picture eith
   sim.players[0]!.explored.fill(1); sim.players[0]!.visible.fill(0);
   cam.w = 1440; cam.h = 860; cam.jump(tank.x, tank.z, 200);
   let glow = NaN;
-  const real = { sim, cam, fx, traces: new Traces(sim, fx), parts: new Map(), time: 0, shake: 0, part: () => ({ put: (...a: number[]) => { glow = a[4]! - WRECKED; } }) };
-  const scene = new Proxy(Object.assign(Object.create(Scene3D.prototype) as object, real), { get: (o, k) => (k in o ? o[k as never] : nothing) }) as unknown as Scene3D;
-  const look = (viewer: number) => { glow = NaN; scene.render(1, 0.1, { viewer, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, next: [] }); return glow; };
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), part: () => ({ put: (...a: number[]) => { glow = a[4]! - WRECKED; } }) });
+  const look = (viewer: number) => { glow = NaN; draw(scene, viewer); return glow; };
   const both = look(-1); expect([both > 0.9, both <= 1]).toEqual([true, true]); // one who watches both sides
   expect([look(0), look(-1)]).toEqual([0, both]);
   sim.players[0]!.visible.fill(1); expect(look(0)).toBe(both);
+});
+
+test("a builder's beams come out of its tool once it has turned to its work, and never go through its own body", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), u = sim.commander(0)!, cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), beams: number[][] = [];
+  const site = sim.findPlacement("silo", u.x - 50, u.z)!, way = Math.atan2(site.x - u.x, site.z - u.z), off = () => Math.abs(angleDiff(u.turret, way));
+  u.heading = u.pheading = u.turret = u.pturret = way + Math.PI;
+  sim.issue(0, { c: "order", units: [u.id], order: { t: "build", def: "silo", ...site } });
+  cam.w = 1440; cam.h = 860; cam.jump(u.x, u.z, 200);
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), beams: { begin: () => { beams.length = 0; }, end: () => {}, flash: () => {}, put: (...a: number[]) => beams.push(a) } });
+  let turning = 0;
+  for (let i = 0; i < 20; i++) {
+    sim.step(); draw(scene, -1);
+    if (u.job && off() > 1) { turning++; expect(beams).toEqual([]); }
+  }
+  expect([turning > 2, off() < 0.01, beams.length]).toEqual([true, true, 2]);
+  const [tx, , tz] = model("commander").turret!.userData.tool as [number, number, number], sin = Math.sin(way), cos = Math.cos(way);
+  for (const [x, , z] of beams) expect(Math.hypot(x! - (u.x + tx * cos + tz * sin), z! - (u.z - tx * sin + tz * cos))).toBeLessThan(1);
+  sim.spawn("silo", 1, u.x + Math.sin(way) * -70, u.z + Math.cos(way) * -70, 1); // it shoots at this behind its back, and builds on
+  for (let i = 0; i < 12; i++) sim.step();
+  draw(scene, -1); expect([!!u.job, off() > 2.5, beams.length]).toEqual([true, true, 2]);
+  for (const [x, , z] of beams) {
+    expect((x! - u.x) * sin + (z! - u.z) * cos).toBeGreaterThan(u.def.radius * 0.5); // on the side of its work
+    expect(Math.hypot(x! - u.x, z! - u.z)).toBeLessThan(u.def.radius * 1.2);
+  }
+});
+
+test("what an enemy builds out of sight leaves the metal and the trees there as they are, until the player has seen it", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), land = new Terrain(sim.map), me = sim.players[0]!, inner = sim as unknown as { hurt(v: Unit, dmg: number, by: number): void; footprint(def: string, x: number, z: number): number[] };
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands(), terrain: { setFog: () => {}, wear: () => {}, paint: () => {}, update: land.update.bind(land) } });
+  cam.w = 1440; cam.h = 860;
+  const around = (p: { x: number; z: number }, viewer = 0) => { cam.jump(p.x, p.z, 200); draw(scene, viewer); return things(land).filter((o) => Math.hypot(o.x - p.x, o.z - p.z) < 60).map((o) => `${o.kind} ${o.x} ${o.z}`); };
+  const wait = () => { for (let i = 0; i < 12; i++) sim.step(); }, hidden = (p: { x: number; z: number }) => !me.explored[Nav.cell(p.x, p.z)];
+  const build = (id: "mex" | "solar", p: { x: number; z: number }) => { const u = sim.spawn(id, 1, p.x, p.z, 1); sim.nav.setOccupied((u.cells = inner.footprint(id, p.x, p.z)), u.id); return u; };
+  land.update(0, new Nav(sim.nav.terrain), 200, { x0: 0, x1: 2048, z0: 0, z1: 2048 });
+  const ore = sim.map.spots.find((s) => hidden(s) && things(land).some((o) => o.kind === "ore" && Math.hypot(o.x - s.x, o.z - s.z) < 1))!, tree = things(land).find((o) => o.kind === "spruce" && hidden(o) && Math.hypot(o.x - ore.x, o.z - ore.z) > 400 && sim.canPlace("solar", o.x, o.z))!, spots = [ore, sim.snap("solar", tree.x, tree.z)];
+  wait(); const free = spots.map((p) => around(p));
+  expect([free[0]!.filter((s) => s.startsWith("ore")).length, free[1]!.includes(`spruce ${tree.x} ${tree.z}`)]).toEqual([1, true]);
+  const mex = build("mex", ore), solar = build("solar", spots[1]!), covered = (s: string) => [...mex.cells!, ...solar.cells!].includes(Nav.cell(+s.split(" ")[1]!, +s.split(" ")[2]!));
+  wait(); expect(spots.map(hidden)).toEqual([true, true]); expect(spots.map((p) => around(p))).toEqual(free);
+  const scouts = spots.map((p) => { const q = Nav.center(sim.nav.nearestFree(p.x + 50, p.z)); return sim.spawn("scout", 0, q.x, q.z, 1); });
+  wait(); expect([me.ghosts.has(mex.id), me.ghosts.has(solar.id)]).toEqual([true, true]);
+  const seen = free.map((l) => l.filter((s) => !covered(s))); expect([seen[0]!.some((s) => s.startsWith("ore")), spots.map((p) => around(p))]).toEqual([false, seen]);
+  // the mine is lost while nobody looks: the player only learns that by looking again
+  for (const u of scouts) inner.hurt(u, 1e6, 1); wait(); inner.hurt(mex, 1e6, 0); inner.hurt(solar, 1e6, 0); wait(); expect(spots.map((p) => around(p))).toEqual(seen);
+  for (const p of spots) { const q = Nav.center(sim.nav.nearestFree(p.x + 50, p.z)); sim.spawn("scout", 0, q.x, q.z, 1); }
+  wait(); expect(spots.map((p) => around(p))).toEqual(free.map((l) => l.filter((s) => s.startsWith("ore") || !covered(s))));
+  const last = sim.map.spots.find(hidden)!; build("mex", last); wait(); // after the match the fog is lifted, and all of it shows
+  expect([0, -1].map((viewer) => around(last, viewer).some((s) => s.startsWith("ore")))).toEqual([true, false]);
+});
+
+test("models are drawn in full close up and simpler farther out. A large battle makes all of them simpler, without going back and forth", () => {
+  const cost = [1, 2, 4, 10]; // of the four versions, for each model
+  let models = 100;
+  const scene = Object.assign(Object.create(Scene3D.prototype) as object, { level: 3, parts: new Map([["a", { weight: (q: number) => cost[q]! * models }], ["b", { weight: (q: number) => cost[q]! * models }]]) }) as unknown as { level: number; pick(dist: number): number }, look = (dist: number) => (scene.level = scene.pick(dist));
+  expect([90, 169, 171, 399, 401, 559, 561, 2000].map(look)).toEqual([3, 3, 2, 2, 1, 1, 0, 0]);
+  look(90); models = 49_000; expect(look(90)).toBe(3); // 980,000 triangles
+  models = 51_000; expect([look(90), look(450)]).toEqual([2, 1]);
+  look(90); models = 45_000; expect(look(90)).toBe(2); // not back before there is room to spare
+  models = 39_000; expect(look(90)).toBe(3);
+  models = 1e6; expect(look(90)).toBe(0); // something is always drawn
+});
+
+test("a copy of a model comes out as it was put in, however many there are, and its shadow is made from a simpler version", () => {
+  const scene = new Scene(), geo = model("tank").body, lod = geo.userData.lod as { start: number; count: number }[], b = new Batch(geo, new MeshBasicMaterial(), scene, new MeshBasicMaterial(), 4), at = new Matrix4();
+  for (let frame = 0; frame < 2; frame++) {
+    for (let i = 0; i < 50; i++) b.put(at.makeTranslation(i, 5, -i), new Color(i / 50, 0, 1), 1, i / 50, -i, 1, 3);
+    expect([b.weight(3), b.weight(0)]).toEqual([(50 * lod[3]!.count) / 3, (50 * lod[0]!.count) / 3]);
+    b.end(2, 1);
+    const [mesh] = scene.children as [InstancedMesh], g = mesh.geometry, team = g.getAttribute("iTeam"), info = g.getAttribute("iInfo"), range = () => ({ start: g.drawRange.start, count: g.drawRange.count });
+    expect([scene.children.length, mesh.count, mesh.visible, range()]).toEqual([1, 50, true, lod[2]]);
+    for (let i = 0; i < 50; i++) { mesh.getMatrixAt(i, at); expect([at.elements[12], at.elements[13], at.elements[14], team.getW(i), info.getX(i), info.getW(i)]).toEqual([i, 5, -i, 3, 1, -i]); expect(team.getX(i)).toBeCloseTo(i / 50, 5); expect(info.getY(i)).toBeCloseTo(i / 50, 5); }
+    const shadow = [mesh.onBeforeShadow, mesh.onAfterShadow].map((f) => { (f as unknown as (gl: WebGLRenderer) => void).call(mesh, {} as WebGLRenderer); return range(); });
+    expect(shadow).toEqual([lod[1]!, lod[2]!]);
+  }
+  b.end(3, 1); expect((scene.children[0] as InstancedMesh).visible).toBe(false);
 });

@@ -8,17 +8,59 @@ import { sameLuck } from "./luck.ts";
 
 sameLuck();
 
-/** What an explosion at this height makes, over land at height 10. Shape 2 is a glow that lies on the ground. */
-const made = (y: number, big: number) => { const fx = new Particles(), out: { y: number; shape: number; size: number; end: number }[] = [], a = fx.mesh.geometry.getAttribute("aPos"), d = fx.mesh.geometry.getAttribute("aSiz"); fx.update(1); fx.boom(50, y, 50, big, 10); for (let i = 0; i < a.count; i++) if (a.getW(i) === 1) out.push({ y: a.getY(i), shape: d.getW(i), size: d.getX(i), end: d.getY(i) }); return out; };
+/** The shapes of particles, see `aSiz` in `fx.ts`. */
+const GLOW = 2, DUST = 3, FLASH = 5, SPIT = 7, CLOD = 8;
+type Made = { y: number; way: number[]; shape: number; size: number; end: number; /** how bright it is */ light: number; /** it burns, or shines */ fire: boolean; /** seconds until it is there */ later: number };
+/** All that comes of something that happens at second 1. */
+const from = (f: (fx: Particles) => void): Made[] => {
+  const fx = new Particles(), [a, b, c, d] = ["aPos", "aVel", "aCol", "aSiz"].map((k) => fx.mesh.geometry.getAttribute(k)) as [THREE.BufferAttribute, THREE.BufferAttribute, THREE.BufferAttribute, THREE.BufferAttribute], out: Made[] = [];
+  fx.update(1); f(fx);
+  for (let i = 0; i < a.count; i++) if (a.getW(i) >= 1) out.push({ y: a.getY(i), way: [b.getX(i), b.getY(i), b.getZ(i)], shape: d.getW(i), size: d.getX(i), end: d.getY(i), light: c.getX(i) + c.getY(i) + c.getZ(i), fire: c.getW(i) === 1, later: a.getW(i) - 1 });
+  return out;
+};
+/** What an explosion at this height makes, over land at height 10. */
+const made = (y: number, big: number, ground = 10) => from((fx) => fx.boom(50, y, 50, big, ground));
 
 test("an explosion lights up the ground under it, and only when it is near enough", () => {
   for (const big of [0.5, 1.2, 2.4, 7]) {
-    const low = made(14, big).filter((p) => p.shape === 2);
+    const low = made(14, big).filter((p) => p.shape === GLOW);
     expect([big, low.map((p) => p.y)]).toEqual([big, [11]]); // on the ground, not where it went off
     expect(low[0]!.size).toBeCloseTo(27 * big, 3); expect(low[0]!.end).toBeCloseTo(36 * big, 3);
-    expect([big, made(10 + 26 * big, big).filter((p) => p.shape === 2).length, made(10 + 28 * big, big).filter((p) => p.shape === 2).length]).toEqual([big, 1, 0]); // as far up as the glow is wide
-    expect(made(10 + 60 * big, big).length).toBe(made(14, big).length - 1); // the rest of it is the same up there
+    expect([big, made(10 + 26 * big, big).filter((p) => p.shape === GLOW).length, made(10 + 28 * big, big).filter((p) => p.shape === GLOW).length]).toEqual([big, 1, 0]); // as far up as the glow is wide
+    const fire = (y: number) => made(y, big).filter((p) => p.fire && p.shape !== GLOW).length;
+    expect(fire(10 + 60 * big)).toBe(fire(14)); // it burns the same up there
   }
+});
+
+test("an explosion throws up earth, or water where it hits a lake, and nothing when it is high in the air", () => {
+  const clods = (y: number, big: number, ground = 10) => made(y, big, ground).filter((p) => p.shape === CLOD), mean = (l: Made[]) => l.reduce((s, p) => s + p.light, 0) / l.length;
+  for (const big of [0.5, 1.2, 2.4]) {
+    const land = clods(12, big), lake = clods(0, big, -4);
+    expect([big, land.length > 8, lake.length > 8, clods(10 + 5 + big * 4 + 1, big).length]).toEqual([big, true, true, 0]);
+    expect([big, land.every((p) => p.y > 10 && p.y < 12 && p.way[1]! > 0), lake.every((p) => p.y >= 0 && p.y < 1)]).toEqual([big, true, true]); // from the ground, and from the face of the lake, not its bed
+    expect(mean(lake) / mean(land)).toBeGreaterThan(4);
+  }
+  expect(clods(12, 2.4).length).toBeGreaterThan(clods(12, 0.5).length * 2);
+});
+
+test("something large goes off again and again, and throws out burning pieces with smoke behind them", () => {
+  const later = (big: number) => made(12, big).filter((p) => p.shape === FLASH && p.later > 0.05), trail = (big: number) => made(12, big).filter((p) => !p.fire && p.later > 0.05);
+  expect([later(1.2).length, later(3).length > 3, later(3).every((p) => p.later < 0.7)]).toEqual([0, true, true]);
+  expect([trail(0.8).length, trail(1.2).length > 5, trail(3).length > trail(1.2).length]).toEqual([0, true, true]);
+  expect(made(100, 3).filter((p) => !p.fire && p.later > 0.05).every((p) => p.y > 10)).toBe(true); // none of it below the ground
+});
+
+test("a gun spits fire the way it shoots, a large one also to the sides and dust off the ground. A beam only makes light", () => {
+  const way: [number, number, number] = [0.6, 0, 0.8], shot = (big: number, up: number, how: [([number, number, number] | undefined)?, boolean?] = [way]) => from((fx) => fx.muzzle(0, 10 + up, 0, big, 10, ...how)), of = (l: Made[], shape: number) => l.filter((p) => p.shape === shape);
+  const small = of(shot(0.4, 5), SPIT), large = of(shot(1, 5), SPIT), round = (p: Made) => p.way.map((v) => Math.round(v * 100) / 100);
+  expect([small.map(round), large.length, round(large[0]!)]).toEqual([[way], 3, way]);
+  for (const p of large.slice(1)) expect(Math.abs(p.way[0]! * way[0] + p.way[2]! * way[2])).toBeLessThan(0.5); // to the side, a little forwards
+  expect(large[1]!.way[0]! * large[2]!.way[0]!).toBeLessThan(0); // one each way
+  const low = (l: Made[]) => l.filter((p) => p.shape === DUST && p.y < 11.5).length;
+  expect([low(shot(1, 5)) > 3, low(shot(1, 20)), low(shot(0.4, 5))]).toEqual([true, 0, 0]);
+  expect([of(shot(1, 5), GLOW).length, of(shot(1, 40), GLOW).length]).toEqual([1, 0]);
+  expect(shot(1, 5, [way, true]).map((p) => p.shape).sort()).toEqual([GLOW, FLASH]); // a beam
+  expect(shot(1, 40, [undefined]).map((p) => p.shape)).toEqual([FLASH]); // a bomb that is dropped
 });
 
 test("beams, shock rings and the glow on the ground show from above", () => {
@@ -50,7 +92,7 @@ describe("the shaders keep to what GLSL defines", () => {
       const edges: string[] = [];
       for (let i = m.index + m[0].length, from = i, deep = 0; edges.length < 2; i++) { const c = text[i]; if (c === "(" || c === "{") deep++; else if (c === ")" || c === "}") deep--; else if (c === "," && !deep) { edges.push(text.slice(from, i)); from = i + 1; } }
       // work both out for small and large values of everything they are made of; one that is not listed here fails
-      const make = new Function("px", "size", "BARE", "min", "max", `const aa = px, w = size, small = size, pr = { x: size && 1, y: 0 }, vC = { x: 0, y: size }, ICON_FROM = ${ICON_FROM}, ICON_FULL = ${ICON_FULL}, RIM = ${RIM}; return [${edges.map((e) => e.replace(/\$\{(.*?)\}/g, "+($1)")).join(", ")}];`) as (...a: unknown[]) => [number, number];
+      const make = new Function("px", "size", "BARE", "min", "max", `const share = min(1, size), aa = px, small = size, w = .013 + size, wide = .012 + size, soft = .09 + .41*share, fine = share, d1 = share, rag = share - .5, vC = { x: 0, y: size }, ICON_FROM = ${ICON_FROM}, ICON_FULL = ${ICON_FULL}, RIM = ${RIM}; return [${edges.map((e) => e.replace(/\$\{(.*?)\}/g, "+($1)")).join(", ")}];`) as (...a: unknown[]) => [number, number];
       seen++;
       for (const px of [1e-4, 0.05, 3]) for (const size of [0, 0.5, 60]) { const [a, b] = make(px, size, 9, Math.min, Math.max); if (!(+a < +b)) { wrong.push(`${f}: ${m[0]}${edges}`); break; } }
     }
