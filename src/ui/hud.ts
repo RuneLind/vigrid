@@ -85,6 +85,8 @@ export class Hud {
   /** the buttons that choose whose eyes one looks through, and the choice they show */
   private looks: { v: number; b: HTMLElement }[];
   private viewer = -2;
+  /** the side whose news is on show, or -1 */
+  private told = -2;
 
   constructor(private sim: Sim, private scene: Scene3D, private ctl: Controls, drivers: LlmDriver[], private names: string[]) {
     this.miniBg.width = this.miniBg.height = 400;
@@ -143,10 +145,10 @@ export class Hud {
     this.llm();
   }
 
-  /** Another side is on show: what was told to the last one is not for this one. */
+  /** Something else is on show. What was told to one side is not for another, but it stays when only the fog lifts. */
   private look(): void {
     this.viewer = this.ctl.overlay.viewer;
-    this.newsAt = this.sim.tick; this.lastToast.clear(); $("toasts").replaceChildren();
+    if (this.ctl.eyes !== this.told) { this.told = this.ctl.eyes; this.newsAt = this.sim.tick; this.lastToast.clear(); $("toasts").replaceChildren(); }
     for (const { v, b } of this.looks) b.classList.toggle("on", v === this.viewer);
     this.slowT = 0;
   }

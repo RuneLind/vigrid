@@ -244,3 +244,15 @@ test("the hint offers the way back to one's own side only while there are orders
   s.over = { winner: 1 }; h.ctl.views = [-1, 0, 1]; h.draw();
   expect(hint.hidden).toBe(true);
 });
+
+test("what one was told stays on show when the fog lifts, and goes when another side's news comes on", async () => {
+  const { s } = setup(), h = await panel(s, []), says = () => $("toasts").children.map((e) => e.textContent), lost = (p: number, def: DefId) => s.players[p]!.news.push({ tick: s.tick, kind: "lost", def, text: "", x: 0, z: 0 } as Sim["players"][number]["news"][number]);
+  const look = (viewer: number, eyes: number) => { Object.assign(h.ctl, { eyes }); Object.assign(h.ctl.overlay, { viewer }); h.draw(); return says(); };
+  s.tick = 10; lost(0, "commander"); h.draw(); expect(says()).toEqual([`${DEFS.commander.name} lost`]);
+  s.tick = 20; lost(0, "engineer"); // told in the same moment as the fog lifts
+  const all = [`${DEFS.commander.name} lost`, `${DEFS.engineer.name} lost`];
+  expect(look(-1, 0)).toEqual(all); expect(look(0, 0)).toEqual(all);
+  expect(look(1, 1)).toEqual([]);
+  s.tick = 30; lost(1, "solar"); h.draw(); expect(says()).toEqual([`${DEFS.solar.name} lost`]);
+  expect(look(-1, 0)).toEqual([]);
+});

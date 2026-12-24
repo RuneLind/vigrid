@@ -5,17 +5,19 @@ import { Nav } from "../src/sim/nav.ts";
 import { MAX_ORDERS, Sim, type Unit } from "../src/sim/sim.ts";
 
 /** Something to listen to and shout at, instead of a browser. */
-const target = () => { const on: Record<string, ((e: unknown) => void)[]> = {}; return { addEventListener: (t: string, f: (e: unknown) => void) => { (on[t] ??= []).push(f); }, emit: (t: string, e: object = {}) => on[t]?.forEach((f) => f(e)), focus() {}, setPointerCapture() {} }; };
+const target = () => { const on: Record<string, ((e: unknown) => void)[]> = {}; return { addEventListener: (t: string, f: (e: unknown) => void, o?: { signal?: AbortSignal }) => { (on[t] ??= []).push(f); o?.signal?.addEventListener("abort", () => { on[t] = on[t]!.filter((g) => g !== f); }); }, emit: (t: string, e: object = {}) => on[t]?.forEach((f) => f(e)), focus() {}, setPointerCapture() {} }; };
 const win = target(), page = target();
 const browser = { innerWidth: 800, innerHeight: 600, window: win, document: page };
 beforeAll(() => { Object.assign(globalThis, browser); });
 afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Record<string, unknown>)[k]; }); // other test files share this process
 
+let last: { dispose(): void } | null = null;
 /** The player's hands on a map seen from straight above, where one pixel is one unit of ground. */
 async function hands(s: Sim, sel: Unit[]) {
   const { Controls } = await import("../src/input/controls.ts"), canvas = target(), heard: string[] = [];
   const cam = { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false }) };
   const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, 0, {} as never, { speed() {}, pause() {}, help() {}, changed() {}, sound: (id) => heard.push(id) });
+  last?.dispose(); last = c; // or those of the test before would hear the same keys
   c.select(sel.map((u) => u.id));
   const at = (p: { x: number; z: number }, more = {}) => ({ clientX: p.x, clientY: p.z, shiftKey: true, altKey: false, target: canvas, pointerId: 1, ...more });
   return {
@@ -435,7 +437,7 @@ describe("through the eyes of the other side", () => {
   test("one can look, but not give orders, and back on one's own side nothing is left of it", async () => {
     const { s, e } = setup(), h = await hands(s, [e]), foe = far(s), g = Nav.center(s.nav.nearestFree(foe.x + 60, foe.z)), tank = s.spawn("tank", 1, g.x, g.z, 1);
     expect([h.c.me, h.c.eyes, h.c.views, h.c.unitAt(foe.x, foe.z)]).toEqual([0, 0, [0, 1], null]);
-    h.c.startPlace("solar"); press("v");
+    h.c.startPlace("solar"); h.c.look(1);
     expect(h.c.overlay).toMatchObject({ viewer: 1, plans: true, place: null });
     expect([h.c.me, h.c.eyes, h.c.selection]).toEqual([-1, 1, []]);
     expect([h.c.unitAt(foe.x, foe.z)?.id, h.c.unitAt(e.x, e.z)]).toEqual([foe.id, null]);
@@ -463,6 +465,20 @@ describe("through the eyes of the other side", () => {
     const { s, e } = setup(), h = await hands(s, [e]);
     press("b"); press("v");
     expect([h.c.overlay.place?.def, h.c.overlay.viewer]).toEqual([DEFS.engineer.build!.options[11], 0]);
+  });
+
+  test("V twice while the build keys are on goes on placing the building, and does not show the other side", async () => {
+    const { s, e } = setup(), h = await hands(s, [e]);
+    press("b"); press("v"); press("v");
+    expect([h.c.overlay.place?.def, h.c.overlay.viewer, h.c.selection.map((u) => u.id)]).toEqual([DEFS.engineer.build!.options[11], 0, [e.id]]);
+    h.c.look(1); expect([h.c.overlay.place, h.c.overlay.viewer]).toEqual([null, 1]); // the buttons still do
+  });
+
+  test("the build keys go off when the last builder dies, and V shows the other side again", async () => {
+    const { s, e } = setup(), other = s.spawn("engineer", 0, 1024, 1024, 1), tank = s.spawn("tank", 0, 1100, 1024, 1), h = await hands(s, [e, other, tank]), lose = (u: Unit) => { s["hurt"](u, 1e6, 1); s.step(); h.c.update(0); };
+    press("b"); lose(e); expect(h.c.buildKeys).toBe(true);
+    lose(other); expect([h.c.selection.map((u) => u.id), h.c.buildKeys]).toEqual([[tank.id], false]);
+    press("v"); expect(h.c.overlay.viewer).toBe(1);
   });
 
   test("after the match one can look at everything, and draw a box there", async () => {
