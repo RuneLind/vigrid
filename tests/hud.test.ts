@@ -101,6 +101,20 @@ test("the panel upgrades a factory, shows how far it has come and calls it off",
   for (const both of [[f, g], [g, f]]) { h.ctl.selection = both; h.draw(); expect([keys(), h.click("Upgrade", () => {})]).toEqual(["QWERASDZ", ["queue land_factory_2 1"]]); }
 });
 
+test("the panel offers what your own, finished factories make, whatever else is selected", async () => {
+  const { s, f } = setup(), h = await panel(s, [f]), foe = s.spawn("land_factory_2", 1, f.x + 90, f.z + 90, 1), forge = s.spawn("forge", 0, f.x, f.z + 200, 0.5);
+  const offers = () => $("build").children.map((b) => `${b.children[0]?.textContent ?? ""} ${b.children.at(-1)?.textContent ?? ""}`).join(), icons = () => $("build").children.map((b) => b.children[1]?.src).join(), alone = [offers(), icons()];
+  foe.queue = [{ def: "tank", n: 7 }]; forge.queue = [{ def: "jotun", n: 3 }];
+  for (const other of [foe, forge]) for (const both of [[f, other], [other, f]]) {
+    h.ctl.selection = [other]; h.draw(); expect($("build").children.length).toBe(0);
+    h.ctl.selection = both; h.draw();
+    expect([offers(), icons()]).toEqual(alone); // nor does a button count or show what is the enemy's
+    h.click("Repeat", () => {}); expect([f.repeat, other.repeat]).toEqual([true, false]); f.repeat = false;
+  }
+  const digger = s.spawn("engineer", 1, f.x, f.z - 90, 1);
+  for (const both of [[f, digger], [digger, f]]) { h.ctl.selection = both; h.draw(); expect(offers()).toBe(alone[0]!); }
+});
+
 test("a slow click on a command, a building or a kind of unit is heard", async () => {
   const { s, b } = setup(), t = s.spawn("tank", 0, b.x + 60, b.z + 60, 1), u = s.spawn("tank", 0, b.x + 60, b.z + 90, 1), h = await panel(s, [b]);
   expect(h.click("Patrol", () => { b.hp -= 50; })).toEqual(["mode patrol"]);

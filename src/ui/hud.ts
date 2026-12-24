@@ -1,7 +1,7 @@
 import { DEF_IDS, DEFS, WORLD, type DefId } from "../sim/defs.ts";
 import { heightAt, type GameMap } from "../sim/map.ts";
 import type { Sim, Unit } from "../sim/sim.ts";
-import { GRID_KEYS, factoryMenu, type Choice, type Controls, type Mode } from "../input/controls.ts";
+import { GRID_KEYS, factories, factoryMenu, type Choice, type Controls, type Mode } from "../input/controls.ts";
 import type { LlmDriver } from "../llm/driver.ts";
 import { LETTERS, SECTOR } from "../llm/places.ts";
 import { iconUrl } from "../render/icons.ts";
@@ -260,9 +260,9 @@ export class Hud {
     const one = sel.length === 1 ? sel[0]! : null, mine = sel[0]!.owner === ctl.me && !sim.over, u = one;
     const kinds = new Map<DefId, number>();
     for (const id of DEF_IDS) { const n = sel.filter((s) => s.def.id === id).length; if (n) kinds.set(id, n); } // in a fixed order, so that they do not change places when a unit dies
-    const builder = mine ? sel.find((s) => s.def.build && s.def.cls !== "building") : undefined, menu = mine && !builder ? factoryMenu(sel.filter((s) => s.progress >= 1)) : null;
-    const fac = menu?.maker, options: Choice[] = menu?.choices ?? builder?.def.build!.options.map((def, i) => ({ def, key: GRID_KEYS[i]! })) ?? [], pl = mine ? sim.players[ctl.me]! : null;
-    const q = (id: DefId) => sel.reduce((n, f) => n + f.queue.reduce((m, e) => m + (e.def === id ? e.n : 0), 0) + (f.making?.def === id ? 1 : 0), 0);
+    const own = sim.over ? [] : sel.filter((s) => s.owner === ctl.me), builder = own.find((s) => s.def.build && s.def.cls !== "building"), menu = builder ? null : factoryMenu(own, ctl.me);
+    const fac = menu?.maker, options: Choice[] = menu?.choices ?? builder?.def.build!.options.map((def, i) => ({ def, key: GRID_KEYS[i]! })) ?? [], pl = own.length ? sim.players[ctl.me]! : null, makers = factories(own, ctl.me);
+    const q = (id: DefId) => makers.reduce((n, f) => n + f.queue.reduce((m, e) => m + (e.def === id ? e.n : 0), 0) + (f.making?.def === id ? 1 : 0), 0);
     const next = u && !mine && (this.viewer < 0 || u.owner === this.viewer) ? DEF_IDS.map((id) => [u.queue.reduce((n, e) => n + (e.def === id ? e.n : 0), 0), DEFS[id].name] as const).filter(([n]) => n).map(([n, name]) => `${n} ${name}`).join(", ") : "";
     const live = u ? `${Math.ceil(u.hp)}/${u.def.hp}/${Math.round(u.progress * 100)}/${u.orders[0]?.t ?? ""}${u.orders.length}/${u.making ? Math.round(u.making.progress * 100) : ""}` : "";
     const sig = [[...kinds].join(), live, next, ctl.mode, p?.def, ctl.buildKeys, (builder ?? fac)?.id, fac?.repeat, options.map(({ def: d }) => `${fac ? q(d) : ""}${pl && pl.metal < DEFS[d].metal * 0.25 ? "p" : ""}`).join()].join("|");
@@ -292,7 +292,7 @@ export class Hud {
           title: `${d.from ? "Upgrade to " : ""}${d.name}: ${d.role}\n${d.metal} metal, ${d.energy} energy, ${d.hp} hit points${d.weapon ? `, range ${d.weapon.range}` : ""}${d.from ? "\nThe factory makes nothing meanwhile. Two-finger click to cancel and get back what it has cost" : fac ? "\nClick to add, Shift for five, two-finger click to remove" : ""}`,
           onclick: (e: MouseEvent) => (fac ? ctl.queueUnit(id, e.shiftKey ? 5 : 1) : ctl.startPlace(id)),
           oncontextmenu: (e: MouseEvent) => { e.preventDefault(); if (fac) ctl.queueUnit(id, e.shiftKey ? -5 : -1); },
-        }, ...(key ? [el("kbd", { textContent: key.toUpperCase() })] : []), el("img", { src: iconUrl(id, color), alt: "" }), d.from ? "Upgrade" : d.name, el("small", { textContent: `${num(d.metal)} · ${num(d.energy)}` }), el("span", { className: "q" }));
+        }, ...(key ? [el("kbd", { textContent: key.toUpperCase() })] : []), el("img", { src: iconUrl(id, TEAM[ctl.me]!), alt: "" }), d.from ? "Upgrade" : d.name, el("small", { textContent: `${num(d.metal)} · ${num(d.energy)}` }), el("span", { className: "q" }));
       }),
       ...(fac ? [el("button")] : []),
     ]);
@@ -304,7 +304,7 @@ export class Hud {
     });
     // Repeat alone is a new button when it says something else, so that a slow click never does the opposite
     const again = !!fac?.repeat, says = again ? "Repeating the queue" : "Repeat the queue", rep = items[options.length];
-    if (rep && rep.textContent !== says) rep.replaceWith(el("button", { className: again ? "rep on" : "rep", textContent: says, onclick: () => { for (const s of ctl.selection) sim.issue(ctl.me, { c: "repeat", factory: s.id, on: !again }); } }));
+    if (rep && rep.textContent !== says) rep.replaceWith(el("button", { className: again ? "rep on" : "rep", textContent: says, onclick: () => { for (const s of factories(ctl.selection, ctl.me)) sim.issue(ctl.me, { c: "repeat", factory: s.id, on: !again }); } }));
   }
 
   /**

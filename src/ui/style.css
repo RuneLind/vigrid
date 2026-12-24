@@ -62,8 +62,11 @@ b, #speed, .n { font-variant-numeric: tabular-nums; }
 #view { left: 10px; bottom: 228px; width: 210px; display: grid; gap: 3px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
 #view span { color: var(--mute); font-size: 15px; line-height: 1; padding: 0 2px 2px; } #view button { padding: 1px 9px; text-align: left; border-left: 4px solid var(--c, var(--line2)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #view button.on { background: #33424b; border-color: var(--volt); border-left-color: var(--c, var(--line2)); }
 #view .opts { display: flex; justify-content: space-between; padding: 3px 2px 0; font-size: 15px; } #view label { display: flex; gap: 6px; align-items: center; cursor: pointer; } #view label:has(:disabled) { color: var(--mute); cursor: default; }
+/* The hint lies above the panel. The row of the panel is a little higher than most panels, so the hint stays where it is until one needs more. */
+#dock { left: 232px; right: 20px; bottom: 10px; display: grid; grid-template: auto minmax(154px, auto) / minmax(0, 1fr); gap: 8px; pointer-events: none; }
+#hint { justify-self: center; margin-right: 212px; background: var(--panel); border: 1px solid var(--volt); border-radius: 3px; padding: 3px 14px; } /* in the middle of the window, if there is room */
 /* The panel grows upwards when a unit has more to say. The buttons lie at the bottom, so they do not move under the finger. */
-#panel { left: 232px; bottom: 10px; max-width: calc(100vw - 252px); display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; min-height: 118px; }
+#panel { grid-row: 2; justify-self: start; align-self: end; max-width: 100%; pointer-events: auto; display: flex; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; min-height: 118px; }
 #panel > div { padding: 10px 12px; } #panel > div + div { border-left: 1px solid var(--line); } #panel > div:empty { display: none; }
 #info { width: 236px; } #info h3 { margin: 0; font-size: 20px; font-weight: 600; line-height: 1.1; } #info p { margin: 3px 0 0; color: var(--mute); line-height: 1.15; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; } .chips button { display: flex; align-items: center; gap: 3px; padding: 1px 7px 1px 2px; } .chips img { width: 24px; }
@@ -89,10 +92,10 @@ kbd { font: inherit; color: var(--volt); margin-right: 5px; }
 .told { margin-top: 6px; } .told summary { color: var(--mute); font-size: 15px; cursor: pointer; } .told pre { margin: 5px 0 0; max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 14px; line-height: 1.25; -webkit-user-select: text; user-select: text; }
 .llm small { color: var(--mute); font-size: 14px; }
 #toasts { left: 10px; top: 56px; display: grid; gap: 4px; justify-items: start; } #toasts button { background: var(--panel); border-left: 3px solid var(--bad); text-align: left; padding: 3px 12px; } #toasts button.good { border-left-color: var(--ok); }
-#hint { left: 50%; bottom: 172px; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--volt); border-radius: 3px; padding: 3px 14px; pointer-events: none; }
 dialog { background: #10171b; color: var(--text); border: 1px solid var(--line2); border-radius: 5px; padding: 22px 26px; max-width: min(860px, 94vw); max-height: 92vh; overflow: auto; } dialog::backdrop { background: rgba(5, 8, 10, .6); } dialog h2 { margin: 0 0 6px; font-size: 32px; font-weight: 600; }
 .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; } @media (max-width: 760px) { .cols { grid-template-columns: 1fr; } }
 .prefs { display: flex; gap: 12px 26px; margin: 20px 0; flex-wrap: wrap; } .prefs label { display: flex; gap: 9px; align-items: center; }
 #end table { border-collapse: collapse; margin: 14px 0 18px; width: 100%; font-variant-numeric: tabular-nums; } #end td, #end th { text-align: right; padding: 4px 0 4px 22px; border-bottom: 1px solid var(--line); font-weight: 500; } #end td:first-child, #end th:first-child { text-align: left; padding-left: 0; color: var(--mute); }
 @media (max-width: 1180px) { #build { width: 289px; max-height: 330px; overflow: auto; } #info { width: 170px; } #right { width: 230px; } }
+@media (max-width: 880px) { #hint { margin-right: 0; } }
 @media (prefers-reduced-motion: no-preference) { #stall { animation: warn 1.6s ease-in-out infinite; } @keyframes warn { 50% { background: #8a2d1e; } } }
