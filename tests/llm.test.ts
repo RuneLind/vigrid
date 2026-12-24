@@ -67,7 +67,7 @@ describe("report", () => {
     const all = [put(4, "mex"), put(1, "mex_2"), put(7, "mex"), put(2, "mex"), put(3, "mex", 0, 0.3)] as [Unit, Unit, Unit, Unit, Unit]; put(9, "mex_2", 1);
     all[0].making = { def: "mex_2", progress: 0.5 }; all[3].queue = [{ def: "mex_2", n: 1 }];
     const id = (i: number) => `#${all[i]!.id}`;
-    expect(line()).toBe(`EXTRACTORS m5 ${id(0)} mex becoming mex_2 50%, m2 ${id(1)} mex_2, m8 ${id(2)} mex, m3 ${id(3)} mex, mex_2 on order, m4 ${id(4)} mex under construction 30%`);
+    expect(line()).toBe(`EXTRACTORS m5 ${id(0)} mex becoming mex_2 50%, m2 ${id(1)} mex_2, m8 ${id(2)} mex, m3 ${id(3)} mex with mex_2 on order, m4 ${id(4)} mex under construction 30%`);
     // they are no factories, and their spots are not free
     const r = c.report().split("\n"), free = r.find((l) => l.startsWith("METAL SPOTS NOT TAKEN"))!;
     expect(r).toContain("FACTORIES none"); expect(r.find((l) => l.startsWith("STRUCTURES"))).toBe("STRUCTURES 3 mex, 1 mex_2");
@@ -88,7 +88,8 @@ describe("report", () => {
     expect(a).toContain("forge makes: jotun.");
     expect(a).toContain('A finished land_factory becomes a land_factory_2 with {"do":"produce","who":"#31","what":"land_factory_2"}.');
     for (const id of ["land_factory_2", "heavy_tank", "sniper"]) expect(a).toContain(`- ${id}: `);
-    expect(a).toContain("only as much as your storage has room for"); // what a cancelled upgrade gives back
+    expect(a).toContain("only as much as your storage has room for: usually most of the energy of an extractor's upgrade, and almost none of a land factory's."); // what a cancelled upgrade gives back
+    expect(a).toContain('who="#5,m17"'); expect(a).toContain("Without who, count is how many buildings");
     expect(a).toContain('A finished mex becomes a mex_2 with {"do":"produce","who":"#31","what":"mex_2"}.');
     expect(a).toContain("an extractor goes on mining"); expect(a).toContain("An extractor upgrade costs 275 M and earns it back in about 92 seconds."); expect(a).not.toContain("mex makes:"); expect(a).not.toContain("mex_2 makes:");
   });
@@ -138,7 +139,7 @@ describe("orders", () => {
   });
 
   test("a model can upgrade extractors: one by its id, several at once, and without an id one that has it not on order", () => {
-    const s = duel(), c = new LlmCommander(s, 0), all = [0, 1, 2, 3].map((i) => { const p = s.map.spots[i]!, u = s.spawn("mex", 0, p.x, p.z, 1); s["spotTaken"].set(p.id, u.id); return u; }) as [Unit, Unit, Unit, Unit];
+    const s = duel(), c = new LlmCommander(s, 0), all = [2, 4, 0, 16].map((i) => { const p = s.map.spots[i]!, u = s.spawn("mex", 0, p.x, p.z, 1); s["spotTaken"].set(p.id, u.id); return u; }) as [Unit, Unit, Unit, Unit]; // nearest home first
     const say = (o: "produce" | "cancel", who?: string) => { c.report(); const n = c.execute(parseReply(JSON.stringify({ plan: "", orders: [{ do: o, what: "mex_2", who }] }))).length; return [n, all.map((u) => u.queue.length + +!!u.making).join(""), ...c.failed.map((m) => m.slice(m.indexOf(": ") + 2))]; }, id = (i: number) => `#${all[i]!.id}`;
     expect(say("produce", id(1))).toEqual([1, "0100"]);
     expect(say("produce", id(1))).toEqual([0, "0100", `refused by ${id(1)}: mex_2 is already on order there`]);
@@ -153,6 +154,81 @@ describe("orders", () => {
     const b = s.commander(0)!;
     c.report(); c.execute({ plan: "", orders: [{ do: "build", who: `#${b.id}`, what: "mex", where: "m1" }, { do: "build", who: `#${b.id}`, what: "mex_2", where: "m9" }] });
     expect(c.failed.map((m) => m.slice(m.indexOf(": ") + 2))).toEqual(["m1 already has your extractor", "mex_2 is an upgrade: tell a mex to produce it"]);
+  });
+
+  describe("upgrades of extractors", () => {
+    /** Extractors of side 0 on m1, m2, m3 and m5, one of the enemy on m9, and none on m4. */
+    const field = () => {
+      const s = duel(), c = new LlmCommander(s, 0), put = (n: number, owner = 0) => { const p = s.map.spots[n - 1]!, u = s.spawn("mex", owner, p.x, p.z, 1); s["spotTaken"].set(p.id, u.id); return u; };
+      const all = [1, 2, 3, 5].map((n) => put(n)), theirs = put(9, 1), id = (i: number) => `#${all[i]!.id}`;
+      const say = (o: "produce" | "cancel", more: Partial<Record<"who" | "where" | "count" | "what", unknown>>) => { c.report(); const n = c.execute(parseReply(JSON.stringify({ plan: "", orders: [{ do: o, what: "mex_2", ...more }] }))).length; return [n, all.map((u) => u.queue.length + +!!u.making).join(""), ...c.failed.map((m) => m.slice(m.indexOf(": ") + 2))]; };
+      const set = (has: string) => all.forEach((u, i) => { u.queue = has[i] === "1" ? [{ def: "mex_2", n: 1 }] : []; });
+      const home = s.map.starts[0]!, near = all.map((u, i) => ({ i, d: Math.hypot(u.x - home.x, u.z - home.z) })).sort((a, b) => a.d - b.d).map((x) => x.i);
+      const has = (...is: number[]) => all.map((_, i) => +is.includes(i)).join("");
+      return { s, c, all, theirs, id, say, set, near, has };
+    };
+
+    test("a metal spot names the extractor on it, also several, and mixed with ids", () => {
+      const { say, set, id, all } = field();
+      for (const [more, has] of [
+        [{ who: "m5" }, "0001"], [{ who: "m 5" }, "0001"], [{ who: "m5,m2" }, "0101"], [{ who: ["m5", "m2"] }, "0101"], [{ who: `${id(2)}, m5` }, "0011"], [{ who: `m3 ${id(2)} mex` }, "0010"], [{ who: "extractors m2 and m5" }, "0101"],
+        [{ who: String(all[1]!.id) }, "0100"], [{ who: `mex${id(1)}.` }, "0100"], [{ where: "m5" }, "0001"], [{ who: " ", where: "m3, m5" }, "0011"], [{ where: id(2) }, "0010"], [{ who: "m2", where: "m5" }, "0100"],
+      ] as const) {
+        set("0000"); expect([more, ...say("produce", more)]).toEqual([more, 1, has]);
+        set("1111"); expect([more, ...say("cancel", more)]).toEqual([more, 1, [...has].map((x) => 1 - +x).join("")]);
+      }
+    });
+
+    test("a spot without your extractor is refused by its name, and an enemy there is not given away", () => {
+      const { s, say, set, id, theirs, all } = field(), none = "you have no extractor there";
+      expect(s.sees(0, theirs)).toBe(false);
+      for (const o of ["produce", "cancel"] as const) {
+        const has = o === "cancel" ? "1111" : "0000", but = (i: number) => [...has].map((x, k) => (k === i ? 1 - +x : x)).join("");
+        set(has); expect(say(o, { who: "m4" })).toEqual([0, has, `refused by m4: ${none}`]);
+        expect(say(o, { who: "m9" })).toEqual([0, has, `refused by m9: ${none}`]);
+        expect(say(o, { where: "m9" })).toEqual([0, has, `refused by m9: ${none}`]);
+        expect(say(o, { who: "m4,m5,m9" })).toEqual([1, but(3), `taken by m5, refused by m4, m9: ${none}`]);
+      }
+      set("0100"); expect(say("produce", { who: `m2, ${id(2)}` })).toEqual([1, "0110", `taken by ${id(2)}, refused by m2: mex_2 is already on order there`]);
+      all[0]!.progress = 0.5; expect(say("produce", { who: "m1" })).toEqual([0, "0110", "refused by m1: still being built"]);
+    });
+
+    test("all of them, or none when the name is not understood", () => {
+      const { say, set, all } = field();
+      for (const who of ["all", "extractors", "All extractors", "all mex"]) {
+        set("0100"); expect([who, ...say("produce", { who })]).toEqual([who, 1, "1111"]);
+        set("0110"); expect([who, ...say("cancel", { who })]).toEqual([who, 1, "0000"]);
+      }
+      const no = "no extractor of yours has that name", sector = "that is a sector, metal spots are m1 to m20";
+      for (const o of ["produce", "cancel"] as const) for (const [more, why] of [
+        [{ who: "army" }, `refused by army: ${no}`], [{ who: "mex" }, `refused by mex: ${no}`], [{ who: "m1-4" }, `refused by m1-4: ${no}`], [{ who: "m99" }, `refused by m99: ${no}`], [{ who: "M5" }, `refused by M5: ${sector}`], [{ where: "F7" }, `refused by F7: ${sector}`],
+        [{ where: `${all[0]!.id},${all[1]!.id}` }, `refused by ${all[0]!.id}, ${all[1]!.id}: ${no}`], // a place, not two ids
+        [{ who: "all but m3" }, 'give "all" or names, not both'],
+      ] as const) { const has = o === "cancel" ? "1111" : "0000"; set(has); expect([more, ...say(o, more)]).toEqual([more, 0, has, why]); }
+      set("0000"); expect(say("cancel", { who: "all" })).toEqual([0, "0000", "no finished mex has mex_2 on order"]);
+      all[0]!.progress = 0.5; expect(say("produce", { who: "all" })).toEqual([1, "0111"]);
+    });
+
+    test("without a name the count is how many take it, nearest home first", () => {
+      const { say, set, near, has, id } = field(), [a, b, c, d] = near as [number, number, number, number];
+      expect(near).not.toEqual([0, 1, 2, 3]);
+      expect(say("produce", { count: 3 })).toEqual([1, has(a, b, c)]);
+      set("0000"); expect(say("produce", {})).toEqual([1, has(a)]); expect(say("produce", { where: "home" })).toEqual([1, has(a, b)]);
+      expect(say("produce", { count: 3 })).toEqual([1, "1111", `taken by only 2 of 3: ${id(c)}, ${id(d)}`]);
+      expect(say("cancel", { count: 2 })).toEqual([1, has(c, d)]); expect(say("cancel", {})).toEqual([1, has(d)]);
+      expect(say("cancel", { count: 3 })).toEqual([1, "0000", `taken by only 1 of 3: ${id(d)}`]);
+      expect(say("cancel", { count: 3 })).toEqual([0, "0000", "no finished mex has mex_2 on order"]);
+    });
+  });
+
+  test("without a name the count is how many land factories take the upgrade, nearest home first", () => {
+    const s = duel(), c = new LlmCommander(s, 0), h = s.map.starts[0]!, [far, near, mid] = [400, 90, 200].map((x) => s.spawn("land_factory", 0, h.x + x, h.z, 1)) as [Unit, Unit, Unit], up = "land_factory_2";
+    const say = (o: "produce" | "cancel", count?: number, who?: string) => { c.report(); const n = c.execute({ plan: "", orders: [{ do: o, what: up, count, who }] }).length; return [n, [near, mid, far].map((f) => f.queue.length).join(""), ...c.failed.map((m) => m.slice(m.indexOf(": ") + 2))]; };
+    expect(say("produce", 2)).toEqual([1, "110"]);
+    expect(say("produce", 2)).toEqual([1, "111", `taken by only 1 of 2: #${far.id}`]);
+    expect(say("cancel", 2)).toEqual([1, "001"]); expect(say("cancel")).toEqual([1, "000"]);
+    expect(say("cancel")).toEqual([0, "000", `no finished land_factory has ${up} on order`]);
+    expect(say("produce", 2, "land_factory")).toEqual([1, "110"]); // for a factory such a name is as good as none
   });
 
   test("a unit for which no factory is named goes to the first factory that can make it", () => {
