@@ -69,6 +69,9 @@ export class Marks {
   foot(x: number, z: number, heading: number, w: number, l: number): void { this.add(x, z, w, l, heading, FOOT, 0.85); }
   scorch(x: number, z: number, r: number, strength: number): void { this.add(x, z, r, r, x + z, SCORCH, strength); }
 
+  /** Leaves the ground without a mark. */
+  clear(): void { this.n = 0; this.fresh = true; }
+
   /** Paint what is new and let the old wear off. Call before the picture itself is drawn. */
   paint(gl: THREE.WebGLRenderer, dt: number): void {
     this.due += dt;

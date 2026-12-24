@@ -47,6 +47,8 @@ export interface Overlay {
   line: { x: number; z: number }[] | null;
   /** Shift is held: show every queued order, not only the current one */
   showOrders: boolean;
+  /** somebody else plays the viewer's side: show all it has on order, or that of the selected units */
+  plans: boolean;
   /** what the next click would add to the queue */
   next: Order[];
 }
@@ -258,6 +260,7 @@ export class Scene3D {
     const strat = cam.strategic, near = cam.dist < 1050;
     shared.uStrat.value = strat;
 
+    if (ov.viewer !== this.fogViewer && ov.viewer >= 0 && this.fogViewer > -2) { this.terrain.forget(); this.traces.forget(); this.fx.forget(); this.beams.forget(); this.shake = 0; }
     if (sim.fogVersion !== this.fogVersion || ov.viewer !== this.fogViewer) {
       this.fogVersion = sim.fogVersion; this.fogViewer = ov.viewer;
       this.terrain.setFog(ov.viewer < 0 ? null : sim.players[ov.viewer]!);
@@ -271,7 +274,7 @@ export class Scene3D {
     this.guns.begin(now);
     const inView = (x: number, z: number) => x > view.x0 && x < view.x1 && z > view.z0 && z < view.z1;
     if (strat > 0.02) {
-      for (const s of sim.map.spots) if (sim.spotOwner(s.id) === undefined || (ov.viewer >= 0 && sim.spotOwner(s.id) !== ov.viewer && !sim.players[ov.viewer]!.ghosts.size))
+      for (const s of sim.map.spots) if (ov.viewer < 0 ? sim.spotOwner(s.id) === undefined : sim.spotLooksFree(ov.viewer, s))
         this.icons.put(s.x, sim.height(s.x, s.z), s.z, SPOT, ICON_SPOT, 7, strat * 0.9);
     }
     for (const w of sim.wrecks.values()) {
@@ -320,6 +323,7 @@ export class Scene3D {
       const u = sim.get(g.id);
       if (u && sim.sees(ov.viewer, u)) continue;
       const y = sim.height(g.x, g.z);
+      this.terrain.wear(g.id, g.x, g.z, g.def.size * CELL / 2);
       if (near) { this.o.position.set(g.x, y, g.z); this.o.rotation.set(0, 0, 0); this.o.scale.setScalar(1); this.o.updateMatrix(); this.part(g.def.id, "body")!.put(this.o.matrix, teamColor[g.owner]!, 1, 0, 1); }
       if (strat > 0.02) this.icons.put(g.x, y, g.z, this.c.copy(teamColor[g.owner]!).multiplyScalar(0.6), iconIndex(g.def.id), iconSize(g.def.id), strat * 0.8);
     }
@@ -478,10 +482,12 @@ export class Scene3D {
     }
   }
 
-  /** The way ahead of the selected units: all of it with Shift held, else a faint line to the current order. */
+  /** The way ahead of the selected units: all of it with Shift held, else a faint line to the current order. For a side that somebody else plays always all of it, and of every unit when none is selected. */
   private drawRoutes(ov: Overlay, near: boolean): void {
-    const mine: Unit[] = [], full = ov.showOrders;
+    let mine: Unit[] = [];
+    const full = ov.showOrders || ov.plans;
     for (const id of ov.selected) { const u = this.sim.get(id); if (u && u.owner === ov.viewer) mine.push(u); }
+    if (ov.plans && !mine.length) mine = this.sim.units.filter((u) => u.owner === ov.viewer && !u.dead);
     this.plan = this.routes.plan(ov.viewer, mine, full ? ov.next : [], full);
     const px = this.cam.unitsPerPixel;
     this.bands.begin(this.time, Math.max(full ? 4.2 : 1.3, px * (full ? 7 : 2)), px, full);

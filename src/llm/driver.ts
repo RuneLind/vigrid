@@ -24,6 +24,8 @@ export class LlmDriver {
   avgMs = 0;
   cost = 0;
   error = "";
+  /** the last report to the model, word for word: all it knows of the match */
+  report = "";
   private id: string | null = null;
   private nextAt = 5;
   private ready: LlmReply | null = null;
@@ -62,7 +64,8 @@ export class LlmDriver {
     try {
       this.id ??= (await api<{ id: string }>("open", { model: this.cfg.model, effort: this.cfg.effort, system: buildBrief(this.sim, this.side, this.cfg.style) })).id;
       if (this.closed) return void api("close", { id: this.id }).catch(() => {});
-      const r = await api<{ reply: LlmReply; ms: number; costUsd: number | null }>("turn", { id: this.id, report: this.brain.report() });
+      this.report = this.brain.report();
+      const r = await api<{ reply: LlmReply; ms: number; costUsd: number | null }>("turn", { id: this.id, report: this.report });
       this.turns++;
       this.avgMs += (r.ms - this.avgMs) / Math.min(this.turns, 10);
       this.cost += r.costUsd ?? 0;

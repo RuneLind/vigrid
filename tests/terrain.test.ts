@@ -130,4 +130,16 @@ describe("the land", () => {
     expect(made.map(([x, z]) => [x, z])).toEqual([[100, 200], [300, 200]]);
     expect(made.every(([, , r], i) => r! > [16, 8][i]!)).toBe(true); // out past its walls
   });
+
+  test("is as it was before the match for another who looks at it, and what that one sees leaves its marks anew", () => {
+    const { s, t, look } = land(), was = look(), spruce = was.filter((o) => o.kind === "spruce"), [a, b] = [spruce[0]!, spruce.at(-1)!], made: number[] = [];
+    const soil = (t as unknown as { soil: { wear(x: number, z: number, r: number): void } }).soil, wear = soil.wear.bind(soil); soil.wear = (...v) => { made.push(v[0]); wear(...v); };
+    s.nav.setOccupied([Nav.cell(a.x, a.z)], 9); t.wear(9, a.x, a.z, 16); t.woods.fell(b.x, b.z, 6);
+    look(ALL, 300, 1); const then = look(ALL, 300, 1);
+    expect([then.length < was.length, then.some((o) => o.x === b.x && o.z === b.z && o.up.y < 0.6)]).toEqual([true, true]);
+    s.nav.setOccupied([Nav.cell(a.x, a.z)], 0); t.forget();
+    expect(look(ALL, 300, 5)).toEqual(was);
+    t.woods.fell(b.x, b.z, 6); t.wear(9, a.x, a.z, 16); look(ALL, 300, 1);
+    expect([look(ALL, 300, 1).some((o) => o.x === b.x && o.z === b.z && o.up.y < 0.6), made]).toEqual([true, [a.x, a.x]]);
+  });
 });

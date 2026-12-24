@@ -24,7 +24,7 @@ test("the finished shaders ask how something changes from pixel to pixel only wh
     gl.compile(s, cam); draw(s, cam); // also what is there, but cannot be seen now
     s.traverse((o) => { const g = (o as Mesh).geometry; for (const n of g?.getAttribute("aSiz") ? ["aSiz", "aCol"] : g?.getAttribute("iInfo") ? ["iInfo"] : []) brings.add(`${n} ${(g.getAttribute(n) as InstancedBufferAttribute).isInstancedBufferAttribute}`); });
   };
-  for (const dist of [200, 1200]) { scene.cam.jump(at.x, at.z, dist); scene.render(1, 0.1, { viewer: -1, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, next: [] }); } // with shadows and without
+  for (const dist of [200, 1200]) { scene.cam.jump(at.x, at.z, dist); scene.render(1, 0.1, { viewer: -1, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, plans: false, next: [] }); } // with shadows and without
   const all = [...new Set(shaders)], pixel = all.filter((s) => !s.includes("gl_Position")), known = new RegExp(`^\\w+: texture\\w*\\((shadowMap|${Object.keys(ONE_SIZE).join("|")}),`);
   expect([pixel.length > 50, [...new Set(pixel.flatMap((s) => alone(s, SAME)))].filter((a) => !known.test(a))]).toEqual([true, []]);
   expect([...Object.values(ONE_SIZE).map((u) => u.value!), scene["sun"].shadow.map!.depthTexture!].map((t) => t.generateMipmaps)).toEqual([false, false, false, false]);
