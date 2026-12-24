@@ -9,7 +9,7 @@ export type Mode = "attackMove" | "patrol" | "guard" | "repair" | "reclaim" | "o
 export const GRID_KEYS = ["q", "w", "e", "r", "a", "s", "d", "f", "z", "x", "c", "v"];
 const DRAG = 6;
 
-export interface Hooks { speed(step: number): void; pause(): void; help(): void; changed(): void; sound(id: SoundId): void }
+export interface Hooks { speed(step: number): void; pause(): void; help(): void; full(): void; changed(): void; sound(id: SoundId): void }
 
 /** Mouse, touchpad and keyboard for the human side (or for a spectator, who can only look). */
 export class Controls {
@@ -313,8 +313,9 @@ export class Controls {
       return;
     }
     if (k === " ") { e.preventDefault(); this.scene.cam.toggleOverview(this.mx, this.my); return; }
-    if (k === "Escape") { if (this.mode || this.overlay.place || this.buildKeys) this.cancel(); else this.select([]); return; }
+    if (k === "Escape") { e.preventDefault(); if (this.mode || this.overlay.place || this.buildKeys) this.cancel(); else this.select([]); return; }
     if (k === "?") return this.hooks.help();
+    if (k === "f" && !this.buildKeys && !e.ctrlKey && !e.altKey) return this.hooks.full(); // Ctrl+F is the browser's
     if (k === "j") return this.hooks.speed(-1);
     if (k === "k") return this.hooks.pause();
     if (k === "l") return this.hooks.speed(1);

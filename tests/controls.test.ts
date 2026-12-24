@@ -15,7 +15,7 @@ afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Rec
 async function hands(s: Sim, sel: Unit[]) {
   const { Controls } = await import("../src/input/controls.ts"), canvas = target(), heard: string[] = [];
   const cam = { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false }) };
-  const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, 0, {} as never, { speed() {}, pause() {}, help() {}, changed() {}, sound: (id) => heard.push(id) });
+  const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, 0, {} as never, { speed() {}, pause() {}, help() {}, full: () => heard.push("full"), changed() {}, sound: (id) => heard.push(id) });
   c.select(sel.map((u) => u.id));
   const at = (p: { x: number; z: number }, more = {}) => ({ clientX: p.x, clientY: p.z, shiftKey: true, altKey: false, target: canvas, pointerId: 1, ...more });
   return {
@@ -427,4 +427,19 @@ describe("placing a row", () => {
       h.c.dispose();
     }
   });
+});
+
+test("F asks for full screen, except where it is the letter of a structure", async () => {
+  const { s, e } = setup(), h = await hands(s, [e]), press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more });
+  h.heard();
+  press("f");
+  expect(h.heard()).toEqual(["full"]);
+  for (const more of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { repeat: true }, { target: { closest: () => ({}) } }]) press("f", more);
+  expect(h.heard()).toEqual([]);
+  press("b"); press("f");
+  expect([h.c.overlay.place?.def, h.heard()]).toEqual([DEFS.engineer.build!.options[7], []]);
+  press("f"); // the structure is chosen, so the letters are free again
+  expect([h.c.overlay.place?.def, h.heard()]).toEqual([DEFS.engineer.build!.options[7], ["full"]]);
+  h.c.dispose();
+  for (const d of Object.values(DEFS)) if (d.build && d.cls === "building") expect(d.build.options.length).toBeLessThan(8); // or F could not queue the eighth unit
 });
