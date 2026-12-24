@@ -4,7 +4,7 @@ import { Rng } from "../sim/rng.ts";
 
 export type Level = "easy" | "normal" | "hard";
 
-/** `help`: ticks a builder helps a factory before it looks for something better to do. Much less, and solar arrays and towers eat up the army. `upgrade`, `air`: lasting metal per second that is enough to upgrade a land factory, and to go for aircraft. */
+/** `help`: ticks a builder helps a factory before it looks for something better to do. Much less, and solar arrays and towers eat up the army. `upgrade`, `air`: metal per second that is enough to upgrade a land factory, and to go for aircraft. What comes from wrecks counts only for aircraft after an upgrade. */
 const LEVELS: Record<Level, { every: number; engineers: number; wave: number; income: number; help: number; upgrade: number; air: number }> = {
   easy: { every: 40, engineers: 3, wave: 1.5, income: 0.75, help: 600, upgrade: 28, air: 22 },
   normal: { every: 10, engineers: 9, wave: 1, income: 1, help: 600, upgrade: 28, air: 40 },
@@ -109,7 +109,8 @@ export class SkirmishAI {
       if (foes.some((f) => f.def.cls === "air") && has("aa_tower") < 4 && nearHome("aa_tower")) continue;
       if (p.metal > p.capM * 0.5 && factories < 1 + Math.floor(p.incM / 17) && nearHome("land_factory")) continue;
       // with the income for an upgrade, that comes first: with both at once the army is too small for too long
-      if (lasting(p) > LEVELS[this.level].air && (lasting(p) <= LEVELS[this.level].upgrade || has("land_factory_2")) && has("air_factory") < 1 && nearHome("air_factory")) continue;
+      const { air, upgrade } = LEVELS[this.level];
+      if ((has("land_factory_2") ? p.incM > air : lasting(p) > air && lasting(p) <= upgrade) && has("air_factory") < 1 && nearHome("air_factory")) continue;
       if (p.incM > 48 && has("forge") < 1 && nearHome("forge")) continue;
       if (p.metal > p.capM * 0.8 && has("silo") < 3 && nearHome("silo")) continue;
       if (p.incM > 15 && has("bastion") < 1 + p.incM / 25 && p.metal > 400 && order("bastion", this.home.x + (WORLD / 2 - this.home.x) * 0.24, this.home.z + (WORLD / 2 - this.home.z) * 0.24)) continue;

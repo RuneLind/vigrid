@@ -710,7 +710,7 @@ describe("the script's upgrades", () => {
   });
 
   test("a wreck makes no side fall between the rule for upgrades and the one for aircraft", () => {
-    const flies = (level: Level, mexes: number, who: "engineer" | null, def: DefId) => {
+    const flies = (level: Level, mexes: number, who: "commander" | "engineer" | null, def: DefId) => {
       const t = reclaiming(level, mexes, who);
       for (let i = 0; i < 8; i++) t.s.spawn("solar", 0, t.b.x, t.b.z, 1);
       t.s.spawn("radar", 0, t.b.x, t.b.z, 1);
@@ -721,8 +721,9 @@ describe("the script's upgrades", () => {
     };
     // easy goes for aircraft from 22 and upgrades from 28: at 26 it is aircraft, wreck or no wreck
     for (const who of [null, "engineer"] as const) expect([who, flies("easy", 8, who, "land_factory")]).toEqual([who, true]);
-    // normal goes for them from 40, once it has upgraded
-    expect([flies("normal", 13, null, "land_factory_2"), flies("normal", 10, "engineer", "land_factory_2")]).toEqual([true, false]);
+    // normal goes for them from 40, once it has upgraded, and then a wreck helps it there: 32 and 12.5
+    expect([flies("normal", 13, null, "land_factory_2"), flies("normal", 10, "engineer", "land_factory_2"), flies("normal", 10, null, "land_factory_2")]).toEqual([true, true, false]);
+    expect([flies("normal", 8, "commander", "land_factory"), flies("normal", 13, null, "land_factory")]).toEqual([false, false]);
   });
 
   test("the builders it cannot do without come before the upgrade, the rest of them after it", () => {
