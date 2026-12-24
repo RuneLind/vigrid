@@ -289,7 +289,7 @@ export class Hud {
       ...options.map(({ def: id, key }) => {
         const d = DEFS[id];
         return el("button", {
-          title: `${d.from ? "Upgrade to " : ""}${d.name}: ${d.role}\n${d.metal} metal, ${d.energy} energy, ${d.hp} hit points${d.weapon ? `, range ${d.weapon.range}` : ""}${d.from ? "\nThe factory makes nothing meanwhile. Two-finger click to cancel and get back what it has cost" : fac ? "\nClick to add, Shift for five, two-finger click to remove" : ""}`,
+          title: `${d.from ? "Upgrade to " : ""}${d.name}: ${d.role}\n${d.metal} metal, ${d.energy} energy, ${d.hp} hit points${d.weapon ? `, range ${d.weapon.range}` : ""}${d.from ? "\nThe factory makes nothing meanwhile. Two-finger click to cancel and get back what it has cost, as far as there is room for it" : fac ? "\nClick to add, Shift for five, two-finger click to remove" : ""}`,
           onclick: (e: MouseEvent) => (fac ? ctl.queueUnit(id, e.shiftKey ? 5 : 1) : ctl.startPlace(id)),
           oncontextmenu: (e: MouseEvent) => { e.preventDefault(); if (fac) ctl.queueUnit(id, e.shiftKey ? -5 : -1); },
         }, ...(key ? [el("kbd", { textContent: key.toUpperCase() })] : []), el("img", { src: iconUrl(id, TEAM[ctl.me]!), alt: "" }), d.from ? "Upgrade" : d.name, el("small", { textContent: `${num(d.metal)} · ${num(d.energy)}` }), el("span", { className: "q" }));

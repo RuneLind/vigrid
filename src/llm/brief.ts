@@ -14,7 +14,7 @@ export function buildBrief(sim: Sim, me: number, style: string): string {
   const factories = DEF_IDS.filter((id) => DEFS[id].cls === "building" && DEFS[id].build).map((id) => `${id} makes: ${DEFS[id].build!.options.filter((o) => !DEFS[o].from).join(", ")}.`).join(" ");
   const upgrades = DEF_IDS.flatMap((id) => (DEFS[id].from ? [`A finished ${DEFS[id].from} becomes a ${id} with {"do":"produce","who":"#31","what":"${id}"}.`] : [])).join(" ");
 
-  const rows: string[] = [];
+  const up = DEFS.land_factory_2, rows: string[] = [];
   for (let r = 0; r < 16; r++) {
     let s = String(r + 1).padStart(2) + " ";
     for (let c = 0; c < 16; c++) {
@@ -40,8 +40,8 @@ UNITS AND STRUCTURES (cost, stats)
 ${units}
 Builders (commander, engineer) can build: ${DEFS.engineer.build!.options.join(", ")}.
 ${factories}
-${upgrades} The upgrade waits its turn in the queue, and the factory makes nothing while it runs. Builders can assist. It is taken once, also with repeat on, and keeps the queue. Cancelling it gives back what it has cost so far.
-Raiders are cheap map control and kill undefended extractors. Tanks win straight fights. Artillery outranges towers but needs tanks in front. Aircraft ignore terrain. Units fire on their own at anything in range.
+${upgrades} The upgrade goes through the queue, and the factory makes nothing while it runs. Builders can assist. It is taken once, also with repeat on, and keeps the queue. Cancelling it gives back what it has cost so far, but only as much as your storage has room for, so most of the energy is usually lost.
+Raiders are cheap map control and kill undefended extractors. For the same metal, heavy_tank beats tank, and bastion beats heavy_tank. sniper behind tanks beats heavy_tank, but loses to an army of tanks only. Artillery outranges towers but needs tanks in front; together they beat an army of tanks only, but lose to heavy_tank. Aircraft ignore terrain. Units fire on their own at anything in range.
 
 MAP ${16}x${16} sectors, ${CELL * 8} units each, columns ${LETTERS[0]}-${LETTERS[15]} west to east, rows 1-16 north to south.
    ${LETTERS}
@@ -65,5 +65,5 @@ Who: ids "#5" or "#5,#8", a squad name, "idle" (idle builders), "builders", or "
 - assist: who=builder, what="#id" of a building, factory or unit to help build or repair. reclaim: who=builder, where=place with wrecks (gives metal). stop: who.
 
 ADVICE
-Orders stay in force between turns, so only send changes. Queue 2-4 builds per builder and put factories on repeat, because you cannot react every second. Never leave builders idle or factories empty. Opening that works: commander builds 3 mex near home, 2 solar, land_factory, more solar; factory makes 2-3 engineers, then raiders and tanks. Send engineers to take metal spots away from the enemy. Keep the commander near home. Scout or build a radar before you commit an army, attack in groups of 8 or more, and keep attacking when you are ahead. At most 12 orders per turn. Answer quickly.`;
+Orders stay in force between turns, so only send changes. Queue 2-4 builds per builder and put factories on repeat, because you cannot react every second. Never leave builders idle or factories empty. Opening that works: commander builds 3 mex near home, 2 solar, land_factory, more solar; factory makes 2-3 engineers, then raiders and tanks. Send engineers to take metal spots away from the enemy. In test matches between scripts, upgrading a land_factory paid when it began at an income of about 28 M/s with some army standing; it costs ${up.metal} M and stops that factory for ${up.work / DEFS.land_factory.build!.power} seconds, less with builders helping. Keep the commander near home. Scout or build a radar before you commit an army, attack in groups of 8 or more, and keep attacking when you are ahead. At most 12 orders per turn. Answer quickly.`;
 }

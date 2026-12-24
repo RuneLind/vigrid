@@ -304,6 +304,16 @@ describe("route preview", () => {
     expect(begun()).toBe(true);
   });
 
+  test("a building that has been upgraded since is not sketched over", () => {
+    const s = duel(), r = routes(s), b = s.commander(0)!, at = s.findPlacement("land_factory", b.x + 90, b.z)!, o: Order = { t: "build", def: "land_factory", ...at };
+    order(s, [b], o);
+    const begun = () => (r.plan(0, [b], [], true).stops.at(-1) as Stop).begun, f = s.spawn("land_factory", 0, at.x, at.z, 1), two = DEFS.land_factory_2;
+    expect(begun()).toBe(true);
+    f.def = two; expect(begun()).toBe(true);
+    f.def = { ...two, id: "forge", from: "land_factory_2" }; expect(begun()).toBe(true); // a third level
+    f.def = { ...two, from: "air_factory" }; expect(begun()).toBe(false); // of something else
+  });
+
   test("units halt where the preview says, whatever the order is about", () => {
     const wrong: string[] = [], [bx, bz] = [1500, 380];
     const run = (name: string, who: DefId, set: (s: Sim, put: (id: DefId, o: number, dx: number, dz: number, hp?: number) => Unit) => Order | null) => {

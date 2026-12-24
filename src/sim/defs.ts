@@ -203,6 +203,9 @@ export const DEF_IDS = Object.keys(DEFS) as DefId[];
 /** All the metal that has gone into one: an upgraded building has been paid for twice. */
 export const worth = (d: UnitDef): number => d.metal + (d.from ? worth(DEFS[d.from]) : 0);
 
+/** Whether something is `id`, or has been upgraded from it. */
+export const wasOnce = (d: UnitDef, id: DefId): boolean => d.id === id || (!!d.from && wasOnce(DEFS[d.from], id));
+
 /** Overcharge: the commander's manual one-shot weapon. */
 export const OVERCHARGE = { energy: 500, damage: 1800, splash: 22, range: 135, cooldown: 5 };
 

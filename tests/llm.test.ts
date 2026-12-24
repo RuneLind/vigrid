@@ -75,6 +75,7 @@ describe("report", () => {
     expect(a).toContain("forge makes: jotun.");
     expect(a).toContain('A finished land_factory becomes a land_factory_2 with {"do":"produce","who":"#31","what":"land_factory_2"}.');
     for (const id of ["land_factory_2", "heavy_tank", "sniper"]) expect(a).toContain(`- ${id}: `);
+    expect(a).toContain("only as much as your storage has room for"); // what a cancelled upgrade gives back
   });
 });
 
@@ -119,6 +120,20 @@ describe("orders", () => {
     expect(say({ do: "cancel", what: "land_factory_2", who: `#${f.id}` })).toBe(1); expect(f.queue).toEqual([]);
     expect(say({ do: "cancel", what: "land_factory_2" })).toBe(1); expect(g.queue).toEqual([]);
     expect(say({ do: "build", who: `#${b.id}`, what: "land_factory_2", where: "home" })).toBe(0); expect(failed()).toContain("produce");
+  });
+
+  test("an order to several factories goes to every one that can take it, and the model hears who refused", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, put = (def: "land_factory" | "land_factory_2", dx: number) => { const at = s.findPlacement("land_factory", b.x + dx, b.z)!; return s.spawn(def, 0, at.x, at.z, 1); };
+    const [f, g, two] = [put("land_factory", 90), put("land_factory", -90), put("land_factory_2", 180)], up = "land_factory_2";
+    const say = (o: "produce" | "cancel", what: string, us: Unit[], count?: number) => { c.report(); const done = c.execute({ plan: "", orders: [{ do: o, what, who: us.map((u) => `#${u.id}`).join(), count }] }).length; return [done, ...c.failed.map((m) => m.slice(m.indexOf(": ") + 2))]; };
+    const queues = () => [f, g, two].map((u) => u.queue.map((q) => `${q.n} ${q.def}`).join()), cannot = (u: Unit, what: string) => `${u.def.id} cannot build ${what}`;
+    expect([say("produce", up, [f]), queues()]).toEqual([[1], [`1 ${up}`, "", ""]]);
+    expect([say("produce", up, [f, g]), queues()]).toEqual([[1, `taken by #${g.id}, refused by #${f.id}: ${up} is already on order there`], [`1 ${up}`, `1 ${up}`, ""]]);
+    // nobody can: one reason for those who share it
+    expect([say("produce", up, [f, g, two]), queues()]).toEqual([[0, `refused by #${f.id}, #${g.id}: ${up} is already on order there, refused by #${two.id}: ${cannot(two, up)}`], [`1 ${up}`, `1 ${up}`, ""]]);
+    expect([say("cancel", up, [two, f, g]), queues()]).toEqual([[1, `taken by #${f.id}, #${g.id}, refused by #${two.id}: ${cannot(two, up)}`], ["", "", ""]]);
+    expect([say("produce", "heavy_tank", [f, two], 3), queues()]).toEqual([[1, `taken by #${two.id}, refused by #${f.id}: ${cannot(f, "heavy_tank")}`], ["", "", "3 heavy_tank"]]);
+    expect([say("produce", "tank", [f, g, two], 2), queues()]).toEqual([[1], ["2 tank", "2 tank", "3 heavy_tank,2 tank"]]);
   });
 
   test("orders to one squad in the same reply run in sequence, the next reply replaces them", () => {
