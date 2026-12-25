@@ -10,7 +10,7 @@ export type Mode = "attackMove" | "patrol" | "guard" | "repair" | "reclaim" | "o
 export const GRID_KEYS = ["q", "w", "e", "r", "a", "s", "d", "f", "z", "x", "c", "v"];
 /** A factory has nothing on F, which is full screen, and only Z after that: the other letters are taken. */
 const FACTORY_KEYS = [...GRID_KEYS.slice(0, 7), "z"];
-/** An upgrade is on this key everywhere. The units have the others, in order. */
+/** The upgrade of the building whose choices are on show. With different ones selected together the key can make a unit instead, or nothing, and the upgrades of the others have no key: see `factoryMenu`. */
 const UPGRADE_KEY = FACTORY_KEYS[6]!;
 const DRAG = 6;
 

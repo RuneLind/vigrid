@@ -16,7 +16,7 @@ const UPGRADE = { army: 7, near: 400, dots: 3, crew: 3 };
 const DEEPEN = { eff: 0.85, near: 330 };
 /**
  * When the air factory is upgraded: `income`, metal per second without wrecks; `first`, the aircraft there are before that; `metal`, the share of the store that is full.
- * `energy`: with less than this share stored it makes no aircraft and starts no upgrade, unless enemy aircraft are about. Aircraft take more than twice as much energy for their metal as tanks, and with an empty store everything slows down.
+ * `energy`: with less than this share stored the air factory starts no upgrade and makes nothing but fighters, and those only while the enemy aircraft it has seen lately are worth more metal than its own fighters. Aircraft take more than twice as much energy for their metal as tanks, and with an empty store everything slows down.
  * `early`: metal per second that is enough for an air factory once a bomber has been seen. `ticks`: how long an aircraft counts after it was last seen. `spare`: the share of fighters when none are needed.
  */
 const AIR = { income: 40, first: 2, metal: 0.2, energy: 0.4, early: 20, ticks: 300, spare: 0.1 };
