@@ -48,13 +48,17 @@ export class Matches {
   private unread = el("p", { className: "bad", role: "alert" });
   private memory = button("Open it", () => {});
   private mine = el("p", { className: "mine", hidden: true }, "The match you just played is still in memory. ", this.memory);
+  /** what came of a save when that match was not open, by its name. It stands until the next save of that match, or until one opens it or goes to the menu */
+  private saves = new Map<string, string>(); private unsaved = el("div", { role: "alert" });
   /** what had the focus when the list was left for a match. It is there that one comes back to */
   private came: HTMLElement | null = null;
   private file = el("input", { type: "file", accept: ".vigrid", hidden: true }) as HTMLInputElement;
   private holder = el("div", { className: "holder" });
   private title = el("h2", { tabIndex: -1 }); private facts = el("p", { className: "facts" }); private warn = el("p", { className: "warn" });
-  /** what came of a button on an open match */
-  private said = el("p", { className: "warn", role: "status" });
+  /** what came of "Read what is new", and of a save. Each has its own line, as the two can be under way at once */
+  private said = el("p", { className: "warn", role: "status" }); private saved = el("p", { className: "warn", role: "status" });
+  /** the name of the open match, when it is one of the server */
+  private name: string | undefined;
   private save = button("Save as a file", () => {}, { title: "All of this recording, to open here or on the public page" }); private again = button("Read what is new", () => {});
   /** counts what was asked for, so that an answer that comes too late is dropped */
   private asked = 0;
@@ -67,19 +71,19 @@ export class Matches {
     this.rows = new Rows("Matches", 46, (m) => this.line(m), (m, go) => { if (go) void this.fetch(m); });
     this.rows.box.classList.add("matches");
     this.file.onchange = () => { const [f] = this.file.files ?? []; this.file.value = ""; if (f) void this.open(f.name, async () => { const { log, whole } = await unpack(await bytes(f)); return { log, note: whole ? "" : "This file is not whole: it was cut off or damaged, and at least a part of the drawing is missing." }; }); };
-    this.list = el("div", { className: "list" }, el("header", {}, button("Back to the menu", () => this.hide()), el("h1", { textContent: "Recorded matches" }), button("Open a file", () => this.file.click(), { className: "go", title: "A recording you have saved, with the ending .vigrid" }), this.file), this.note, this.mine, this.trouble, this.unread, this.rows.box);
-    this.one.append(el("header", {}, button("All matches", () => this.close(), { title: "Back to the list (Esc)" }), this.title, this.again, this.save, this.facts, this.warn, this.said), this.holder);
+    this.list = el("div", { className: "list" }, el("header", {}, button("Back to the menu", () => this.hide()), el("h1", { textContent: "Recorded matches" }), button("Open a file", () => this.file.click(), { className: "go", title: "A recording you have saved, with the ending .vigrid" }), this.file), this.note, this.mine, this.trouble, this.unsaved, this.unread, this.rows.box);
+    this.one.append(el("header", {}, button("All matches", () => this.close(), { title: "Back to the list (Esc)" }), this.title, this.again, this.save, this.facts, this.warn, this.said, this.saved), this.holder);
     root.append(this.list, this.one);
     document.addEventListener("keydown", (e) => this.key(e));
   }
 
   /** Opens the page, at the list. */
   show(): void { this.root.hidden = false; this.came = null; this.close(); }
-  private hide(): void { this.asked++; this.rest(); this.root.hidden = true; this.trouble.textContent = ""; this.holder.replaceChildren(); this.view = null; this.menu(); }
+  private hide(): void { this.asked++; this.rest(); this.root.hidden = true; this.trouble.textContent = ""; this.saves.clear(); this.unsaved.replaceChildren(); this.holder.replaceChildren(); this.view = null; this.menu(); }
   /** Back to the list. */
   private close(): void {
     this.asked++;
-    this.view = null; this.holder.replaceChildren();
+    this.view = null; this.name = undefined; this.saved.textContent = ""; this.holder.replaceChildren();
     this.one.hidden = true; this.list.hidden = false; this.unread.textContent = "";
     const rec = this.last();
     this.mine.hidden = !rec;
@@ -128,7 +132,7 @@ export class Matches {
     const cell = (className: string, text: string) => el("span", { className, textContent: text, title: text });
     if (!g) { const [, date, h, min, , seed] = /^(\d{4}-\d\d-\d\d)_(\d\d)-(\d\d)-(\d\d)_map(\d+)_/.exec(name) ?? []; return [cell("date", date ? when(`${date}T${h}:${min}`) : ""), cell("map", seed ? `Map ${seed}` : ""), cell("who", name), cell("won quiet", state === "reading" ? "Being read …" : "Nothing in this folder can be read")]; }
     const names = g.players.map(called), who = el("span", { className: "who" }, ...names.flatMap((n, i) => { const e = el("b", { className: g.winner === i ? "won" : "", textContent: n, title: HOUSE[i] }); e.style.setProperty("--c", `var(--${i ? "b" : "a"})`); return i ? [" against ", e] : [e]; }));
-    return [cell("date", when(g.started)), cell("map", `Map ${g.seed}`), who, cell(`won ${g.how ? "" : "warn"}`, ending(g, names, playing)), cell("long", at(g.length)), cell("cost", g.cost === null ? "" : price(g.cost)), el("span", { className: "link", textContent: "Open" })];
+    return [cell("date", when(g.started)), cell("map", `Map ${g.seed ?? "not known"}`), who, cell(`won ${g.how ? "" : "warn"}`, ending(g, names, playing)), cell("long", at(g.length)), cell("cost", g.cost === null ? "" : price(g.cost)), el("span", { className: "link", textContent: "Open" })];
   }
 
   // ----------------------------------------------------------------- one match
@@ -146,6 +150,12 @@ export class Matches {
       return lacks.length ? `Saved, but ${lacks.join(", and ")}.` : "";
     });
   }
+  /** Says what came of a save, where the reader is: on that match when it is open, however often it was opened since, and else in the list. */
+  private tellSave(name: string, said: string): void {
+    this.saves.delete(name);
+    if (this.name === name) this.saved.textContent = said; else if (said) this.saves.set(name, said);
+    this.unsaved.replaceChildren(...[...this.saves].map(([n, what]) => el("p", { className: "bad", textContent: `${n}: ${what}` })));
+  }
   /**
    * @param from the entry it was opened from. save: hands it over as a file, when that is not where it came from, and tells what the file lacks
    * @param on the match is open already, and is read again: what one sees stays, and what is new is added
@@ -162,14 +172,15 @@ export class Matches {
       const view = on ?? new MatchView(s), names = s.sides.map((p) => p.called);
       this.title.replaceChildren(...names.flatMap((p, i) => { const e = el("span", { textContent: `${HOUSE[i]}: ${p}` }); e.style.setProperty("--c", `var(--${i ? "b" : "a"})`); return i ? [" against ", e] : [e]; }));
       const how = ending(s, names, from?.playing), far = s.how ? `${at(s.length)} long` : s.winner === undefined ? `${at(s.length)} so far` : `recorded up to ${at(s.length)}`;
-      this.facts.textContent = [how, `map ${s.info.seed}`, ...(how.endsWith(far) ? [] : [far]), when(s.info.started), `version ${s.info.version}`, ...bill(s)].join(" · ");
+      this.facts.textContent = [how, `map ${s.info.seed ?? "not known"}`, ...(how.endsWith(far) ? [] : [far]), when(s.info.started), `version ${s.info.version}`, ...bill(s)].join(" · ");
       this.warn.textContent = [note, s.how ? (s.whole ? "" : "What came after the end of the match cannot be read.") : from?.playing ? `This match was still being played when it was read. Here is all of it up to ${at(s.length)}.` : `This recording has no end. Here is all there is of it, up to ${at(s.length)}.`].filter(Boolean).join(" ");
       this.said.textContent = "";
       onward(() => { this.again.hidden = !from || !!s.how; }, () => this.title); this.again.onclick = () => void this.open(name, read, from, save, view);
-      this.save.hidden = !save; this.save.onclick = () => void save?.().catch((e: Error) => `Nothing was saved: ${e.message}. You can try again.`).then((said) => { if (this.view === view) this.said.textContent = said; else if (said) this.trouble.textContent = `${name}: ${said}`; });
+      this.save.hidden = !save; this.save.onclick = () => { this.tellSave(name, ""); void save?.().catch((e: Error) => `Nothing was saved: ${e.message}. You can try again.`).then((said) => this.tellSave(name, said)); };
       this.rest();
       if (on) return;
-      this.view = view;
+      this.view = view; this.name = from?.name;
+      if (from) this.tellSave(name, this.saves.get(name) ?? "");
       this.holder.replaceChildren(view.box);
       this.came = document.activeElement as HTMLElement | null;
       this.list.hidden = true; this.one.hidden = false;

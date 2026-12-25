@@ -6,6 +6,10 @@ import { tell } from "../src/record/story.ts";
 import { DEFS } from "../src/sim/defs.ts";
 import type { Matches } from "../src/ui/matches.ts";
 import { MatchView } from "../src/ui/match.ts";
+import { LlmCommander } from "../src/llm/commander.ts";
+import { parseReply, type Unread } from "../src/llm/schema.ts";
+import { Recorder } from "../src/record/recorder.ts";
+import { Sim } from "../src/sim/sim.ts";
 import { El } from "./page.ts";
 
 const browser = { devicePixelRatio: 1, CSS: { escape: (s: string) => s }, document: { createElement: (t: string) => new El(t), addEventListener() {} }, ResizeObserver: class { constructor(private seen: () => void) {} observe() { this.seen(); } } };
@@ -92,6 +96,21 @@ describe("a log with a fault in it", () => {
       const lines = JSON.parse(JSON.stringify(LOG)) as Json[]; delete (lines[i]!.cmd ?? lines[i]!)[lost];
       expect([lost, readLog(write(lines)).lines.length]).toEqual([lost, i]);
     }
+  });
+
+  test("a number too large to write down, from a model, ends nothing: the order is shown as refused", () => {
+    const digits = "9".repeat(400), sim = new Sim(3, [{ name: "A" }, { name: "B" }]), boss = sim.commander(0)!.id, text = JSON.stringify({ plan: "win", orders: [...["focus", "assist"].map((d) => ({ do: d, who: "commander", what: `#${digits}` })), { do: "produce", who: `#${digits}`, what: "tank" }, { do: "rally", who: `#${digits}`, where: "home" }, { do: "repeat", who: `#${digits}` }, { do: "move", who: `#${boss} #${digits}`, where: `${digits},${digits}` }, { do: "stop", who: `#${digits}` }] });
+    const { players } = LOG[0] as Json, rec = new Recorder(sim, { version: "v", seed: 3, wait: false, players }), c = new LlmCommander(sim, 0), unread: Unread[] = [];
+    const report = c.report(); rec.report(0, c.turn, report); rec.answer(0, c.turn, { text, ms: 1, inTokens: 1, outTokens: 1, costUsd: null }); c.execute(parseReply(text, unread), unread); rec.orders(0, c.turn, c.outcomes, unread); rec.end("limit");
+    const log = new TextDecoder().decode(rec.log.from()), nulls = log.split("\n").filter((l) => /"command".*null/.test(l)), s = tell(readLog(log)), said = through(log);
+    expect(nulls.length).toBe(3); expect([s.whole, s.how, s.turns[0]!.asked.map((a) => a.got)]).toEqual([true, "limit", ["refused", "refused", "refused", "refused", "refused", "part", "refused"]]);
+    expect(said).not.toMatch(/null|undefined|NaN/); expect(glance(log)!.how).toBe("limit");
+    for (const words of ["Attack a unit that does not exist", "Repair or help a unit that does not exist", "Make 1 Huskarl", `focus #${digits} by commander`]) expect(said).toContain(words);
+  });
+
+  test("a match that was started with something else than a number as its map or its gap opens", () => {
+    const [first, ...rest] = LOG as [Json, ...Line[]], said = through(write([{ ...first, seed: NaN, players: [{ ...first.players[0], gap: NaN }, first.players[1]] }, ...rest]));
+    expect(said).not.toMatch(RAW); expect(said).toContain("Map not known"); expect(said).toContain("Effort: low, told to play");
   });
 
   test("wherever it is cut, it opens as far as it goes", () => {

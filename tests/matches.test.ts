@@ -228,6 +228,37 @@ describe("\"Save as a file\"", () => {
     await p.press("All matches"); expect(p.says()).toMatch(/m0.*Nothing was saved/);
   });
 
+  const OPEN = jsonl([HEAD, ...rounds(2)]), FAILED = "Nothing was saved: Failed to fetch";
+  /** Asks for a save of a match, that a test lets fail later. */
+  const saving = async (p: Awaited<ReturnType<typeof served>>, n = 0) => { await p.press("Save as a file"); const all = [p.of(`/m${n}/log`), p.of(`/m${n}/drawing`)]; return async () => { for (const a of all) a.fail(); await settle(); await settle(); }; };
+  const back = async (p: Awaited<ReturnType<typeof served>>) => { await p.press("All matches"); await p.reply({ left: 0, matches: [0, 1].map((i) => ({ name: `m${i}`, state: "ready", playing: false, glance: { seed: 3, players: HEAD.players, length: 100, cost: null } })) }); };
+
+  test("a failure is told on the match when that was opened again meanwhile, also when it comes while it is being opened", async () => {
+    const p = await served({}); await p.open(0, LOGGED); let fail = await saving(p);
+    await back(p); await p.open(0, LOGGED); await fail(); expect(p.saying()).toContain(FAILED);
+    fail = await saving(p); expect(p.saying()).toBe(""); await back(p); expect(p.says()).not.toContain(FAILED);
+    p.twice(5); await fail(); p.of("/m0/log").send(LOGGED); await p.until(() => p.opened()); expect(p.saying()).toContain(FAILED);
+    await back(p); void p.m["open"]("a.vigrid", async () => ({ log: LOGGED })); await p.until(() => p.opened()); expect(p.saying()).toBe("");
+  });
+
+  test("a failure stays when what is new is read, and what the reading said stays when a save goes well", async () => {
+    const p = await served({}); await p.open(0, OPEN); await p.press("Read what is new"); const read = p.of("/m0/log");
+    await (await saving(p))(); expect(p.saying()).toContain(FAILED);
+    read.send(jsonl([HEAD, ...rounds(3)])); await settle(); await settle(); expect(p.facts()).toContain("0:31"); expect(p.saying()).toContain(FAILED);
+    await p.again(jsonl([HEAD, ...rounds(3)])); expect(p.saying()).toContain("Nothing new"); expect(p.saying()).toContain(FAILED);
+    await p.press("Save as a file"); p.of("/m0/log").send(LOGGED); p.of("/m0/drawing").send(gzipSync(DRAWN)); await p.until(() => files.length); await settle();
+    expect(p.saying()).toContain("Nothing new"); expect(p.saying()).not.toContain("Nothing was saved");
+  });
+
+  test("a failure in the list stays when another match is opened and read again, or cannot be saved either, until that save is tried again", async () => {
+    const p = await served({}, {}); await p.open(0, LOGGED); const fail = await saving(p);
+    await back(p); await p.open(1, OPEN); await fail(); await p.again(OPEN, 1); await (await saving(p, 1))(); expect(p.saying()).toContain(FAILED);
+    const other = await saving(p, 1); await back(p); await other();
+    expect(p.says()).toContain(`m0: ${FAILED}`); expect(p.says()).toContain(`m1: ${FAILED}`);
+    await p.open(0, LOGGED); await saving(p); await back(p); expect(p.says()).not.toContain("m0: Nothing"); expect(p.says()).toContain(`m1: ${FAILED}`);
+    await p.press("Back to the menu"); p.m.show(); expect(p.says()).not.toContain("Nothing was saved");
+  });
+
   test("a file that is cut inside its drawing opens, and the page says that it is not whole", async () => {
     const trail = (b: Uint8Array) => { const t = new Trail(); t.add(b); return t; }, file = await pack({ log: trail(new TextEncoder().encode(LOGGED)), drawing: trail(DRAWN) }), p = await served();
     const give = async (b: Uint8Array) => { const input = p.m["file"] as unknown as { files: Blob[]; onchange(): void }; input.files = [Object.assign(new Blob([b as Uint8Array<ArrayBuffer>]), { name: "a.vigrid" })]; input.onchange(); await p.until(() => p.opened()); const say = p.saying(); await p.press("All matches"); return say; };
@@ -350,6 +381,31 @@ describe("who uses the keys keeps the place", () => {
     const p = await match(); p.box("turns").querySelector(".report")!.focus(); p.v.step(1); expect(at()).toBe("report");
   });
 
+  /** Turns whose answers have a plan, so that all of the answer is folded away. That of the last has none, and it stands open. */
+  const planned = (n: number) => rounds(n).map((l) => ("text" in l && l.e === "answer" ? { ...l, text: '{"plan":"win"}' } : l));
+  const answer = (p: Awaited<ReturnType<typeof match>>) => { const d = p.box("turns").querySelectorAll("details")[0]!; return { summary: d.children[0]!, raw: d.children[1]!, open: () => { d.open = true; } }; };
+
+  test("an arrow key on \"The whole answer\": the same of the next turn", async () => {
+    const p = await match(...planned(4), ...round(5), END);
+    answer(p).summary.focus(); p.v.step(1); expect([at(), p.heading()]).toEqual(["summary", "Turn 1 of Ember (Sonnet 5.6)"]);
+  });
+
+  test("an arrow key in the text of it: that of the next turn, which is unfolded too", async () => {
+    const p = await match(...planned(4), END); answer(p).open(); answer(p).raw.focus(); expect(at()).toBe("raw");
+    p.v.step(1); expect([at(), p.heading()]).toEqual(["raw", "Turn 1 of Ember (Sonnet 5.6)"]);
+  });
+
+  test("an arrow key in an answer that is not folded away: the whole answer of the turn before", async () => {
+    const p = await match(...planned(4), ...round(5), END); p.v["turns"].open(p.v.s.turns[8]!);
+    p.box("turns").querySelector(".raw")!.focus(); expect(at()).toBe("raw"); p.v.step(-1); expect([at(), p.heading()]).toEqual(["summary", "Turn 4 of Ember (Sonnet 5.6)"]);
+  });
+
+  test("on \"The whole answer\", or in its text, when more is read meanwhile", async () => {
+    const p = await match(...planned(4)), more = async (n: number, on: () => El) => { await p.press("Read what is new"); on().focus(); p.of("/m0/log").send(jsonl([HEAD, ...planned(n)])); await settle(); await settle(); return at(); };
+    expect(await more(5, () => answer(p).summary)).toBe("summary");
+    answer(p).open(); expect(await more(6, () => answer(p).raw)).toBe("raw");
+  });
+
   test("from an order in a turn to its commands and back, and off with the ✕", async () => {
     const p = await match(); p.press1("Next turn");
     expect([p.press1("1 command"), p.v["tab"]]).toEqual(["Orders", "Orders"]);
@@ -397,6 +453,7 @@ describe("a match without an end", () => {
     await p.open(0, jsonl([HEAD, ...rounds(2)])); expect(p.facts()).toStartWith("No end yet: 0:21 so far · map 3 · 25 Dec"); expect(p.facts()).not.toContain("long");
     const q = await served({}); await q.open(0, jsonl([HEAD, ...rounds(2), END])); expect(q.facts()).toContain(" · 15:00 long · ");
   });
+  test("or without a number for its map says that it is not known", async () => { const p = await served({}); await p.open(0, jsonl([{ ...HEAD, seed: NaN }])); expect(p.facts()).toContain("map not known"); });
   test("but with a winner says how far it is recorded, and not that he has won so far", async () => {
     const p = await served({}); await p.open(0, jsonl([HEAD, ...rounds(2), { tick: 230, e: "over", winner: 0 }])); expect(p.facts()).toMatch(/ won · map 3 · recorded up to 0:23 · 25 Dec/); expect(p.facts()).not.toContain("so far");
   });

@@ -81,8 +81,8 @@ const metalOf = (s: Pick<Story, "info">, type: string) => (Object.hasOwn(s.info.
 export const typeName = (s: Pick<Story, "info">, type: string): string => (Object.hasOwn(s.info.types, type) && s.info.types[type]!.name) || type;
 /** What it was at that time. */
 export const typeAt = (l: Life, tick = Infinity): DefId => (l.types.findLast((t) => t.tick <= tick) ?? l.types[0]!).type;
-/** "Huskarl #45" */
-export const unitName = (s: Story, id: number, tick?: number): string => { const l = s.units.get(id); return l ? `${typeName(s, typeAt(l, tick))} #${id}` : `#${id}`; };
+/** "Huskarl #45". One without a number is what a model wrote with too many digits. */
+export const unitName = (s: Story, id: number | null, tick?: number): string => { if (id === null) return "a unit that does not exist"; const l = s.units.get(id); return l ? `${typeName(s, typeAt(l, tick))} #${id}` : `#${id}`; };
 /** "Huskarl #45", or "3 Huskarl, 2 Ulv" */
 export function crowd(s: Story, ids: number[], tick?: number): string {
   if (ids.length < 2) return ids.map((id) => unitName(s, id, tick)).join();

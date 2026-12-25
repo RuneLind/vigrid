@@ -28,10 +28,8 @@ function select<V extends string>(label: string, options: [V, string][], set: (v
 interface View { box: HTMLElement; /** goes to what was then */ go(tick: number): void; /** it is in sight again */ shown(): void; /** the same match, with more of it. Filters, what is chosen and the places stay */ renew(s: Story): void; /** where the keys go on when one comes from elsewhere: what was opened, or the list */ home(): HTMLElement }
 /** Draws again what is in there, and leaves each text at the place it was read to. */
 function inPlace(box: HTMLElement, draw: () => void): void {
-  const texts = () => [...box.querySelectorAll<HTMLElement>("pre, .answer, ol")], was = texts().map((e) => e.scrollTop), at = box.scrollTop, open = box.querySelector<HTMLDetailsElement>(".answer details")?.open;
+  const texts = () => [...box.querySelectorAll<HTMLElement>("pre, .answer, ol")], was = texts().map((e) => e.scrollTop), at = box.scrollTop;
   draw();
-  const all = box.querySelector<HTMLDetailsElement>(".answer details");
-  if (all && open) all.open = true;
   texts().forEach((e, i) => { e.scrollTop = was[i] ?? 0; });
   box.scrollTop = at;
 }
@@ -153,6 +151,8 @@ class TurnsView implements View {
   private items: (Turn | Start)[] = [];
   private on: Turn | Start | undefined; private place: number | undefined;
   private filter: TurnFilter = {};
+  /** the whole answer is unfolded, and stays so from turn to turn */
+  private unfolded = false;
   private count = el("span", { className: "count" });
   private sidePick: HTMLSelectElement; private statePick: HTMLSelectElement;
 
@@ -204,6 +204,7 @@ class TurnsView implements View {
   private draw(t: Turn | Start | undefined, place?: number): void { const here = this.page.contains(document.activeElement); onward(() => this.fill(t, place), (was) => (here ? same(this.page, was) ?? this.rows.box : null)); }
   private fill(t: Turn | Start | undefined, place?: number): void {
     this.on = t; this.place = place;
+    this.unfolded = this.page.querySelector("details")?.open ?? this.unfolded;
     if (!t) { this.page.replaceChildren(); return; }
     this.seen(t.tick);
     const p = this.s.sides[t.side]!, i = this.items.indexOf(t), steps = el("span", { className: "steps" }, button("Previous turn", () => this.step(-1), { title: "Previous turn (left arrow)", disabled: i <= 0 }), button("Next turn", () => this.step(1), { title: "Next turn (right arrow)", disabled: i < 0 || i >= this.items.length - 1 }));
@@ -212,14 +213,14 @@ class TurnsView implements View {
     const last = this.s.turns.findLast((u) => u.side === t.side && u.report !== undefined), unheard = last !== ("start" in t ? undefined : t) ? [] : said(p.unheard, !this.s.how ? ". It had not got it yet, as far as the recording goes" : last ? ", after its last report, so it never got it" : ", but it never got a report, so it never got it");
     if ("start" in t) {
       const n = p.tokens, least = n?.more ? "at least " : "", tokens = !n ? "no answers" : [n.in || n.out ? `${least}${whole(n.in)} tokens in, ${whole(n.out)} out` : "tokens not known", spent(p)].join(", ");
-      const gap = GAPS.find(([k]) => k === String(p.gap))?.[1] ?? (p.gap === undefined ? "" : `every ${p.gap} seconds`);
+      const gap = GAPS.find(([k]) => k === String(p.gap))?.[1] ?? (p.gap == null ? "" : `every ${p.gap} seconds`);
       this.page.replaceChildren(teamed(el("header", {}, el("h3", { textContent: `What ${sideName(this.s, t.side)} was told at the start` }), steps, el("p", { className: "facts", textContent: [p.effort && `Effort: ${p.effort}`, gap && `reports ${gap}`, this.s.info.wait ? "the match stood still while it was thinking" : "", p.style ? `told to play like this: “${p.style}”` : "with no orders about how to play"].filter(Boolean).join(", ") }), el("p", { className: "facts", textContent: `${this.s.how ? "In the whole match" : `Up to ${at(this.s.length)}`}: ${tokens}` }), ...unheard), t.side), text("report whole", p.brief ?? "The recording does not have it."));
       return;
     }
     const name = t.turn === undefined ? "No report" : `Turn ${t.turn}`, tokens = t.inTokens === undefined && t.outTokens === undefined ? [] : [`${whole(t.inTokens ?? 0)} tokens in, ${whole(t.outTokens ?? 0)} out`, price(t.costUsd)];
     const facts = [t.report === undefined ? `At ${at(t.tick)}` : `Report at ${at(t.tick)}`, t.back === undefined ? "no answer in the recording" : t.state === "failed" ? `failed at ${at(t.back)}` : `answered at ${at(t.back)}`, ...(t.ms === undefined ? [] : [`thought for ${(t.ms / 1000).toFixed(1)} s`]), ...tokens];
     const { plan, notes, say } = saidIn(t.text), part = (h: string, v?: string) => (v ? [el("h5", { textContent: h }), el("p", { textContent: v })] : []), told = [...part("Plan", plan), ...part("Notes to itself", notes), ...part("Says to the opponent", say)];
-    const raw = t.text === undefined ? [] : told.length ? [el("details", {}, el("summary", { textContent: "The whole answer, word for word" }), text("raw", t.text))] : [text("raw", t.text)];
+    const raw = t.text === undefined ? [] : told.length ? [el("details", { open: this.unfolded }, el("summary", { textContent: "The whole answer, word for word" }), text("raw", t.text))] : [text("raw", t.text)];
     const never = t.unused === undefined ? undefined : ordersIn(t.text), head = never?.length ? `Its orders were never given: ${t.unused}` : `What became of its orders${t.done === undefined ? "" : `, at ${at(t.done)}`}`;
     const orders = never?.map((text, n) => el("li", {}, el("span", { className: "nr", textContent: String(n + 1) }), el("span", { className: "text", textContent: text }), el("b", { className: "quiet", textContent: "Not given" }))) ?? t.asked.map((a, n) => this.order(t, a, n, n === place));
     const none = t.state !== "answered" ? "Nothing was ordered." : t.unused !== undefined && !never ? `If there were orders in it, they were never given: ${t.unused}.` : t.unused === undefined && t.done === undefined ? "They had not been carried out yet, as far as the recording goes." : "It gave no orders.";

@@ -1,5 +1,7 @@
 /** A canvas nobody looks at. */
 const ink: object = new Proxy(() => {}, { get: (_, k) => (k === "createImageData" || k === "getImageData" ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }) : ink), apply: () => ink, set: () => true });
+/** What can have nothing in it that has the focus. */
+const SHUT = "[hidden], :disabled, details:not([open]) > :not(summary)";
 /** As much of the document. As in a browser, what is taken off the page loses the focus at once, but what is hidden or turned off has it until the next frame. */
 export class Doc {
   readonly body = new El("body");
@@ -8,7 +10,7 @@ export class Doc {
   addEventListener() {}
   get activeElement(): El { return this.on ?? this.body; }
   /** What has the focus after that frame. */
-  get focused(): El { if (this.on?.closest("[hidden], :disabled")) this.on = null; return this.activeElement; }
+  get focused(): El { if (this.on?.closest(SHUT)) this.on = null; return this.activeElement; }
 }
 /** The document, where a test has one of these. */
 const doc = () => { const d = (globalThis as { document?: unknown }).document; return d instanceof Doc ? d : undefined; };
@@ -32,19 +34,19 @@ export class El {
   scrollIntoView() {}
   click() { this.onclick?.({}); }
   /** Nothing comes of it for what cannot have the focus. */
-  focus(o?: { preventScroll?: boolean }) { const d = doc(); if (!d || !d.body.contains(this) || this.closest("[hidden], :disabled") || (this.tabIndex === undefined && !/^(button|input|select|a)$/.test(this.tag))) return; if (!o?.preventScroll) d.jumps++; d.on = this; }
+  focus(o?: { preventScroll?: boolean }) { const d = doc(); if (!d || !d.body.contains(this) || this.closest(SHUT) || (this.tabIndex === undefined && !/^(button|input|select|a|summary)$/.test(this.tag))) return; if (!o?.preventScroll) d.jumps++; d.on = this; }
   get isConnected(): boolean { return !!doc()?.body.contains(this); }
   contains(e: El | null): boolean { return e === this || (!!e?.up && this.contains(e.up)); }
   /** It goes off the page. */
   private go() { const d = doc(); if (d && this.contains(d.on)) d.on = null; this.up = null; }
   /** the button of the mouse is down on it */ pressed = false;
   matches() { return this.pressed; }
-  /** Only a class, a row by its number, or what is hidden or turned off, each of them: "[hidden], :disabled". */
-  closest(what: string): El | null { return what.split(", ").some((w) => (w === "[data-n]" ? this.dataset.n !== undefined : w === "[hidden]" ? this.hidden : w === ":disabled" ? this.disabled : this.className.split(/\s+/).includes(w.slice(1)))) ? this : (this.up?.closest(what) ?? null); }
-  /** Only classes, each inside the one before: ".asked .on". */
+  /** Only a class, a row by its number, what is hidden or turned off, or what a closed <details> hides, each of them: "[hidden], :disabled". */
+  closest(what: string): El | null { return what.split(", ").some((w) => (w === "[data-n]" ? this.dataset.n !== undefined : w === "[hidden]" ? this.hidden : w === ":disabled" ? this.disabled : w.startsWith("details") ? this.up?.tag === "details" && !this.up.open && this.tag !== "summary" : this.className.split(/\s+/).includes(w.slice(1)))) ? this : (this.up?.closest(what) ?? null); }
+  /** Only a class or a tag, each inside the one before: ".asked .on". */
   querySelector(path: string): El | null {
-    const [first, ...rest] = path.split(" "), dig = (e: El): El | null => { for (const k of e.children) { const hit = k.className.split(/\s+/).includes(first!.slice(1)) ? (rest.length ? k.querySelector(rest.join(" ")) : k) : null, found = hit ?? dig(k); if (found) return found; } return null; };
-    return first!.startsWith(".") ? dig(this) : null;
+    const [first, ...rest] = path.split(" "), dig = (e: El): El | null => { for (const k of e.children) { const hit = (first!.startsWith(".") ? k.className.split(/\s+/).includes(first!.slice(1)) : k.tag === first) ? (rest.length ? k.querySelector(rest.join(" ")) : k) : null, found = hit ?? dig(k); if (found) return found; } return null; };
+    return /^[.\w]/.test(first!) ? dig(this) : null;
   }
   /** Only by a class or a tag, each of them: "pre, .answer". */
   querySelectorAll(what: string): El[] { const any = what.split(", "); return this.children.flatMap((k) => [...(any.some((w) => (w.startsWith(".") ? k.className.split(/\s+/).includes(w.slice(1)) : k.tag === w)) ? [k] : []), ...k.querySelectorAll(what)]); }

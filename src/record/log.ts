@@ -78,14 +78,14 @@ const has = (shape: Record<string, Is>): Is => { const of = Object.entries(shape
 const each = (is: Is): Is => (v) => has({})(v) && Object.values(v as object).every((i) => is(i));
 
 const spot = { x: num, z: num }, thing = { id: num, type: text, side }, turn = { side, turn: num }, making = maybe(has({ type: text, built: num })), stats = has({ built: num, lost: num, killed: num, metalMade: num, metalKilled: num });
-/** A number the provider may not have given, which JSON has as null. */
-const known: Is = (v) => v == null || num(v), took = { text: maybe(text), ms: known, inTokens: known, outTokens: known }, winner = oneOf(-1, 0, 1), build = has({ def: text, ...spot }), target = has({ target: num }), place = has(spot);
+/** `known`: a number that may not have been given. `id`: one that was, but was too large for a number, as when a model writes 309 digits, or was none. JSON has all of these as null. */
+const known: Is = (v) => v == null || num(v), id: Is = (v) => v === null || num(v), took = { text: maybe(text), ms: known, inTokens: known, outTokens: known }, winner = oneOf(-1, 0, 1), build = has({ def: text, ...spot }), target = has({ target: id }), place = has(spot);
 const order: Is = (v) => has({ t: text })(v) && ((v as { t: string }).t === "build" ? build : "target" in (v as object) ? target : place)(v);
-const ORDERS: Record<string, Is> = { order: has({ units: all(num), order }), stop: has({ units: all(num) }), produce: has({ factory: num, def: text, count: num }), repeat: has({ factory: num, on: oneOf(true, false) }), rally: has({ factory: num, ...spot }) };
+const ORDERS: Record<string, Is> = { order: has({ units: all(num), order }), stop: has({ units: all(num) }), produce: has({ factory: id, def: text, count: num }), repeat: has({ factory: num, on: oneOf(true, false) }), rally: has({ factory: num, ...spot }) };
 const of = (all: Record<string, Is>, kind: string): Is | undefined => (Object.hasOwn(all, kind) ? all[kind] : undefined);
 /** What each kind of line must have. Only what the page of recorded matches needs, as the first recordings knew less of a type, and later ones can have more kinds. */
 const NEEDS: Record<string, Is> = {
-  match: has({ started: text, version: text, seed: num, types: each(has({ name: maybe(text), metal: maybe(num) })), players: all(has({ name: text, who: oneOf("person", "script", "model"), level: maybe(text), model: maybe(text), effort: maybe(text), gap: maybe(num), style: maybe(text) }), 2) }),
+  match: has({ started: text, version: text, seed: id, types: each(has({ name: maybe(text), metal: maybe(num) })), players: all(has({ name: text, who: oneOf("person", "script", "model"), level: maybe(text), model: maybe(text), effort: maybe(text), gap: known, style: maybe(text) }), 2) }),
   command: has({ side, cmd: (v) => has({ c: text })(v) && !!of(ORDERS, (v as { c: string }).c)?.(v), refused: maybe(text), took: maybe(all(num)), from: maybe(has({ turn: num, order: num })) }),
   brief: has({ side, text }), said: has({ to: side, text }), conversation: has({ ...turn, why: text }), report: has({ ...turn, text }), unused: has({ ...turn, why: text }), answer: has({ ...turn, ...took, text }), failed: has({ side, turn: maybe(num), why: text, ...took }),
   orders: has({ ...turn, orders: all((v) => has({ got: oneOf("taken", "part", "refused", "too many", "unreadable"), why: maybe(text) })(v) && ((v as Fate).got === "unreadable" || each(plain)((v as Fate).order))) }),
