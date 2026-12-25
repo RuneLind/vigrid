@@ -269,11 +269,12 @@ export class Sim {
     if (over) return over;
     if (cmd.c === "produce" || cmd.c === "repeat" || cmd.c === "rally") {
       const f = this.get(cmd.factory);
-      // an extractor takes an order for its upgrade, but has no queue to repeat and sends nothing anywhere
-      if (!f || f.owner !== player || f.def.cls !== "building" || !(f.def.build || (cmd.c === "produce" && (f.def.grows || f.def.from)))) return "not your factory";
+      if (!f || f.owner !== player || f.def.cls !== "building") return "not your factory"; // the same words for all of these, so that an id gives nothing away
+      if (cmd.c !== "produce" && !f.def.build) return `${f.def.id} makes no units`;
       if (cmd.c === "repeat") f.repeat = cmd.on;
       else if (cmd.c === "rally") f.rally = { x: cmd.x, z: cmd.z };
       else {
+        if (f.def.id === cmd.def) return `already a ${cmd.def}`;
         if (!offers(f.def).includes(cmd.def)) return `${f.def.id} cannot build ${cmd.def}`;
         if (cmd.count > 0 && DEFS[cmd.def].from) {
           if (onOrder(f, cmd.def)) return `${cmd.def} is already on order there`;
@@ -293,7 +294,7 @@ export class Sim {
           }
           if (left > 0 && f.making?.def === cmd.def) {
             const d = DEFS[cmd.def], p = this.players[player]!;
-            // a unit that is called off is lost. An upgrade has held up the factory as well, so what went into it comes back, as far as there is room
+            // a unit that is called off is lost, but what went into an upgrade comes back, as far as there is room
             if (d.from) { p.metal = Math.min(p.capM, p.metal + d.metal * f.making.progress); p.energy = Math.min(p.capE, p.energy + d.energy * f.making.progress); }
             f.making = null;
           }

@@ -278,13 +278,15 @@ describe("economy and building", () => {
       }
     });
 
-    test("it takes no other order, and nobody else's does", () => {
-      const { s, m } = mine(), foe = s.spawn("mex", 1, 900, 900, 1), no = "not your factory";
+    test("it takes no other order and says why, and nobody else's says more than that it is not yours", () => {
+      const { s, m } = mine(), foe = s.spawn("mex", 1, 900, 900, 1), deep = s.spawn(up.id, 1, 960, 900, 1), gone = s.spawn("mex", 0, 1020, 900, 1); gone.dead = true;
+      const all = (id: number) => [{ c: "repeat", factory: id, on: true }, { c: "rally", factory: id, x: 900, z: 900 }, { c: "produce", factory: id, def: up.id, count: 1 }, { c: "produce", factory: id, def: up.id, count: -1 }].map((c) => s.issue(0, c as Command)), units = (id: DefId) => `${id} makes no units`;
       expect(ask(s, m, 1, "tank")).toBe("mex cannot build tank");
-      expect(s.issue(0, { c: "repeat", factory: m.id, on: true })).toBe(no); expect(s.issue(0, { c: "rally", factory: m.id, x: 900, z: 900 })).toBe(no);
-      expect(s.issue(0, { c: "produce", factory: foe.id, def: up.id, count: 1 })).toBe(no);
+      expect(all(m.id)).toEqual([units("mex"), units("mex"), null, null]);
+      for (const id of [foe.id, deep.id, gone.id, 9999]) expect(all(id)).toEqual(Array(4).fill("not your factory"));
       expect([m.repeat, m.rally, m.queue, foe.queue]).toEqual([false, null, [], []]);
-      m.def = up; expect(ask(s, m)).toBe("mex_2 cannot build mex_2");
+      m.def = up; expect(all(m.id)).toEqual([units(up.id), units(up.id), "already a mex_2", "already a mex_2"]);
+      expect(ask(s, m, 1, "tank")).toBe("mex_2 cannot build tank");
     });
 
     test("an enemy who remembers it does not take its spot for free, whichever of the two he saw", () => {

@@ -148,7 +148,7 @@ describe("orders", () => {
     expect(say("cancel", `${id(0)} ${id(2)}`)).toEqual([1, "0101"]); expect(say("cancel")).toEqual([1, "0001"]);
     s.step(); expect(all[3].making?.def).toBe("mex_2");
     all[0].def = DEFS.mex_2; all[2].progress = 0.5;
-    expect(say("produce", `${id(0)},${id(2)}`)).toEqual([0, "0001", `refused by ${id(0)}: mex_2 cannot build mex_2, refused by ${id(2)}: still being built`]);
+    expect(say("produce", `${id(0)},${id(2)}`)).toEqual([0, "0001", `refused by ${id(0)}: already a mex_2, refused by ${id(2)}: still being built`]);
     for (const u of all) u.def = DEFS.mex_2;
     expect(say("produce")).toEqual([0, "0001", "no finished mex to upgrade to mex_2"]);
     const b = s.commander(0)!;
@@ -249,8 +249,8 @@ describe("orders", () => {
     expect([say("produce", up, [f]), queues()]).toEqual([[1], [`1 ${up}`, "", ""]]);
     expect([say("produce", up, [f, g]), queues()]).toEqual([[1, `taken by #${g.id}, refused by #${f.id}: ${up} is already on order there`], [`1 ${up}`, `1 ${up}`, ""]]);
     // nobody can: one reason for those who share it
-    expect([say("produce", up, [f, g, two]), queues()]).toEqual([[0, `refused by #${f.id}, #${g.id}: ${up} is already on order there, refused by #${two.id}: ${cannot(two, up)}`], [`1 ${up}`, `1 ${up}`, ""]]);
-    expect([say("cancel", up, [two, f, g]), queues()]).toEqual([[1, `taken by #${f.id}, #${g.id}, refused by #${two.id}: ${cannot(two, up)}`], ["", "", ""]]);
+    expect([say("produce", up, [f, g, two]), queues()]).toEqual([[0, `refused by #${f.id}, #${g.id}: ${up} is already on order there, refused by #${two.id}: already a ${up}`], [`1 ${up}`, `1 ${up}`, ""]]);
+    expect([say("cancel", up, [two, f, g]), queues()]).toEqual([[1, `taken by #${f.id}, #${g.id}, refused by #${two.id}: already a ${up}`], ["", "", ""]]);
     expect([say("produce", "heavy_tank", [f, two], 3), queues()]).toEqual([[1, `taken by #${two.id}, refused by #${f.id}: ${cannot(f, "heavy_tank")}`], ["", "", "3 heavy_tank"]]);
     expect([say("produce", "tank", [f, g, two], 2), queues()]).toEqual([[1], ["2 tank", "2 tank", "3 heavy_tank,2 tank"]]);
   });
