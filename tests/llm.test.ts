@@ -627,8 +627,9 @@ describe("orders", () => {
           expect(t.all.map((u) => t.work(u))).toEqual(t.all.map(() => ["move"]));
         }
         expect(none.say(none.by("builders", what))).toEqual([`build ${what} by builders at home: ${why(what, "a land_factory_2 makes one")}`]);
-        // who is nobody's name is still nobody
-        expect(none.say(none.by("#999", what))).toEqual([`build ${what} by #999 at home: nobody matches "#999"`]);
+        // the same for a tank, for a kind of which none is left, and for nobody at all
+        for (const [t, have] of [[none, "a land_factory_2 makes one"], [one, `you have #${one.two!.id}`]] as const) for (const who of [t.id(t.s.spawn("tank", 0, 1024, 900, 1)), "engineer", "#999", ...(t === none ? ["engineer_2"] : [])])
+          expect(t.say(t.by(who, what))).toEqual([`build ${what} by ${who} at home: ${why(what, have)}`]);
         expect(none.say(none.by(none.id(none.e), what), none.by(none.id(none.e), "solar"))).toEqual([expect.stringContaining("only an engineer_2")]); expect(none.work(none.e)).toEqual(["solar"]);
       }
     });
@@ -641,6 +642,38 @@ describe("orders", () => {
       expect(t.say({ do: "assist", who: t.id(e), what: `#${site.id}` })).toEqual([]);
       for (let i = 0; i < 6000 && site.progress < 1; i++) { Object.assign(s.players[0]!, { metal: 900, energy: 900 }); s.step(); }
       expect(site.progress).toBe(1);
+    });
+  });
+
+  describe("a kind of builder as a name", () => {
+    const crew = () => {
+      const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, put = (id: DefId, i: number) => s.spawn(id, 0, b.x + 40 + i * 20, b.z + 40, 1), us = { b, e: put("engineer", 0), f: put("engineer", 1), two: put("engineer_2", 2), three: put("engineer_2", 3), tank: put("tank", 4) };
+      s.spawn("engineer", 1, b.x, b.z + 90, 1); s.spawn("engineer_2", 1, b.x + 30, b.z + 90, 1);
+      const tell = (...orders: LlmReply["orders"]) => { c.report(); c.execute({ plan: "", orders }); return [...c.failed]; };
+      /** who of them goes when `who` is told to move */
+      const go = (who: string) => { for (const u of s.units) u.orders = []; const no = tell({ do: "move", who, where: "H8" }); return no.length ? no : Object.entries(us).filter(([, u]) => u.orders.length).map(([k]) => k).concat(s.units.filter((u) => u.owner && u.orders.length).map(() => "enemy")); };
+      return { s, c, us, tell, go, id: (u: Unit) => `#${u.id}` };
+    };
+    test("is all of that kind, also in a list, and the other names mean what they did", () => {
+      const { go, us, id } = crew();
+      for (const [who, want] of [
+        ["engineer_2", ["two", "three"]], ["Engineer_2", ["two", "three"]], ["engineer_2s", ["two", "three"]], ["engineer", ["e", "f"]],
+        [`${id(us.tank)}, engineer_2`, ["two", "three", "tank"]], [`engineer_2,${id(us.e)}`, ["e", "two", "three"]], ["engineer, engineer_2", ["e", "f", "two", "three"]], [`${id(us.b)}, engineers`, ["b", "e", "f", "two", "three"]],
+        [`${id(us.two)} engineer_2`, ["two"]], [`${id(us.e)} engineer`, ["e"]], [`engineer ${id(us.e)}`, ["e"]], // one of them, written as in the report
+        ["engineers", ["e", "f", "two", "three"]], ["builders", ["e", "f", "two", "three"]], ["commander", ["b"]], ["army", ["tank"]], ["idle", ["b", "e", "f", "two", "three"]],
+      ] as const) expect([who, go(who)]).toEqual([who, [...want]]);
+    });
+    test("none of them is nobody", () => {
+      const { go, us } = crew(); us.two.dead = us.three.dead = true;
+      expect(go("engineer_2")).toEqual(['move by engineer_2 at H8: nobody matches "engineer_2"']);
+    });
+    test("is no name for a squad, and neither is any other word that means somebody already", () => {
+      const { c, tell } = crew();
+      for (const what of ["engineers", "commander", "engineer", "engineer_2", "Engineer 2", "engineer_2s", "engineers,", "idle", "builders", "army", "all"]) expect([what, tell({ do: "squad", who: "reserve", what })]).toEqual([what, [`squad ${what} by reserve: needs a squad name`]]);
+      expect(tell({ do: "squad", who: "reserve", what: "engineer guard" })).toEqual([]); expect([...c.squads.keys()]).toEqual(["engineer_guard"]);
+    });
+    test("the brief says so, and who has the commander among them", () => {
+      expect(buildBrief(duel(), 0, "")).toContain('a builder type like "engineer_2" (all of that type), "idle" (idle builders and the commander), "builders" (without the commander), or "army"');
     });
   });
 

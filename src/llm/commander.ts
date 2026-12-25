@@ -137,18 +137,22 @@ export class LlmCommander {
   /** Bad reply or timeout: tell the model next turn. */
   fail(text: string): void { this.problems.push(text); }
 
+  /** Whom a word with a fixed meaning stands for, or null when it is not such a word. No squad can have one as its name. */
+  private fixed(word: string, us: Unit[]): Unit[] | null {
+    const s = word.trim().toLowerCase(), kind = tidyDef(s);
+    if (s === "idle") return us.filter((u) => u.def.build && u.def.cls !== "building" && !u.orders.length);
+    if (s === "builders" || s === "engineers") return us.filter((u) => isEngineer(u.def));
+    if (s === "army" || s === "all") return this.fighters(us);
+    return s === "commander" || (isDef(kind) && isEngineer(DEFS[kind])) ? us.filter((u) => u.def.id === kind) : null;
+  }
+
   private who(sel = ""): Unit[] {
-    const mine = this.mine().filter((u) => u.progress >= 1), s = sel.trim().toLowerCase();
-    if (s === "idle") return mine.filter((u) => u.def.build && u.def.cls !== "building" && !u.orders.length);
-    if (s === "builders" || s === "engineers") return mine.filter((u) => isEngineer(u.def));
-    if (s === "commander") return mine.filter((u) => u.def.id === "commander");
-    if (s === "army" || s === "all") return this.fighters(mine);
-    const out = new Set<Unit>();
-    for (const part of s.split(/[,\s]+/).filter(Boolean)) {
+    const mine = this.mine().filter((u) => u.progress >= 1), out = new Set<Unit>();
+    // a fixed word stands alone between the commas: "#9 engineer_2" is one unit, written as in the report
+    for (const item of sel.split(",")) for (const u of this.fixed(item, mine) ?? item.trim().toLowerCase().split(/\s+/).flatMap((part) => {
       const id = /^#?(\d+)$/.exec(part);
-      if (id) { const u = mine.find((v) => v.id === Number(id[1])); if (u) out.add(u); }
-      else for (const u of this.fighters(mine)) if (this.squadOf(u.id) === part) out.add(u);
-    }
+      return id ? mine.filter((v) => v.id === Number(id[1])) : this.fighters(mine).filter((v) => this.squadOf(v.id) === part);
+    })) out.add(u);
     return [...out];
   }
 
@@ -197,9 +201,9 @@ export class LlmCommander {
         const def = tidyDef(o.what);
         if (!isDef(def) || DEFS[def].cls !== "building") return `no structure called "${o.what}"`;
         if (DEFS[def].from) return `${def} is an upgrade: tell a ${DEFS[def].from} to produce it`;
-        const near = at(), who = this.who(o.who).filter((u) => u.def.build && u.def.cls !== "building"), us = who.filter((u) => starts(u.def, def));
-        if (who.length && !us.length) return this.takes(def);
-        // the rest of them keep what they had: they have not been told anything in this reply
+        const near = at(), us = this.who(o.who).filter((u) => starts(u.def, def));
+        if (!us.length && DEF_IDS.some((id) => DEFS[id].build && DEFS[id].cls !== "building" && !starts(DEFS[id], def))) return this.takes(def);
+        // the others named keep what they had, and this order does not count as one to them
         const ids = need(us), sector = sectorCenter(o.where ?? ""), spot = def === "mex" ? sim.spotAt(near.x, near.z, 24) : undefined;
         if (spot && sim.spotOwner(spot.id) === me) return `${spot.id} already has your extractor`;
         const exact = sector?.x === near.x && sector.z === near.z ? undefined : spot; // a sector is more than the spot in its middle
@@ -255,7 +259,7 @@ export class LlmCommander {
       }
       case "squad": {
         const name = (o.what ?? "").trim().toLowerCase().replace(/\s+/g, "_").slice(0, 20);
-        if (!name || /^#?\d+$/.test(name) || ["idle", "builders", "army", "all"].includes(name)) return "needs a squad name";
+        if (!name || /^#?\d+$/.test(name) || name.split(",").some((s) => this.fixed(s, []))) return "needs a squad name";
         const type = o.type ? tidyDef(o.type) : "";
         let us = this.fighters(this.who(o.who || RESERVE));
         if (type && isDef(type)) us = us.filter((u) => u.def.id === type);
