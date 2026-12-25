@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DEFS, type DefId } from "../src/sim/defs.ts";
+import { CELL, DEFS, type DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 
 const duel = (seed: number) => new Sim(seed, [{ name: "a" }, { name: "b" }]);
@@ -54,6 +54,16 @@ describe("a Fafnir", () => {
       for (let i = 0; i < 100 && v.hp > was - 100; i++) s.step();
       expect([v.def.id, Math.round(was - v.hp)]).toEqual([v.def.id, v === solar ? w.damage : w.toUnits!]);
       f.dead = true;
+    }
+  });
+
+  test("leaves the neighbours of what it bombs standing: one bomb on the middle of nine adjoining solar arrays breaks only that one", () => {
+    const edge = DEFS.solar.size * CELL, nine = [0, -1, 1].flatMap((i) => [0, -1, 1].map((j) => [i * edge, j * edge] as const)); // the middle one first
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const s = duel(seed), spots = Array.from({ length: 900 }, (_, i) => s.snap("solar", 600 + (i % 30) * 28, 600 + Math.floor(i / 30) * 28));
+      const at = spots.find((p) => nine.every(([x, z]) => s.canPlace("solar", p.x + x, p.z + z)))!, field = nine.map(([x, z]) => s.spawn("solar", 1, at.x + x, at.z + z, 1));
+      expect(oneRun(s, wing(s, ["heavy_bomber"], at, 1, 300), field[0]!)).toEqual({ broke: true, drops: 1 });
+      expect([seed, field.filter((u) => !u.dead).length]).toEqual([seed, 8]);
     }
   });
 
