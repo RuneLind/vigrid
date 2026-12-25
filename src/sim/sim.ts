@@ -97,7 +97,7 @@ export function backOff(p: { x: number; z: number }, v: { x: number; z: number }
   return { x: clampW(p.x + Math.sin(a) * 60), z: clampW(p.z + Math.cos(a) * 60) };
 }
 /** Distance to a unit counts from its body, not its centre. */
-const gap = (u: { x: number; z: number }, v: Unit) => dist(u.x - v.x, u.z - v.z) - v.def.radius * 0.7;
+export const gap = (u: { x: number; z: number }, v: Unit) => dist(u.x - v.x, u.z - v.z) - v.def.radius * 0.7;
 
 /** Orders a unit can hold. */
 export const MAX_ORDERS = 40;

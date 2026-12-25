@@ -1170,9 +1170,9 @@ describe("the script's upgrades", () => {
     }
   });
 
-  /** What `crewed` is without its loose extractors, and with three on metal spots, the nearest to home first. */
-  const mines = (level: Level = "normal") => {
-    const t = base(0, level), spots = [...t.s.map.spots].sort((a, c) => Math.hypot(a.x - t.b.x, a.z - t.b.z) - Math.hypot(c.x - t.b.x, c.z - t.b.z)).slice(0, 3);
+  /** What `crewed` is without its loose extractors, and with three on metal spots, the nearest to home first. `from`: how many spots nearer home are left free. */
+  const mines = (level: Level = "normal", from = 0) => {
+    const t = base(0, level), spots = [...t.s.map.spots].sort((a, c) => Math.hypot(a.x - t.b.x, a.z - t.b.z) - Math.hypot(c.x - t.b.x, c.z - t.b.z)).slice(from, from + 3);
     const ms = [2, 0, 1].map((i) => { const m = t.s.spawn("mex", 0, spots[i]!.x, spots[i]!.z, 1); t.s["spotTaken"].set(spots[i]!.id, m.id); return m; }), [far, near, mid] = ms as [Unit, Unit, Unit];
     Object.assign(t.p, { incM: 60 });
     /** the extractors with an upgrade on order after the script's next look */
@@ -1201,25 +1201,36 @@ describe("the script's upgrades", () => {
     expect([foe("tank", 325), foe("tank", 335), foe("engineer", 325)]).toEqual(["010", "100", "100"]);
   });
 
-  /** The first extractor the script orders an upgrade for, with these enemies where only the nearest is close enough to them. `now`: how much it knows of them. */
-  const beside = (now: "seen" | "radar" | "remembered", ...ids: DefId[]) => {
-    const t = mines(), far = (m: Unit, p: { x: number; z: number }) => Math.hypot(m.x - p.x, m.z - p.z), at: { x: number; z: number }[] = [];
+  /** The first extractor the script orders an upgrade for, with these enemies `off` from the nearest and too far from the others. `now`: how much it knows of them. */
+  const besideAt = (off: number, now: "seen" | "radar" | "remembered", ...ids: DefId[]) => {
+    const t = mines("normal", 3), far = (m: Unit, p: { x: number; z: number }) => Math.hypot(m.x - p.x, m.z - p.z), at: { x: number; z: number }[] = [];
     t.s["updateFog"]();
-    for (let x = 10; x < WORLD; x += 10) for (let z = 10; z < WORLD; z += 10) if (far(t.near, { x, z }) < 315 && far(t.mid, { x, z }) > 345 && far(t.far, { x, z }) > 345 && !t.s.sees(0, { owner: 1, x, z })) at.push({ x, z });
+    for (let way = 0; way < 6.28; way += 0.02) { const p = { x: t.near.x + Math.sin(way) * off, z: t.near.z + Math.cos(way) * off }; if (Math.min(p.x, p.z) > 10 && Math.max(p.x, p.z) < WORLD - 10 && far(t.mid, p) > 345 && far(t.far, p) > 345 && !ids.some((_, i) => t.s.sees(0, { owner: 1, x: p.x + i, z: p.z }))) at.push(p); }
     const { x, z } = at.sort((a, c) => far(t.b, a) - far(t.b, c))[0]!, us = ids.map((id, i) => t.s.spawn(id, 1, x + i, z, 1)), spy = now === "radar" ? undefined : t.s.spawn("scout", 0, x + 20, z, 1);
-    if (now === "radar") t.s.spawn("radar", 0, t.b.x, t.b.z, 1);
+    if (now === "radar") t.s.spawn("radar", 0, t.near.x, t.near.z, 1);
     t.s["updateFog"]();
     if (now === "remembered") { t.s["hurt"](spy!, 1e9, 1); t.s.units = t.s.units.filter((u) => u !== spy); t.s["updateFog"](); }
     for (const u of us) expect([t.s.sees(0, u), t.s.detects(0, u)]).toEqual([now === "seen", now !== "remembered"]);
     return { "100": "nearest", "010": "next" }[t.look()];
   };
+  const beside = (now: "seen" | "radar" | "remembered", ...ids: DefId[]) => besideAt(280, now, ...ids);
 
   test("beside an extractor one or two dots on the radar stop no upgrade, whatever they are, and three do", () => {
     expect((["tank", "jotun", "engineer", "scout", "fighter"] as const).map((id) => [id, beside("radar", id), beside("radar", id, id), beside("radar", id, id, id)])).toEqual((["tank", "jotun", "engineer", "scout", "fighter"] as const).map((id) => [id, "nearest", "nearest", "next"]));
   });
 
   test("an armed building it remembers stops the upgrade of an extractor beside it, also when nothing detects it now", () => {
-    expect((["bastion", "laser_tower", "aa_tower", "solar"] as const).map((id) => [id, beside("remembered", id)])).toEqual([["bastion", "next"], ["laser_tower", "next"], ["aa_tower", "nearest"], ["solar", "nearest"]]);
+    expect((["bastion", "laser_tower", "aa_tower", "solar"] as const).map((id) => [id, besideAt(150, "remembered", id)])).toEqual([["bastion", "next"], ["laser_tower", "next"], ["aa_tower", "nearest"], ["solar", "nearest"]]);
+  });
+
+  test("a tower stops the upgrade of an extractor only where it can hit it, and what can move stops it from further off", () => {
+    for (const now of ["seen", "remembered"] as const) {
+      expect([now, besideAt(250, now, "laser_tower"), besideAt(150, now, "laser_tower")]).toEqual([now, "nearest", "next"]);
+      expect([now, ...[179, 183].map((off) => besideAt(off, now, "laser_tower")), ...[289, 293].map((off) => besideAt(off, now, "bastion"))]).toEqual([now, "next", "nearest", "next", "nearest"]); // it aims at the edge of the slab
+    }
+    expect([besideAt(250, "seen", "tank"), besideAt(325, "seen", "tank"), besideAt(325, "radar", "tank", "tank", "tank")]).toEqual(["next", "next", "next"]);
+    const s = new Sim(7, [{ name: "a" }, { name: "b" }]), p = s.map.spots[5]!, hit = (off: number) => { s.units = []; const m = s.spawn("mex", 0, p.x, p.z, 1); s.spawn("laser_tower", 1, p.x + off, p.z, 1); run(s, 30); return m.hp < m.def.hp; };
+    expect([hit(179), hit(183)]).toEqual([true, false]);
   });
 
   test("only what can hurt an extractor stops its upgrade: nothing that just hits aircraft, and no scout", () => {
