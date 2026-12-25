@@ -1,4 +1,4 @@
-import { CELL, COLS, DEFS, OVERCHARGE, TICK, UNIT_CAP, WORLD, WRECK_SHARE, offers, wasOnce, worth, type DefId, type UnitDef, type WeaponKind } from "./defs.ts";
+import { CELL, COLS, DEFS, OVERCHARGE, TICK, UNIT_CAP, WORLD, WRECK_SHARE, offers, wasOnce, oneOf, worth, type DefId, type UnitDef, type WeaponKind } from "./defs.ts";
 import { generateMap, heightAt, SEA, type GameMap, type MetalSpot } from "./map.ts";
 import { Nav } from "./nav.ts";
 import { Rng } from "./rng.ts";
@@ -42,7 +42,7 @@ export interface Projectile {
   id: number; kind: "shell" | "arty" | "missile" | "bomb"; owner: number;
   x: number; y: number; z: number; px: number; py: number; pz: number;
   sx: number; sy: number; sz: number; tx: number; ty: number; tz: number;
-  t: number; dur: number; speed: number; target: number; damage: number; splash: number; hits: "ground" | "air" | "both"; dead: boolean;
+  t: number; dur: number; speed: number; target: number; damage: number; /** what it does to anything but a building */ toUnits: number; splash: number; hits: "ground" | "air" | "both"; dead: boolean;
 }
 
 /** Things the renderer and the sound react to. Drained every frame. */
@@ -98,6 +98,10 @@ export function backOff(p: { x: number; z: number }, v: { x: number; z: number }
 }
 /** Distance to a unit counts from its body, not its centre. */
 export const gap = (u: { x: number; z: number }, v: Unit) => dist(u.x - v.x, u.z - v.z) - v.def.radius * 0.7;
+const isBuilding = (v?: Unit) => v?.def.cls === "building";
+const bombReach = (u: Unit, v: Unit) => u.def.weapon!.range + v.def.radius * 0.5;
+/** Seconds ahead in which a bomber keeps its bomb for a building. With 1.5, two on guard broke only about 40 of 120 buildings that had tanks 80 from the edge. */
+const KEEP_BOMB = 2;
 
 /** Orders a unit can hold. */
 export const MAX_ORDERS = 40;
@@ -274,7 +278,7 @@ export class Sim {
       if (cmd.c === "repeat") f.repeat = cmd.on;
       else if (cmd.c === "rally") f.rally = { x: cmd.x, z: cmd.z };
       else {
-        if (f.def.id === cmd.def) return `already a ${cmd.def}`;
+        if (f.def.id === cmd.def) return `already ${oneOf(cmd.def)}`;
         if (!offers(f.def).includes(cmd.def)) return `${f.def.id} cannot build ${cmd.def}`;
         if (cmd.count > 0 && DEFS[cmd.def].from) {
           if (onOrder(f, cmd.def)) return `${cmd.def} is already on order there`;
@@ -771,10 +775,11 @@ export class Sim {
 
   // ------------------------------------------------------------------ weapons
 
-  private acquire(u: Unit, r: number): number {
+  /** The best target within `r`, of those that pass `only`. */
+  private acquire(u: Unit, r: number, only?: (v: Unit) => boolean): number {
     let best = 0, score = Infinity;
     this.near(u.x, u.z, r + 45, (v) => {
-      if (v.owner === u.owner || !canHit(u, v)) return;
+      if (v.owner === u.owner || !canHit(u, v) || (only && !only(v))) return;
       const g = gap(u, v);
       if (g > r || (u.def.weapon!.minRange && g < u.def.weapon!.minRange)) return;
       if (!this.detects(u.owner, v)) return;
@@ -789,19 +794,27 @@ export class Sim {
     u.reload -= TICK;
     if (u.overcharge > 0) u.overcharge -= TICK;
     let v = this.get(u.target);
-    const forced = o?.t === "attack" && o.target === u.target;
+    const forced = o?.t === "attack" && o.target === u.target, roams = u.def.cls !== "building" && (!o || o.t === "attackMove" || o.t === "patrol" || o.t === "guard");
+    const keep = roams ? Math.max(w.range, u.def.vision) * 1.15 : w.range;
     if (v && !forced) {
-      const roam = !o || o.t === "attackMove" || o.t === "patrol" || o.t === "guard";
-      const keep = roam && u.def.cls !== "building" ? Math.max(w.range, u.def.vision) * 1.15 : w.range;
       if (gap(u, v) > keep || !this.detects(u.owner, v) || !canHit(u, v)) { v = undefined; u.target = 0; }
     } else if (!v) u.target = 0;
+    // what does less to units goes for a building in reach first, also with a unit in range
+    const wrecker = w.toUnits !== undefined && w.toUnits < w.damage;
+    if (wrecker && w.kind === "bomb" && !forced && (!roams || o?.t === "guard")) {
+      // on the way somewhere, or on guard, it flies to no target. A building it is about to cross comes before a unit within reach: the next bomb is 8 s away
+      u.target = this.acquire(u, w.range, (b) => isBuilding(b) && this.below(u, b))
+        || this.acquire(u, w.range + u.def.speed * KEEP_BOMB, (b) => isBuilding(b) && this.crosses(u, b))
+        || this.acquire(u, w.range, (b) => this.below(u, b));
+      return this.stepBomber(u, this.get(u.target));
+    }
     if (!forced && (this.tick + u.id) % 4 === 0) {
+      if (wrecker && !isBuilding(v)) { const b = this.acquire(u, keep, isBuilding); if (b) { u.target = b; v = this.get(b); } }
       // something already in range beats something further out
       const inRange = v && gap(u, v) <= w.range && !(w.minRange && gap(u, v) < w.minRange);
       if (!inRange) {
-        let t = this.acquire(u, w.range);
-        const roam = !u.def.build && u.def.cls !== "building" && (!o || o.t === "attackMove" || o.t === "patrol" || o.t === "guard");
-        if (!t && !v && roam) t = this.acquire(u, Math.max(w.range, u.def.cls === "air" ? u.def.vision * 1.4 : u.def.vision));
+        let t = this.acquire(u, w.range, wrecker && isBuilding(v) ? isBuilding : undefined);
+        if (!t && !v && roams && !u.def.build) t = this.acquire(u, Math.max(w.range, u.def.cls === "air" ? u.def.vision * 1.4 : u.def.vision));
         if (t) { u.target = t; v = this.get(t); }
       }
     }
@@ -817,9 +830,21 @@ export class Sim {
     this.fire(u, v);
   }
 
+  /** Whether it is within a bomb's reach. The bomb falls where it is now, so what moves can get away. */
+  private below(u: Unit, v: Unit): boolean { return dist(v.x - u.x, v.z - u.z) <= bombReach(u, v); }
+  /** Whether a bomber passes over it within `KEEP_BOMB`, on its heading or on the line to where it flies: in a turn the heading misses what it will cross. */
+  private crosses(u: Unit, v: Unit): boolean {
+    const x = v.x - u.x, z = v.z - u.z;
+    const on = (a: number) => {
+      const sin = Math.sin(a), cos = Math.cos(a), ahead = x * sin + z * cos;
+      // top speed: one that circles what it guards is slower, and speeds up when it leaves
+      return ahead > 0 && ahead <= u.def.speed * KEEP_BOMB && Math.abs(x * cos - z * sin) <= bombReach(u, v);
+    };
+    return on(u.heading) || (u.hasGoal && on(Math.atan2(u.gx - u.x, u.gz - u.z)));
+  }
   private stepBomber(u: Unit, v: Unit | undefined): void {
     u.turret = u.heading;
-    if (!v || u.reload > 0 || dist(v.x - u.x, v.z - u.z) > u.def.weapon!.range + v.def.radius * 0.5) return;
+    if (!v || u.reload > 0 || !this.below(u, v)) return;
     u.reload = u.def.weapon!.reload;
     u.pass = 1.9;
     this.fire(u, v);
@@ -849,7 +874,7 @@ export class Sim {
     }
     this.projectiles.push({
       id: this.nextId++, kind: w.kind, owner: u.owner, x, y, z, px: x, py: y, pz: z, sx: x, sy: y, sz: z, tx, ty, tz,
-      t: 0, dur: flight, speed: w.speed, target: w.kind === "missile" ? v.id : 0, damage: w.damage, splash: w.splash, hits: w.hits, dead: false,
+      t: 0, dur: flight, speed: w.speed, target: w.kind === "missile" ? v.id : 0, damage: w.damage, toUnits: w.toUnits ?? w.damage, splash: w.splash, hits: w.hits, dead: false,
     });
   }
 
@@ -877,19 +902,19 @@ export class Sim {
       if (k >= 1) {
         p.dead = true;
         this.fx.push({ k: "boom", x: p.x, y: p.y, z: p.z, big: Math.min(2.2, 0.4 + p.damage / 210) });
-        this.splash(p.owner, p.x, p.z, Math.max(8, p.splash), p.damage, p.hits);
+        this.splash(p.owner, p.x, p.z, Math.max(8, p.splash), p.damage, p.hits, undefined, p.toUnits);
       }
     }
   }
 
   /** Area damage, full in the centre and half at the rim. Never hits your own side. */
-  private splash(owner: number, x: number, z: number, r: number, dmg: number, hits: "ground" | "air" | "both", direct?: Unit): void {
+  private splash(owner: number, x: number, z: number, r: number, dmg: number, hits: "ground" | "air" | "both", direct?: Unit, toUnits = dmg): void {
     const hit: [Unit, number][] = [];
     this.near(x, z, r + 45, (v) => {
       if (v.owner === owner || (hits !== "both" && (hits === "air") !== (v.def.cls === "air"))) return;
-      const g = dist(v.x - x, v.z - z) - v.def.radius;
-      if (v === direct) hit.push([v, dmg]);
-      else if (g <= r) hit.push([v, dmg * (1 - 0.5 * Math.max(0, g) / r)]);
+      const g = dist(v.x - x, v.z - z) - v.def.radius, full = v.def.cls === "building" ? dmg : toUnits;
+      if (v === direct) hit.push([v, full]);
+      else if (g <= r) hit.push([v, full * (1 - 0.5 * Math.max(0, g) / r)]);
     });
     for (const [v, d] of hit) this.hurt(v, d, owner);
   }
@@ -1033,7 +1058,7 @@ export class Sim {
     u.speed += Math.max(-60 * TICK, Math.min(90 * TICK, top - u.speed));
     u.x = clampW(u.x + Math.sin(u.heading) * u.speed * TICK);
     u.z = clampW(u.z + Math.cos(u.heading) * u.speed * TICK);
-    const alt = this.height(u.x, u.z) + (u.def.id === "bomber" ? 62 : 74);
+    const alt = this.height(u.x, u.z) + (u.def.weapon?.kind === "bomb" ? 62 : 74);
     u.y += Math.max(-35 * TICK, Math.min(35 * TICK, alt - u.y));
   }
 

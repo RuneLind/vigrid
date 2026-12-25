@@ -274,6 +274,38 @@ export const buildings: Partial<Record<DefId, Plan>> = {
     },
   },
 
+  /** The old one with more on it. The deck stays as it was, and open to the sky. */
+  air_factory_2: {
+    body: (k) => { buildings.air_factory!.body(k); k.seed = 0; buildings.air_factory_2!.extra!(k); },
+    extra: (k) => {
+      // a taller hangar over the back of the old one, with the two bars of level 2 over the door
+      k.at(0, 2.4, -34, () => {
+        const vault = (w: number, h: number, l: number, z: number, color: string, o: Opt) => { const at = Array.from({ length: 13 }, (_, i): [number, number] => { const a = Math.PI / 2 - (i / 12) * Math.PI; return i === 0 ? [w, 0] : i === 12 ? [-w, 0] : [Math.sin(a) * w, 1 + Math.cos(a) * h]; }); k.loft([{ z: z - l / 2, at }, { z: z + l / 2, at }], 0, 0, 0, color, { ...o, crease: 0.5 }); };
+        vault(23, 22, 9, 0, HULL, {});
+        for (const z of [-4.2, 0, 4.7]) k.pipe(Array.from({ length: 13 }, (_, i): V3 => { const a = -Math.PI / 2 + (i / 12) * Math.PI; return [Math.sin(a) * 23.2, 1 + Math.cos(a) * 22.2, z]; }), 0.6, z ? DARK : WHITE, { lod: 0, bend: 2, team: !z, seg: 6 });
+        k.box(20, 2.2, 0.5, 0, 17.1, 4.7, "#9fd4e6", { skin: GLASS, lod: 1, glow: 0.9 }).box(24, 0.7, 1.2, 0, 15.6, 4.9, DARK, M); for (let i = 0; i < 6; i++) k.box(0.35, 2.4, 0.6, -10 + i * 4, 17.1, 4.8, DARK, S);
+        k.box(17, 1.3, 9.8, 0, 22.9, 0, DARK, { bevel: 0.2 }).box(14.6, 0.5, 6.6, 0, 23.7, 0, WHITE, { ...TEAM, bevel: 0.12 });
+        k.both((b) => { b.box(5, 2.2, 0.5, 3.9, 20.1, 5, WHITE, shine(1.7)).box(5, 0.4, 2.2, 3.9, 24.1, 0, WHITE, shine(1.5)); vent(b, 4, 5, 13, 19.5, 0, { rz: -0.75 }); b.box(3.4, 14, 3.4, 22, 7, 4.2, DARK, { bevel: 0.25, taper: 0.85 }).box(3.6, 1.2, 3.6, 22, 14.4, 4.2, WHITE, TEAM); });
+      });
+      // a dish that looks for whatever it is to shoot at
+      k.at(-29.6, 2.4, -26, () => {
+        k.box(8, 5, 8, 0, 2.5, 0, HULL, { bevel: 0.3 }).box(8.6, 0.7, 8.6, 0, 5.2, 0, DARK, M).box(0.4, 2, 5, -4, 2.8, 0, WHITE, TEAM).lathe([[0, 5.4], [2.4, 5.4], [1.9, 7], [1.5, 15], [2.3, 16], [2.3, 17.2], [0, 17.2]], 0, 0, 0, HULL).lathe([[1.62, 12.4], [2, 12.5], [2, 13.8], [1.6, 13.9]], 0, 0, 0, WHITE, TEAM); ladder(k, 0, 5.6, 16, 2);
+        k.at(0, 19.6, 0.6, () => { k.lathe([[0, 0], [2.4, 0.5], [4.6, 2], [5.4, 3.4], [5.1, 3.5], [4.3, 2.4], [2.2, 1], [0, 0.6]], 0, 0, 0, PALE, { lod: 0 }).rod([0, 0.4, 0], [0, 4.6, 0], 0.2, IRON, { lod: 1 }).ball(0.6, 0, 4.8, 0, AMBER, { ...SP, glow: 1.6 }); k.around(3, () => k.rod([0, 3, 4.6], [0, 4.6, 0.2], 0.1, STEEL, { lod: 1 })); }, { rx: 0.75 }); k.box(2.4, 3.4, 2.4, 0, 18.4, -0.4, DARK, M);
+      });
+      k.both((b, s) => {
+        // a power house on the stores of each side, with fans, and the crane arm that lifts engines and wings over the deck
+        b.box(9.4, 6, 17, 33.2, 10.6, 10.6, HULL, { taper: [0.88, 0.95], bevel: 0.35 }).box(8.6, 0.7, 16.2, 33.2, 13.8, 10.6, DARK, { bevel: 0.15 }).box(0.6, 2.6, 13, 37.5, 10.8, 10.6, WHITE, { ...TEAM, rz: 0.1, bevel: 0.12 }).box(0.4, 0.9, 13, 28.9, 11.6, 10.6, WHITE, { ...shine(1.3), rz: -0.1 }); fan(b, 2.9, 33.2, 14.1, 14.6, 5); fan(b, 2.9, 33.2, 14.1, 6.8, -5);
+        b.box(5.6, 13, 5.6, 32.4, 8.8, -8, DARK, { bevel: 0.3, taper: 0.86 }).lathe([[0, 0], [2.6, 0], [2.6, 1.4], [2, 2], [0, 2]], 32.4, 15.2, -8, IRON, { skin: PLAIN }).box(3.4, 3, 4, 32.4, 18.4, -8, OCHRE, { bevel: 0.25 }).slab([[31, 19, -8], [24.6, 24, -8], [23.8, 22.8, -8], [30.6, 17.4, -8]], [0, 0, 1.8], OCHRE, { bevel: 0.1 }).box(2.2, 1.8, 2.4, 24, 23, -8, DARK, M).rod([23.6, 22.4, -8], [23.6, 18.4, -8], 0.16, IRON, { lod: 1 }).box(1.6, 1, 1.6, 23.6, 18, -8, STEEL, S).box(2.6, 2.6, 2.4, 35.2, 18.4, -8, CONC, { ...M, skin: CONCRETE });
+        b.pipe([[33, 14, 1.4], [33, 15.6, -1], [33, 12, -4.6]], 0.55, RUST, { lod: 1, bend: 1.4 });
+        // lamps that lead out over the ramp
+        b.box(3.4, 7, 3.4, 17.6, 5.4, 34.6, HULL, { bevel: 0.25, taper: 0.8 }).box(3.4, 0.6, 3.4, 17.6, 9.2, 34.6, DARK, M).ball(0.8, 17.6, 10.2, 34.6, s > 0 ? "#7dffb0" : "#ff5a3c", { ...MP, glow: 1.8 }).box(0.4, 3.4, 2, 19.2, 5.6, 34.6, WHITE, TEAM);
+      });
+      // a ramp at the front, that a loaded bomber leaves by
+      k.prism([[27.4, 2.4], [33, 2.4], [33, 5], [28, 4.2]], 30, 0, 0, 0, DARK, { bevel: 0.1 }).prism([[33, 2.4], [38.6, 2.4], [38.6, 7], [33, 5]], 30, 0, 0, 0, DARK, { bevel: 0.1 }).box(24, 0.2, 5.6, 0, 6.05, 35.8, IRON, { skin: MESH, bevel: 0, rx: -0.34 }).box(26, 1.6, 0.4, 0, 4.9, 38.75, WHITE, TEAM); danger(k, 27, 0.3, 0.9, 0, 7.05, 38, { rx: -0.34, bevel: 0 });
+      k.both((b) => { for (let i = 0; i < 3; i++) b.box(0.8, 0.16, 1.7, 3 + i * 3.2, 6.25, 35.8, WHITE, { ...shine(1.4), rx: -0.34, bevel: 0 }); b.box(0.6, 0.5, 5.6, 13, 6.25, 35.8, LAMP, { ...MP, glow: 0.8, rx: -0.34 }); });
+    },
+  },
+
   forge: {
     body: (k) => {
       base(k, 110, 3, 13.75);

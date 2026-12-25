@@ -16,7 +16,8 @@ const OFF = 0.15;
 /** When one army is dearer than the other by more than this, both prices are shown beside the result. */
 const UNEVEN = 0.05;
 /** The share of the decided fights that the first of the two is to win, from and to. */
-const LIMITS: Record<string, [number, number]> = { "heavy_tank:tank": [0.6, 1], "bastion:heavy_tank": [0.6, 1], "tank+sniper:heavy_tank": [0.6, 1], "tank+sniper:tank": [0, 0.45] };
+const LIMITS: Record<string, [number, number]> = { "heavy_tank:tank": [0.6, 1], "bastion:heavy_tank": [0.6, 1], "tank+sniper:heavy_tank": [0.6, 1], "tank+sniper:tank": [0, 0.45],
+  "heavy_fighter:fighter": [0.6, 1], "aa_tower:heavy_fighter": [0.6, 1], "fighter:heavy_bomber": [0.6, 1], "flak:heavy_bomber": [0.6, 1] };
 export interface Tally { won: number; lost: number; even: number; /** maps without room for a battle */ skipped: number }
 
 /** The most open stretch of land in the middle of the map, or nothing if there is none. */
@@ -55,7 +56,8 @@ export function fight(s: Sim, armies: string[], metal: number): [number, number]
       u.heading = (-dir * Math.PI) / 2;
       return u.id;
     });
-    s.issue(p, { c: "order", units, order: { t: "attackMove", x: at.x - dir * 260, z: at.z } });
+    // aircraft fly past each other, and out of sight, so they go back and forth until one side is gone
+    for (const t of ["attackMove", "patrol"] as const) s.issue(p, { c: "order", units: units.filter((id) => (s.get(id)!.def.cls === "air") === (t === "patrol")), order: { t, x: at.x - dir * 260, z: at.z } });
   });
   const left = (p: number) => s.units.reduce((n, u) => n + (u.owner === p && !u.dead ? u.def.metal : 0), 0);
   while (s.tick < 1800 && left(0) && left(1)) { s.step(); s.fx.length = 0; }

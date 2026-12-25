@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import * as THREE from "three";
 import { StrategicCamera } from "../src/render/camera.ts";
-import { ICON_WRECK, Sprites, iconUrl } from "../src/render/icons.ts";
+import { ICON_WRECK, Sprites, drawIcon, iconUrl } from "../src/render/icons.ts";
 import { Lines, Rings } from "../src/render/signs.ts";
 import { DEF_IDS, DEFS, type DefId } from "../src/sim/defs.ts";
 
@@ -57,6 +57,20 @@ test("the sheet of symbols has a place for each of them, the wreck last, and lev
   expect(drawn[DEF_IDS.indexOf("land_factory_2")]!).toBeGreaterThan(drawn[DEF_IDS.indexOf("land_factory")]!);
 });
 
+test("a heavy aircraft has a mark of its own in its triangle, and not only the bars of level 2 under it", () => {
+  /** The shapes of a symbol without those bars: a number of corners, or a dot. */
+  const mark = (id: DefId) => {
+    const shapes: (number | "dot")[] = [];
+    let corners = 0, done = false;
+    drawIcon(new Proxy({} as CanvasRenderingContext2D, { set: () => true, get: (_, k) => () => {
+      if (k === "restore") done = true; else if (done) return; // the bars come after the symbol
+      if (k === "beginPath") corners = 0; else if (k === "moveTo" || k === "lineTo") corners++; else if (k === "arc") shapes.push("dot"); else if (k === "stroke" && corners) shapes.push(corners);
+    } }), id);
+    return shapes.join();
+  };
+  for (const [heavy, light] of [["heavy_bomber", "bomber"], ["heavy_fighter", "fighter"], ["heavy_bomber", "heavy_fighter"]] as const) expect(mark(heavy)).not.toBe(mark(light));
+});
+
 /** The boxes round all that `f` fills with white, on every canvas it asks for. A box: left, right, top, bottom. */
 function whites(f: () => void): number[][] {
   const out: number[][] = [];
@@ -75,8 +89,8 @@ function whites(f: () => void): number[][] {
 }
 
 test("what comes after an upgrade is level 2, the Forge and what it makes level 3, and every symbol of level 2 stands over two bars", () => {
-  const of = (level: number) => DEF_IDS.filter((id) => DEFS[id].level === level).sort(), two: DefId[] = ["heavy_tank", "land_factory_2", "mex_2", "sniper"];
-  expect([of(2), of(3), of(1).length]).toEqual([two, ["forge", "jotun"], DEF_IDS.length - 6]);
+  const of = (level: number) => DEF_IDS.filter((id) => DEFS[id].level === level).sort(), two: DefId[] = ["air_factory_2", "heavy_bomber", "heavy_fighter", "heavy_tank", "land_factory_2", "mex_2", "sniper"];
+  expect([of(2), of(3), of(1).length]).toEqual([two, ["forge", "jotun"], DEF_IDS.length - 9]);
   /** Which side of the middle the white shapes are on that lie wholly below the symbol. */
   const bars = (boxes: number[][], x: number, y: number) => boxes.filter((b) => b[0]! > x - 32 && b[1]! < x + 32 && b[2]! > y + 18 && b[3]! < y + 32).map((b) => (b[1]! < x ? "left" : b[0]! > x ? "right" : "across")).join(), all = whites(() => { new Sprites("icons", 1); });
   const sheet = DEF_IDS.filter((_, i) => bars(all, ((i % 8) + 0.5) * 64, (Math.floor(i / 8) + 0.5) * 64) === "left,right"), panel = DEF_IDS.filter((id) => bars(whites(() => { iconUrl(id, "a colour of its own"); }), 32, 32) === "left,right");

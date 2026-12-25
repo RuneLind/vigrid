@@ -63,7 +63,8 @@ test("each thing a factory can make has a key of its own, none of them one that 
   const { factoryMenu } = await import("../src/input/controls.ts"), { s, e } = setup();
   for (const d of Object.values(DEFS)) if (d.build && d.cls === "building") {
     const keys = factoryMenu([s.spawn(d.id, 0, e.x + 60, e.z, 1)], 0)!.choices.map((c) => c.key);
-    expect(keys).toEqual(["q", "w", "e", "r", "a", "s", "d", "z"].slice(0, d.build.options.length)); // F is full screen, X the army, C the commander, V the view
+    const upgrade = d.build.options.findIndex((id) => DEFS[id].from), units = d.build.options.length - +(upgrade >= 0);
+    expect([d.id, keys]).toEqual([d.id, [...["q", "w", "e", "r", "a", "s", "d", "z"].slice(0, units), ...(upgrade < 0 ? [] : ["d"])]]); // an upgrade is last, and on D wherever it is. F is full screen, X the army, C the commander, V the view
   }
 });
 
@@ -96,7 +97,7 @@ test("one press of the upgrade key goes to every extractor selected, and with fa
   const land = s.spawn("land_factory", 0, e.x + 60, e.z, 1), air = s.spawn("air_factory", 0, e.x + 160, e.z, 1), two = s.spawn("land_factory_2", 0, e.x + 260, e.z, 1);
   expect(menu(land)!.find((c) => DEFS[c.def].from)!.key).toBe("d");
   for (const f of [land, air, two]) for (const sel of [[a, f, b], [f, a]]) expect(menu(...sel)).toEqual([...menu(f)!, up("")]);
-  expect(menu(a, air, land)!.slice(2)).toEqual([{ def: "land_factory_2", key: "" }, up("")]);
+  expect(menu(a, air, land)!.slice(2)).toEqual([{ def: "air_factory_2", key: "d" }, { def: "land_factory_2", key: "" }, up("")]);
   h.c.select([a, land, b].map((u) => u.id)); press("d"); expect([queues(), land.queue.splice(0)]).toEqual([none, [{ def: "land_factory_2", n: 1 }]]);
   h.c.queueUnit("mex_2", 1); expect([queues(), land.queue]).toEqual([both, []]); // the button
   // nor does a click on the ground set a rally point for one
@@ -139,7 +140,7 @@ describe("the keys of a factory go by your own, finished factories", () => {
   });
   test("of what another factory makes, the menu has only the upgrade, and no key for it", async () => {
     const { factoryMenu } = await import("../src/input/controls.ts"), { s, e } = setup(), [air, one, two] = (["air_factory", "land_factory", "land_factory_2"] as const).map((d, i) => s.spawn(d, 0, e.x + 90 * i, e.z, 1)) as [Unit, Unit, Unit], menu = (...sel: Unit[]) => factoryMenu(sel, 0)!.choices;
-    for (const both of [[air, two], [two, air]]) expect(menu(...both)).toEqual(menu(two));
+    for (const both of [[air, two], [two, air]]) expect(menu(...both)).toEqual([...menu(two), { def: "air_factory_2", key: "" }]);
     expect(menu(air, one)).toEqual([...menu(air), { def: "land_factory_2", key: "" }]);
   });
   test("with a builder selected too the letters are the builder's", async () => {
@@ -361,7 +362,7 @@ describe("what the cursor gives away", () => {
 
   test("a remembered building that has been destroyed out of sight", async () => {
     const kinds = (Object.keys(DEFS) as DefId[]).filter((id) => DEFS[id].cls === "building");
-    expect(kinds.length).toBe(14);
+    expect(kinds.length).toBe(15);
     for (const id of kinds) for (const older of [false, true]) {
       const { s, e } = setup(), h = await hands(s, [e]), me = s.players[0]!, p = s.map.spots.filter((q) => !me.explored[Nav.cell(q.x, q.z)]).at(-1)!, at = wasOnce(DEFS[id], "mex") ? p : s.findPlacement(id, p.x + 90, p.z)!, spot = { x: at.x, z: at.z };
       const wreck = (x: number, z: number) => { const n = s["nextId"]++; s.wrecks.set(n, { id: n, def: DEFS.tank, x, z, heading: 0, metal: 50, full: 50 }); return n; }, hover = () => { const plain = h.over(spot); h.c.setMode("reclaim"); const reclaim = h.over(spot); h.c.setMode(null); return { plain, reclaim }; };

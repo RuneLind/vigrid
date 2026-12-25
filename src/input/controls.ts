@@ -10,7 +10,7 @@ export type Mode = "attackMove" | "patrol" | "guard" | "repair" | "reclaim" | "o
 export const GRID_KEYS = ["q", "w", "e", "r", "a", "s", "d", "f", "z", "x", "c", "v"];
 /** A factory has nothing on F, which is full screen, and only Z after that: the other letters are taken. */
 const FACTORY_KEYS = [...GRID_KEYS.slice(0, 7), "z"];
-/** What only has an upgrade has it on the key of the land factory's. */
+/** The upgrade of the building whose choices are on show. With different ones selected together the key can make a unit instead, or nothing, and the upgrades of the others have no key: see `factoryMenu`. */
 const UPGRADE_KEY = FACTORY_KEYS[6]!;
 const DRAG = 6;
 
@@ -26,7 +26,7 @@ export function factoryMenu(sel: Unit[], me: number): { maker: Unit; choices: Ch
   if (!all.length) return null;
   const maker = all.reduce((a, b) => (b.def.build && b.def.level > a.def.level ? b : a)), own = offers(maker.def);
   const more = new Set(all.flatMap((u) => offers(u.def).filter((d) => DEFS[d].from && !own.includes(d))));
-  return { maker, choices: [...own.map((def, i) => ({ def, key: maker.def.build ? FACTORY_KEYS[i] ?? "" : UPGRADE_KEY })), ...[...more].map((def) => ({ def, key: "" }))] };
+  return { maker, choices: [...own.map((def, i) => ({ def, key: DEFS[def].from ? UPGRADE_KEY : FACTORY_KEYS[i] ?? "" })), ...[...more].map((def) => ({ def, key: "" }))] };
 }
 
 export interface Hooks { speed(step: number): void; pause(): void; help(): void; full(): void; changed(): void; sound(id: SoundId): void }

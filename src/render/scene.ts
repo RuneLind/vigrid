@@ -14,7 +14,7 @@ import { ICON_BLIP, ICON_SPOT, ICON_WRECK, Sprites, iconIndex, iconSize } from "
 import type { Level } from "./kit.ts";
 import type { Part } from "./legs.ts";
 import { WRECKED, unitMaterial } from "./material.ts";
-import { model, seam, shape, solid, type PartName } from "./models.ts";
+import { berth, model, seam, shape, solid, type PartName } from "./models.ts";
 import { KINDS, growth } from "./plants.ts";
 import { Routes, type Plan } from "./routes.ts";
 import { building, explored, inSight, lookers, partInSight } from "./sight.ts";
@@ -391,11 +391,11 @@ export class Scene3D {
       if (tool && u.job) this.tool = this.tip.set(...tool).applyMatrix4(this.m2);
     }
     if (u.making && d.cls === "building") {
-      const md = DEFS[u.making.def], pr = Math.min(0.999, u.making.progress);
+      const md = DEFS[u.making.def], pr = Math.min(0.999, u.making.progress), floor = berth(md.id);
       // what an upgrade adds rises on the factory itself. Anything else stands on its floor
       if (md.from) this.part(md.id, "extra")!.put(o.matrix, col, pr, flash, 0, solid(md.id, "extra", pr), y);
-      else { o.position.set(x, y + 5, z + 6); o.rotation.set(0, 0, 0); o.updateMatrix(); this.part(md.id, "body")!.put(o.matrix, col, pr, 0, 0, solid(md.id, "body", pr)); }
-      if (model(md.id).legs) this.drawLegs(null, md, o.matrix, alpha, y + 5, col, pr, 0);
+      else { o.position.set(x, y + floor, z + 6); o.rotation.set(0, 0, 0); o.updateMatrix(); this.part(md.id, "body")!.put(o.matrix, col, pr, 0, 0, solid(md.id, "body", pr)); }
+      if (model(md.id).legs) this.drawLegs(null, md, o.matrix, alpha, y + floor, col, pr, 0);
       const mt = this.part(md.id, "turret");
       if (mt) { this.m2.makeTranslation(0, model(md.id).ty ?? 0, 0).premultiply(o.matrix); mt.put(this.m2, col, pr, 0, 0, solid(md.id, "turret", pr)); }
       if (building(this.sim, u) && this.cam.dist < 700) for (const s of [-1, 1]) {

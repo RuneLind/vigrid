@@ -39,6 +39,13 @@ export function solid(id: DefId, part: PartName, progress: number): number {
   const m = model(id), [a, b] = STAGES[m.legs ? "legs" : m.turret ? "armed" : "plain"][part] ?? [0, 1];
   return Math.max(0, Math.min(1, (progress - a) / (b - a)));
 }
+/** How high the middle of a unit is while its factory makes it. An aircraft stands on the deck with whatever hangs lowest under it. */
+export function berth(id: DefId): number {
+  if (DEFS[id].cls !== "air") return 5;
+  const g = model(id).body;
+  if (!g.boundingBox) g.computeBoundingBox();
+  return 4.35 - g.boundingBox!.min.y; // just over the paint on the deck
+}
 /** Of the places on an upgrade that are being built when it is this far along, the one nearest to x, z. */
 export function seam(id: DefId, progress: number, x: number, z: number): V3 {
   const g = model(id).extra!, p = g.getAttribute("position").array, i = g.index!.array, { start, count } = (g.userData.lod as { start: number; count: number }[])[3]!;

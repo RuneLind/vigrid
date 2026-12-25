@@ -22,6 +22,10 @@ describe("the test battles", () => {
     expect(left.some((metal) => metal > 0)).toBe(true);
   });
 
+  test("aircraft fight until one side is gone", () => {
+    for (const pair of [["fighter", "fighter"], ["heavy_fighter", "fighter"]]) for (const seed of [5, 9]) expect([pair, fight(stage(seed).sim, pair, 2800)!.filter((metal) => !metal).length]).toEqual([pair, 1]);
+  });
+
   test("a commander that is hurt all the same stops it", () => {
     const { sim, jarls } = stage(9), step = sim.step.bind(sim);
     sim.step = () => { step(); if (sim.tick === 5) (sim as unknown as { hurt(v: Unit, dmg: number, by: number): void }).hurt(jarls[1]!, 1, 0); };
@@ -46,7 +50,7 @@ describe("what the script is asked for", () => {
     expect(read(["--maps", "7-7", "tank:tank+sniper", "2800"])).toEqual({ names: ["tank:tank+sniper"], sizes: [2800], from: 7, to: 7, full: false });
     expect(read(["tank:heavy_tank+artillery"]).full).toBe(true); // at 3500 metal the second is 13% too dear
     const all = read([]);
-    expect([all.names.length, all.sizes.length, all.from, all.to, all.full]).toEqual([4, 5, 1, 40, true]);
+    expect([all.names.length, all.sizes.length, all.from, all.to, all.full]).toEqual([8, 5, 1, 40, true]);
   });
 
   test("a pair or a size that is named twice is fought once", () => {
