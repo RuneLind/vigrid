@@ -120,7 +120,7 @@ const spec: Record<DefId, Spec> = {
     weapon: { kind: "laser", range: 270, damage: 1250, reload: 4, speed: 0, splash: 0, hits: "ground" },
   },
   engineer_2: {
-    name: "Sindre", role: "heavy builder: works three times as fast as an engineer, and nobody else can start a fusion plant or a Forge. Unarmed",
+    name: "Sindre", role: "heavy builder: three times as fast as the level 1 builder, and the only one that can start a fusion plant or a Forge. Unarmed",
     cls: "ground", level: 2, metal: 300, energy: 2500, work: 240, hp: 900, radius: 7.5, height: 12, speed: 34, turn: 2.6, vision: 180,
     build: { power: 15, range: 90, options: [...STRUCTURES, ...BIG_WORKS] },
   },
