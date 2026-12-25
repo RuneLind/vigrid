@@ -1,4 +1,4 @@
-import { BIG_WORKS, DEFS, WORLD, starts, wasOnce, worth, type DefId, type UnitDef } from "../sim/defs.ts";
+import { DEFS, WORLD, starts, wasOnce, worth, type DefId, type UnitDef } from "../sim/defs.ts";
 import { gap, onOrder, type Ghost, type Order, type Player, type Sim, type Unit } from "../sim/sim.ts";
 import { Rng } from "../sim/rng.ts";
 
@@ -27,7 +27,7 @@ const FOLLOW = 300;
 export const levelIncome = (l: Level) => LEVELS[l].income;
 
 /**
- * When a Sindre starts a fusion plant, and once that stands a Forge: `income`, metal per second; `metal`, what is in store. With less than this they cost matches.
+ * When a Sindre starts a fusion plant, and once that stands a Forge: `income`, metal per second; `metal`, what is in store. They cost matches when begun with little in store, or with the Forge first.
  * `sindre`: metal per second without wrecks that is enough to make one. Made earlier it has little to do, and wins nothing. `room`: how far from home it looks for a place, because by then the base is full.
  */
 const BIG = { sindre: 40, income: 45, metal: 700, room: 600 };
@@ -58,6 +58,8 @@ export class SkirmishAI {
   private bombers = false;
   /** when each builder at a factory has helped long enough */
   private helpUntil = new Map<number, number>();
+  /** who was last sent to a plant or a Forge that was left. One who is free again before it is done cannot get there, and is not sent back */
+  private sent = new Map<number, number>();
   private home: { x: number; z: number };
   private foe: { x: number; z: number };
 
@@ -98,17 +100,24 @@ export class SkirmishAI {
     const planned = (id: DefId) => ready.reduce((s, u) => s + u.orders.filter((o) => o.t === "build" && o.def === id && !o.site).length, 0);
     const danger = (at: { x: number; z: number }) => foes.some((f) => f.def.weapon && f.def.cls !== "air" && d2(f, at) < 260) || [...p.ghosts.values()].some((g) => g.def.weapon && d2(g, at) < 330);
     const upgrading = ready.filter((u) => u.def.build && u.making && DEFS[u.making.def].from);
-    // the one who began it died, or was sent away. Whoever is free first goes on with it, because nobody starts another while it stands there
-    const left = mine.filter((u) => u.progress < 1 && BIG_WORKS.includes(u.def.id) && !ready.some((b) => b.job?.id === u.id || b.orders.some((o) => (o.t === "build" && o.site === u.id) || (o.t === "repair" && o.target === u.id))) && !danger(u));
     const plant = ready.some((u) => u.def.id === "fusion"), rich = p.incM > BIG.income && p.metal > BIG.metal;
     for (const b of idle) {
       const has = (id: DefId) => n(id) + planned(id);
-      const boss = b.def.id === "commander" || b.def.id === "engineer_2"; // these two stay at home
+      const boss = b.def.id === "commander" || b.def.id === "engineer_2"; // these two take no far metal spots
       const order = (id: DefId, x: number, z: number, room?: number) => {
         const at = sim.findPlacement(id, x, z, room);
         return !!at && sim.issue(me, { c: "order", units: [b.id], order: { t: "build", def: id, x: at.x, z: at.z } }) === null;
       };
       const nearHome = (id: DefId, room?: number) => order(id, this.home.x + this.rng.range(-70, 70), this.home.z + this.rng.range(-70, 70), room);
+      /** A plant or a Forge, if fewer than `most` stand or have a Sindre: one that was left goes before a new one. Left ones do not count, or one beside an enemy would keep it from beginning another. */
+      const big = (id: DefId, most: number) => {
+        const on = ready.flatMap((u) => u.orders.filter((o) => o.t === "build" && o.def === id)) as { x: number; z: number }[];
+        if (!rich || !starts(b.def, id) || ready.filter((u) => u.def.id === id).length + on.length >= most) return false;
+        const left = mine.filter((u) => u.def.id === id && u.progress < 1 && this.sent.get(u.id) !== b.id && !on.some((o) => d2(o, u) < 2) && !danger(u)).sort((a, c) => c.progress - a.progress)[0];
+        if (!left) return nearHome(id, BIG.room);
+        this.sent.set(left.id, b.id);
+        return sim.issue(me, { c: "order", units: [b.id], order: { t: "build", def: id, x: left.x, z: left.z } }) === null;
+      };
       const spot = () => {
         const taken = new Set(ready.flatMap((u) => u.orders.flatMap((o) => (o.t === "build" && o.def === "mex" ? [`${o.x},${o.z}`] : []))));
         const free = sim.map.spots
@@ -122,15 +131,13 @@ export class SkirmishAI {
       const poor = p.metal < 80 && p.eff < 0.6;
       const factories = has("land_factory"), solars = has("solar"), mex = has("mex");
 
-      const site = left.shift();
-      if (site) { this.assist(b, site); continue; }
       if (mex < 3 && spot()) continue;
       if (solars < 2 && nearHome("solar")) continue;
       const up = upgrading.find((f) => d2(f, b) < 400 && this.at(f.id, ready).length < UPGRADE.crew);
       if (up) { this.assist(b, up); continue; }
       if (factories < 1 && order("land_factory", this.home.x + (WORLD / 2 - this.home.x) * 0.13, this.home.z + (WORLD / 2 - this.home.z) * 0.13)) continue;
-      if (rich && plant && has("forge") < 1 && starts(b.def, "forge") && nearHome("forge", BIG.room)) continue;
-      if (rich && has("fusion") < 1 + Math.floor(p.incM / 70) && starts(b.def, "fusion") && nearHome("fusion", BIG.room)) continue;
+      if (plant && big("forge", 1)) continue;
+      if (big("fusion", 1 + Math.floor(p.incM / 70))) continue;
       if (lowE && planned("solar") < (boss ? 2 : 1) && solars < 34 && nearHome("solar")) continue;
       if (!boss && (poor || this.rng.next() < 0.85) && spot()) continue;
       if (boss && mex < 5 && spot()) continue;
