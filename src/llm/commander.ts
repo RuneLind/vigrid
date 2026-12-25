@@ -14,6 +14,11 @@ const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60))
 const TYPE = "(mex|mex_2|extractors?)\\b", NAME = "(#?\\d+|m\\d+|[a-ln-p](1[0-6]|[1-9]))\\b", STATE = "(with mex_2 on order|(becoming mex_2|under construction) \\d+%)";
 const NAMED = `(${TYPE}\\s*)?${NAME}(\\s*\\b${TYPE}(?!\\s*${NAME})(\\s+${STATE})?)?`, NAMES = new RegExp(`^${NAMED}(([\\s,&+;/]|\\band\\b)+${NAMED})*$`, "i");
 
+/** What became of one order in an answer. For the recording: the model itself reads only the reasons in its next report. */
+export interface Outcome { order: LlmOrder; got: "taken" | "part" | "refused" | "too many"; why?: string }
+/** Orders in one answer. The rest is left out. */
+const MOST = 24;
+
 /**
  * One side played by a language model. Turns the match into a text report,
  * and the reply into the same commands a human sends. Holds the squads,
@@ -30,6 +35,12 @@ export class LlmCommander {
   private problems: string[] = [];
   /** units that already got an order in this reply: the next one follows it instead of replacing it */
   private ordered = new Set<number>();
+  /** what became of the orders in the last answer, each in its place */
+  outcomes: Outcome[] = [];
+  /** commands that the order now being carried out has got through */
+  private through = 0;
+  /** names in it that nobody goes by */
+  private unknown: string[] = [];
 
   constructor(private sim: Sim, readonly me: number) {}
 
@@ -124,11 +135,17 @@ export class LlmCommander {
     if (r.notes) this.notes = r.notes.slice(0, 600);
     const done: string[] = [];
     this.ordered.clear();
-    for (const o of r.orders.slice(0, 24)) {
+    this.outcomes = [];
+    for (const o of r.orders.slice(0, MOST)) {
       let err: string | null;
+      const told = this.problems.length;
+      this.through = 0; this.unknown = [];
       try { err = this.one(o); } catch (e) { err = e instanceof Error ? e.message : String(e); }
+      const why = [err ?? this.problems.slice(told).map((p) => p.slice(label(o).length + 2)).join("; "), this.unknown.length && !err ? `nobody goes by ${this.unknown.join(", ")}` : ""].filter(Boolean).join("; ");
+      this.outcomes.push({ order: o, got: err && !this.through ? "refused" : why ? "part" : "taken", ...(why && { why }) });
       if (err) this.problems.push(`${label(o)}: ${err}`); else done.push(label(o));
     }
+    for (const order of r.orders.slice(MOST)) this.outcomes.push({ order, got: "too many" });
     return done;
   }
 
@@ -146,8 +163,9 @@ export class LlmCommander {
     const out = new Set<Unit>();
     for (const part of s.split(/[,\s]+/).filter(Boolean)) {
       const id = /^#?(\d+)$/.exec(part);
-      if (id) { const u = mine.find((v) => v.id === Number(id[1])); if (u) out.add(u); }
-      else for (const u of this.fighters(mine)) if (this.squadOf(u.id) === part) out.add(u);
+      const us = id ? mine.filter((v) => v.id === Number(id[1])) : this.fighters(mine).filter((u) => this.squadOf(u.id) === part);
+      for (const u of us) out.add(u);
+      if (!us.length) this.unknown.push(part);
     }
     return [...out];
   }
@@ -176,12 +194,13 @@ export class LlmCommander {
     const at = () => { const p = parsePlace(sim, me, o.where ?? ""); if (!p) throw new Error(`unknown place "${o.where ?? ""}"`); return p; };
     const need = (us: Unit[]) => { if (!us.length) throw new Error(`nobody matches "${o.who ?? ""}"`); return us.map((u) => u.id); };
     const target = () => { const m = /#?(\d+)/.exec(o.what ?? o.where ?? ""); if (!m) throw new Error("needs a target id"); return Number(m[1]); };
+    const give = (c: Command) => { const err = sim.issue(me, c, { turn: this.turn, order: this.outcomes.length }); if (!err) this.through++; return err; };
     const send = (c: Command) => {
-      if (c.c !== "order") return sim.issue(me, c);
+      if (c.c !== "order") return give(c);
       const again = c.units.filter((id) => this.ordered.has(id)), first = c.units.filter((id) => !this.ordered.has(id));
       let err: string | null = null;
-      if (first.length) err = sim.issue(me, { ...c, units: first });
-      if (again.length) err = sim.issue(me, { ...c, units: again, queue: true }) ?? err;
+      if (first.length) err = give({ ...c, units: first });
+      if (again.length) err = give({ ...c, units: again, queue: true }) ?? err;
       if (!err) for (const id of c.units) this.ordered.add(id);
       return err;
     };

@@ -4,6 +4,9 @@ import { Controls } from "./input/controls.ts";
 import type { WheelPrefs } from "./input/wheel.ts";
 import { GAPS, modelName } from "./llm/choices.ts";
 import { LlmDriver } from "./llm/driver.ts";
+import { pack } from "./record/pack.ts";
+import { Recorder } from "./record/recorder.ts";
+import { Sender } from "./record/sender.ts";
 import { Scene3D, TEAM, prepare } from "./render/scene.ts";
 import { TICK } from "./sim/defs.ts";
 import { generateMap } from "./sim/map.ts";
@@ -16,6 +19,8 @@ type Who = "you" | "script" | "llm";
 interface Side { who: Who; level: Level; model: string; effort: string; style: string; gap: number }
 interface Setup { sides: [Side, Side]; seed: number; wait: boolean }
 
+/** The commit, put in by `bun run build`. The server knows it by itself. */
+declare const BUILD: string;
 const KEY = "vigrid";
 const load = <T,>(k: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(`${KEY}.${k}`) ?? "{}") }; } catch { return d; } };
 const save = (k: string, v: unknown) => localStorage.setItem(`${KEY}.${k}`, JSON.stringify(v));
@@ -24,7 +29,7 @@ const prefs = load<WheelPrefs & SoundPrefs>("prefs", { scroll: "pan", zoomSpeed:
 const sound = new Sound(prefs);
 const side = (who: Who): Side => ({ who, level: "normal", model: "claude-opus-5-6", effort: "low", style: "", gap: 5 });
 const setup: Setup = load("setup", { sides: [side("you"), side("llm")], seed: 7, wait: false } as Setup);
-let llm: { provider: string | null; models: string[]; efforts: string[] } = { provider: null, models: [], efforts: [] };
+let llm: { provider: string | null; models: string[]; efforts: string[]; version?: string } = { provider: null, models: [], efforts: [] };
 let served = true; // false on a static host such as GitHub Pages, where nothing can run an LLM
 let match: Match | null = null;
 
@@ -92,6 +97,9 @@ class Match {
   readonly hud: Hud;
   readonly drivers: LlmDriver[] = [];
   readonly history: History;
+  readonly rec: Recorder;
+  /** none on a page without a server: the recording then stays in memory */
+  private sender: Sender | null = null;
   private scripts: SkirmishAI[] = [];
   paused = false;
   speed = 1;
@@ -107,10 +115,15 @@ class Match {
     const names = s.sides.map(nameOf);
     this.sim = new Sim(s.seed, s.sides.map((p, i) => ({ name: names[i]!, incomeMul: p.who === "script" ? levelIncome(p.level) : 1 })));
     this.history = new History(this.sim);
+    this.rec = new Recorder(this.sim, {
+      version: llm.version ?? (typeof BUILD === "string" ? BUILD : "unknown"), seed: s.seed, wait: s.wait,
+      players: s.sides.map((p, i) => ({ name: names[i]!, incomeMul: this.sim.players[i]!.incomeMul, ...(p.who === "you" ? { who: "person" } : p.who === "script" ? { who: "script", level: p.level } : { who: "model", model: p.model, effort: p.effort, gap: p.gap, style: p.style }) })),
+    });
+    if (served) this.sender = new Sender(this.rec, { seed: s.seed, players: s.sides.map((p) => (p.who === "script" ? `script-${p.level}` : p.who === "llm" ? p.model : "you")) }, () => this.offer());
     const me = s.sides.findIndex((p) => p.who === "you");
     s.sides.forEach((p, i) => {
       if (p.who === "script") this.scripts.push(new SkirmishAI(this.sim, i, p.level));
-      if (p.who === "llm") this.drivers.push(new LlmDriver(this.sim, i, { ...p, wait: s.wait }));
+      if (p.who === "llm") this.drivers.push(new LlmDriver(this.sim, i, { ...p, wait: s.wait }, this.rec));
     });
     this.scene = new Scene3D(canvas, this.sim);
     this.ctl = new Controls(this.sim, this.scene, canvas, me, prefs, {
@@ -143,6 +156,7 @@ class Match {
     const { cam } = this.scene;
     sound.frame(this.sim, this.ctl.overlay.viewer, this.ctl.eyes, { x: cam.x, z: cam.z, dist: cam.dist, wide: (cam.unitsPerPixel * cam.w) / 2 }, run && !this.sim.over);
     this.scene.render(Math.min(1, this.acc / TICK), dt, this.ctl.overlay);
+    this.rec.look({ selected: this.ctl.overlay.selected, cam, viewer: this.ctl.overlay.viewer, paused: !run && !waiting, speed: this.speed });
     this.hud.update(dt, { paused: this.paused, speed: this.speed, waiting });
     if (this.sim.over && !this.ended) { this.ended = true; setTimeout(() => this === match && this.finish(), 2600); }
   }
@@ -151,6 +165,7 @@ class Match {
     for (const d of this.drivers) d.tick();
     for (const a of this.scripts) a.tick();
     this.sim.step();
+    this.rec.note();
     this.history.note();
   }
 
@@ -161,13 +176,25 @@ class Match {
     $("end-text").textContent = `${sim.players[1 - w]?.name === "You" ? "Your" : `${sim.players[1 - w]?.name}'s`} commander fell after ${mmss(sim.time)}.`;
     const row = (t: string, f: (p: Sim["players"][number]) => number) => el("tr", {}, el("td", { textContent: t }), ...sim.players.map((p) => el("td", { textContent: Math.round(f(p)).toLocaleString("en") })));
     $("end-stats").replaceChildren(el("tr", {}, el("th"), ...sim.players.map((p) => el("th", { textContent: p.name }))), row("Units and structures built", (p) => p.stats.built), row("Lost", (p) => p.stats.lost), row("Destroyed", (p) => p.stats.killed), row("Metal gathered", (p) => p.stats.metalMade), row("Enemy metal destroyed", (p) => p.stats.metalKilled));
+    this.rec.end("over");
+    void this.sender?.flush();
+    this.offer();
     sound.play(me < 0 || w === me ? "won" : "lost");
     $<HTMLDialogElement>("controls").close(); // or it would lie under this one, and Esc would close it first
     $<HTMLDialogElement>("end").showModal();
   }
 
+  /** Lets one save the recording, unless the server has it. */
+  private offer(): void { if (this === match) $("end-save").hidden = !this.rec.ended || (this.sender !== null && this.sender.state !== "refused"); }
+  async save(): Promise<void> {
+    const a = el("a", { href: URL.createObjectURL(new Blob([await pack(this.rec)])), download: `vigrid-map${this.s.seed}-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.vigrid` }) as HTMLAnchorElement;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  }
+
   resize(): void { this.scene.resize(); this.hud.resize(); }
-  stop(): void { cancelAnimationFrame(this.raf); sound.reset(); this.ctl.dispose(); for (const d of this.drivers) d.close(); this.scene.dispose(); }
+  /** @param leaving the page is going away, so there is time for one last request only */
+  stop(leaving = false): void { this.rec.close(); if (leaving) this.sender?.leave(); else void this.sender?.flush(); cancelAnimationFrame(this.raf); sound.reset(); this.ctl.dispose(); for (const d of this.drivers) d.close(); this.scene.dispose(); }
 }
 
 function start(): void {
@@ -190,6 +217,7 @@ $("faster").onclick = () => match?.setSpeed(1);
 $("help").onclick = openHelp;
 $("quit").onclick = showMenu;
 $("end-look").onclick = () => $<HTMLDialogElement>("end").close();
+$("end-save").onclick = () => void match?.save();
 $("end-menu").onclick = () => { $<HTMLDialogElement>("end").close(); showMenu(); };
 $<HTMLSelectElement>("pref-scroll").onchange = (e) => { prefs.scroll = (e.target as HTMLSelectElement).value as WheelPrefs["scroll"]; save("prefs", prefs); };
 $<HTMLInputElement>("pref-zoom").oninput = (e) => { prefs.zoomSpeed = Number((e.target as HTMLInputElement).value); save("prefs", prefs); };
@@ -203,7 +231,7 @@ addEventListener("resize", () => match?.resize());
 document.addEventListener("keydown", keepEsc);
 // in a match the controls listen for this key
 document.addEventListener("keydown", (e) => { if (!match && e.key.toLowerCase() === "f" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest?.("input:not([type=checkbox]), textarea, select")) void toggleFull(); });
-addEventListener("pagehide", () => match?.stop());
+addEventListener("pagehide", () => match?.stop(true));
 
 try { llm = await (await fetch("/api/llm")).json(); } catch { served = false; /* opened without the server: script AI still works */ }
 void sound.prepare();

@@ -110,6 +110,17 @@ bun scripts/llm-match.ts --a claude-sonnet-5-6 --b claude-haiku-5-5 --gap 0
 
 `--gap` is the least number of game seconds between reports. The other options are at the top of the script.
 
+## Recordings
+
+Every match in the browser and every `scripts/llm-match.ts` match is recorded, in a folder of its own under `recordings/`, such as `2026-12-05_21-14-03_map7_opus-5-6_vs_script-hard`. There is nothing to turn on, and no recording leaves your machine. The files can be deleted at any time.
+
+- `log.jsonl.gz` is for reading: one JSON object per line, each with its tick. It has all orders and what became of them, the economy of both sides every second, what was built and lost and who did it, and what each side had found out. For an LLM it also has every report and every answer, word for word, with time, tokens and price. For a person it has what was selected, the camera and the pauses. `gzcat log.jsonl.gz | jq 'select(.e == "answer")'` shows the answers.
+- `drawing.bin.gz` is for playing the match back later: where everything was and what it did, twice a second, and every shot. Nothing shows it yet.
+
+The files are gzipped when the match ends. One that was cut off can be read up to there. A match takes a few hundred KB, and the server stops at 50 MB before gzipping. `RECORDINGS=some/folder` puts them somewhere else.
+
+On the public page there is no server, so the recording stays in the browser until you press "Save recording" after the match. You get the same button if the server could not keep it.
+
 ## Code
 
 | | |
@@ -117,9 +128,10 @@ bun scripts/llm-match.ts --a claude-sonnet-5-6 --b claude-haiku-5-5 --gap 0
 | `src/sim/` | the game itself: no browser, no clock, no `Math.random`. The same seed and orders give the same match |
 | `src/ai/` | the scripted opponent |
 | `src/llm/` | report, brief, reply format and order translation for LLM players |
+| `src/record/` | writes a match down, and reads it again. The log is described in `log.ts`, the drawing in `drawing.ts` |
 | `src/audio/` | the sounds, computed in code; what is heard, how loud and from which side |
 | `src/render/` | three.js: terrain, instanced models, strategic icons, particles, camera |
 | `src/input/`, `src/ui/` | touchpad, mouse and keyboard; panels, minimap and graphs |
 | `server/` | serves the page and holds the LLM sessions |
 
-`bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`. After a change to them, run `bun scripts/fights.ts`: armies of equal price fight it out, and it fails if a unit no longer beats what it is meant to beat.
+`bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`. After a change to them, run `bun scripts/fights.ts`: armies of equal price fight it out, and it fails if a unit no longer beats what it is meant to beat. After a change to the match itself or to the recorder, run `bun scripts/check-recording.ts`: it plays 20 maps and checks that a recording leaves the match as it was, gives the same match again, and holds all that is drawn.

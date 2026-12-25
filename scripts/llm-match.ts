@@ -4,12 +4,17 @@
  * A side is a model from MODELS in server/providers.ts, or easy, normal or hard. --gap 0 sends the next report as soon as the model has answered.
  * --effort is low (the default), medium or high. -v prints every turn.
  * The match clock advances by the time each answer really took, so slow models pay for it.
+ * Every match is recorded under recordings/, see src/record/log.ts.
  */
 import { SkirmishAI, levelIncome, type Level } from "../src/ai/skirmish.ts";
 import { buildBrief } from "../src/llm/brief.ts";
 import { LlmCommander } from "../src/llm/commander.ts";
+import type { TurnInfo } from "../src/llm/schema.ts";
+import { Folder, ToFolder } from "../src/record/folder.ts";
+import { Recorder } from "../src/record/recorder.ts";
 import { Sim } from "../src/sim/sim.ts";
 import { EFFORTS, MODELS, pickProvider, type Effort, type Model } from "../server/providers.ts";
+import { version } from "../server/version.ts";
 
 const arg = (k: string, d: string) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1]! : d; };
 const sides = [arg("a", "claude-opus-5-6"), arg("b", "normal")], seed = Number(arg("seed", "7")), limit = Number(arg("minutes", "12")) * 600, verbose = process.argv.includes("-v");
@@ -22,12 +27,15 @@ const provider = pickProvider();
 if (!provider) throw new Error("no LLM available");
 
 const sim = new Sim(seed, sides.map((s) => ({ name: s, incomeMul: isModel(s) ? 1 : levelIncome(s as Level) })));
+const rec = new Recorder(sim, { version: version(), seed, wait: false, players: sides.map((s) => (isModel(s) ? { name: s, who: "model", incomeMul: 1, model: s, effort, gap: gap / 10, style: "" } : { name: s, who: "script", incomeMul: levelIncome(s as Level), level: s })) });
+const disk = new ToFolder(rec, new Folder(seed, sides));
 const stats = sides.map(() => ({ turns: 0, ms: 0, fails: 0, orders: 0, rejected: 0, out: 0, cost: 0 }));
 const script = sides.map((s, i) => (isModel(s) ? null : new SkirmishAI(sim, i, s as Level)));
 const llm = sides.map((s, i) => {
   if (!isModel(s)) return null;
-  const c = new LlmCommander(sim, i);
-  return { c, session: provider.open({ model: s, effort, system: buildBrief(sim, i, "") }), readyAt: 0, next: 0, apply: null as (() => void) | null };
+  const c = new LlmCommander(sim, i), system = buildBrief(sim, i, "");
+  rec.brief(i, system);
+  return { c, session: provider.open({ model: s, effort, system }), readyAt: 0, next: 0, apply: null as (() => void) | null };
 });
 
 while (!sim.over && sim.tick < limit) {
@@ -36,21 +44,29 @@ while (!sim.over && sim.tick < limit) {
     if (l.apply) { l.apply(); l.apply = null; return; } // the next report must show what these orders did
     if (sim.tick < l.next) return;
     const st = stats[i]!;
+    const report = l.c.report(), { turn } = l.c;
+    rec.report(i, turn, report);
     try {
-      const r = await l.session.turn(l.c.report());
+      const r = await l.session.turn(report);
+      rec.answer(i, turn, r);
       st.turns++; st.ms += r.ms; st.out += r.outTokens; st.cost += r.costUsd ?? 0;
       const answered = sim.tick + Math.round(r.ms / 100);
       l.next = Math.max(answered, sim.tick + gap);
       l.readyAt = answered;
-      l.apply = () => { const ok = l.c.execute(r.reply); if (verbose && l.c.failed.length) console.log(`    REJECTED ${l.c.failed.join(" | ")}`); st.orders += r.reply.orders.length; st.rejected += r.reply.orders.length - ok.length; if (verbose) console.log(`${(sim.time / 60).toFixed(1)}m ${sides[i]} ${r.ms}ms | ${r.reply.plan}\n    ${ok.join(" | ")}${r.reply.say ? `\n    says: ${r.reply.say}` : ""}`); };
-    } catch (e) { st.fails++; l.c.fail(String(e)); l.readyAt = sim.tick + 30; if (verbose || st.fails < 4) console.log("turn failed:", String(e).slice(0, 200)); if (st.fails > 12) throw e; }
+      l.apply = () => { const ok = l.c.execute(r.reply); rec.orders(i, turn, l.c.outcomes, r.unread); if (verbose && l.c.failed.length) console.log(`    REJECTED ${l.c.failed.join(" | ")}`); st.orders += r.reply.orders.length; st.rejected += r.reply.orders.length - ok.length; if (verbose) console.log(`${(sim.time / 60).toFixed(1)}m ${sides[i]} ${r.ms}ms | ${r.reply.plan}\n    ${ok.join(" | ")}${r.reply.say ? `\n    says: ${r.reply.say}` : ""}`); };
+    } catch (e) { st.fails++; rec.failed(i, turn, String(e), (e as { turn?: Partial<TurnInfo> }).turn); l.c.fail(String(e)); l.readyAt = sim.tick + 30; if (verbose || st.fails < 4) console.log("turn failed:", String(e).slice(0, 200)); if (st.fails > 12) throw e; }
   }));
   for (const s of script) s?.tick();
   sim.step();
+  rec.note();
   sim.fx.length = 0;
+  if (sim.tick % 50 === 0) disk.save();
   if (sim.tick % 1200 === 0) console.log(`${sim.tick / 600} min  ` + sim.players.map((p) => `${p.name}: +${p.incM.toFixed(0)}M +${p.incE.toFixed(0)}E ${p.count} units, killed ${p.stats.killed}, lost ${p.stats.lost}`).join("  |  "));
 }
 for (const l of llm) l?.session.close();
+rec.end(sim.over ? "over" : "limit");
+disk.save();
 console.log(sim.over ? `WINNER ${sides[sim.over.winner] ?? "nobody"} after ${(sim.time / 60).toFixed(1)} min` : `no winner after ${(sim.time / 60).toFixed(1)} min`);
 stats.forEach((s, i) => { if (llm[i]) console.log(`${sides[i]}: ${s.turns} turns, ${(s.ms / Math.max(1, s.turns) / 1000).toFixed(1)} s each, ${Math.round(s.out / Math.max(1, s.turns))} tokens out, ${s.orders} orders (${s.rejected} rejected), ${s.fails} failed turns, $${s.cost.toFixed(2)}`); });
+console.log(`recorded in ${disk.folder.path}`);
 process.exit(0);

@@ -43,6 +43,7 @@ export interface Projectile {
   x: number; y: number; z: number; px: number; py: number; pz: number;
   sx: number; sy: number; sz: number; tx: number; ty: number; tz: number;
   t: number; dur: number; speed: number; target: number; damage: number; /** what it does to anything but a building */ toUnits: number; splash: number; hits: "ground" | "air" | "both"; dead: boolean;
+  /** who fired it, also when that one is gone before it lands */ by: Unit;
 }
 
 /** Things the renderer and the sound react to. Drained every frame. */
@@ -51,6 +52,23 @@ export type Fx =
   | { k: "muzzle"; by: number; kind: WeaponKind; x: number; y: number; z: number; big: number }
   | { k: "boom"; x: number; y: number; z: number; big: number; /** whose end it is. That side sees it, although the fog may have closed over the place since */ owner?: number }
   | { k: "done"; owner: number; x: number; z: number; def: DefId };
+
+/** What `watch` is told while the match goes on. Units are the live ones: read them at once. */
+export type Happening =
+  /** `took`: who has the order now, when that is not all that were named. `from`: which order in which answer of a model it comes from */
+  | { e: "command"; player: number; cmd: Command; answer: string | null; took: number[] | null; from?: From }
+  | { e: "started"; u: Unit }
+  | { e: "making"; f: Unit }
+  | { e: "finished"; u: Unit; /** the factory it came out of */ f?: Unit }
+  | { e: "upgraded"; u: Unit; was: UnitDef }
+  | { e: "calledOff"; f: Unit; def: UnitDef; progress: number; metal: number; energy: number }
+  /** `by`: who fired, or what blew up */
+  | { e: "lost"; u: Unit; by?: Unit; blast: boolean }
+  | { e: "fell"; u: Unit }
+  | { e: "saw"; player: number; g: Ghost; /** what it was taken for until now */ was?: UnitDef }
+  | { e: "foundGone"; player: number; g: Ghost }
+  | { e: "fired"; p: Projectile; at: Unit };
+export interface From { turn: number; order: number }
 
 export type NewsKind = "lost" | "built" | "killed" | "attacked" | "stall" | "end";
 export interface News { tick: number; kind: NewsKind; def?: DefId; x: number; z: number; text: string }
@@ -121,6 +139,8 @@ export class Sim {
   over: { winner: number } | null = null;
   /** bumps when any fog grid changed, so the renderer re-uploads only then */
   fogVersion = 0;
+  /** Is told what happens, to write it down. It must change nothing here. */
+  watch: ((h: Happening) => void) | null = null;
   private nextId = 1;
   private head = new Int32Array(GW * GW);
   private next = new Int32Array(1024);
@@ -181,9 +201,12 @@ export class Sim {
     for (const p of this.players) {
       for (let i = 0; i < p.visible.length; i++) if (p.visible[i]) p.explored[i] = 1;
       for (const u of this.units)
-        if (u.owner !== p.id && u.def.cls === "building" && !u.dead && p.ghosts.get(u.id)?.def !== u.def && this.sees(p.id, u)) // new, or upgraded since
-          p.ghosts.set(u.id, { id: u.id, def: u.def, owner: u.owner, x: u.x, z: u.z });
-      for (const g of p.ghosts.values()) if (p.visible[Nav.cell(g.x, g.z)] && !this.get(g.id)) p.ghosts.delete(g.id);
+        if (u.owner !== p.id && u.def.cls === "building" && !u.dead && p.ghosts.get(u.id)?.def !== u.def && this.sees(p.id, u)) { // new, or upgraded since
+          const g = { id: u.id, def: u.def, owner: u.owner, x: u.x, z: u.z };
+          this.watch?.({ e: "saw", player: p.id, g, was: p.ghosts.get(u.id)?.def });
+          p.ghosts.set(u.id, g);
+        }
+      for (const g of p.ghosts.values()) if (p.visible[Nav.cell(g.x, g.z)] && !this.get(g.id)) { p.ghosts.delete(g.id); this.watch?.({ e: "foundGone", player: p.id, g }); }
     }
     this.fogVersion++;
   }
@@ -267,8 +290,15 @@ export class Sim {
 
   // ----------------------------------------------------------------- commands
 
-  /** The only way anyone (human, script, LLM) changes the game. Returns an error text or null. */
-  issue(player: number, cmd: Command): string | null {
+  /** The only way anyone (human, script, LLM) changes the game. Returns an error text or null. `from` is only for `watch`. */
+  issue(player: number, cmd: Command, from?: From): string | null {
+    const took: number[] = [], answer = this.obey(player, cmd, took);
+    this.watch?.({ e: "command", player, cmd, answer, took: !answer && "units" in cmd && took.length < new Set(cmd.units).size ? took : null, from });
+    return answer;
+  }
+
+  /** @param took gets the units that have the order now */
+  private obey(player: number, cmd: Command, took: number[]): string | null {
     const over = this.overFor(player);
     if (over) return over;
     if (cmd.c === "produce" || cmd.c === "repeat" || cmd.c === "rally") {
@@ -299,8 +329,10 @@ export class Sim {
           if (left > 0 && f.making?.def === cmd.def) {
             const d = DEFS[cmd.def], p = this.players[player]!;
             // a unit that is called off is lost, but what went into an upgrade comes back, as far as there is room
+            const { metal, energy } = p, { progress } = f.making;
             if (d.from) { p.metal = Math.min(p.capM, p.metal + d.metal * f.making.progress); p.energy = Math.min(p.capE, p.energy + d.energy * f.making.progress); }
             f.making = null;
+            this.watch?.({ e: "calledOff", f, def: d, progress, metal: p.metal - metal, energy: p.energy - energy });
           }
         }
       }
@@ -309,7 +341,7 @@ export class Sim {
     const us = [...new Set(cmd.units)].map((id) => this.get(id)).filter((u): u is Unit => !!u && u.owner === player && u.def.cls !== "building" && u.progress >= 1);
     if (!us.length) return "no such units";
     if (cmd.c === "stop") {
-      for (const u of us) { u.orders = []; u.target = 0; u.job = null; this.rest(u); }
+      for (const u of us) { u.orders = []; u.target = 0; u.job = null; this.rest(u); took.push(u.id); }
       return null;
     }
     const o = cmd.order, share = this.share(player, us, o, cmd.queue, cmd.slots);
@@ -324,6 +356,7 @@ export class Sim {
         u.arrived = false; u.stuck = 0; u.lastD = 1e9; u.hasWay = false;
       }
       u.orders.push(...orders);
+      if (orders.length) took.push(u.id);
     }
     return null;
   }
@@ -479,6 +512,7 @@ export class Sim {
     const i = this.players[f.owner]!.count < UNIT_CAP ? 0 : f.queue.findIndex((q) => DEFS[q.def].from), q = f.queue[i];
     if (!q) return;
     f.making = { def: q.def, progress: 0 };
+    this.watch?.({ e: "making", f });
     if (--q.n <= 0) f.queue.splice(i, 1);
     if (f.repeat && !DEFS[q.def].from) {
       const last = f.queue[f.queue.length - 1];
@@ -539,6 +573,7 @@ export class Sim {
       if (u.making && u.making.progress >= 1) this.finishUnit(u);
       else if (u.def.cls === "building" && u.progress >= 1 && u.progress !== 1) {
         u.progress = 1;
+        this.watch?.({ e: "finished", u });
         this.finishBuilding(u);
       }
     }
@@ -553,7 +588,12 @@ export class Sim {
   private finishUnit(f: Unit): void {
     const def = DEFS[f.making!.def], p = this.players[f.owner]!;
     f.making = null;
-    if (def.from) { f.hp *= def.hp / f.def.hp; f.def = def; return this.finishBuilding(f); }
+    if (def.from) {
+      const was = f.def;
+      f.hp *= def.hp / was.hp; f.def = def;
+      this.watch?.({ e: "upgraded", u: f, was });
+      return this.finishBuilding(f);
+    }
     const to = f.rally ?? { x: WORLD / 2, z: WORLD / 2 };
     const a = Math.atan2(to.x - f.x, to.z - f.z), r = (f.def.size * CELL) / 2 + def.radius + 8;
     let x = f.x + Math.sin(a) * r, z = f.z + Math.cos(a) * r;
@@ -564,6 +604,7 @@ export class Sim {
     const u = this.spawn(def.id, f.owner, x, z, 1);
     u.heading = u.pheading = u.turret = u.pturret = a;
     p.stats.built++;
+    this.watch?.({ e: "finished", u, f });
     this.fx.push({ k: "done", owner: p.id, x, z, def: def.id });
     if (f.rally) u.orders.push({ t: "move", x: f.rally.x + this.rng.range(-26, 26), z: f.rally.z + this.rng.range(-26, 26), fx: f.rally.x, fz: f.rally.z });
     else u.orders.push({ t: "move", x: f.x + Math.sin(a) * (r + 40), z: f.z + Math.cos(a) * (r + 40) });
@@ -645,7 +686,7 @@ export class Sim {
         u.turret = Math.atan2(v.x - u.x, v.z - u.z);
         this.fx.push({ k: "beam", by: u.id, owner: u.owner, x0: u.x, y0: u.y + u.def.height * 0.8, z0: u.z, x1: v.x, y1: v.y + v.def.height * 0.4, z1: v.z, big: 4 });
         this.fx.push({ k: "boom", x: v.x, y: v.y + 4, z: v.z, big: 2.4 });
-        this.splash(u.owner, v.x, v.z, OVERCHARGE.splash, OVERCHARGE.damage, "ground", v);
+        this.splash(u, v.x, v.z, OVERCHARGE.splash, OVERCHARGE.damage, "ground", v);
         return this.done(u);
       }
       case "guard": {
@@ -704,6 +745,7 @@ export class Sim {
       this.nav.setOccupied(s.cells, s.id);
       if (o.def === "mex") { const spot = this.spotAt(o.x, o.z)!; s.spot = spot.id; this.spotTaken.set(spot.id, s.id); }
       o.site = s.id;
+      this.watch?.({ e: "started", u: s });
     }
     u.job = { kind: "site", id: o.site };
   }
@@ -858,8 +900,8 @@ export class Sim {
     this.fx.push({ k: "muzzle", by: u.id, kind: w.kind, x, y, z, big });
     if (w.kind === "laser") {
       this.fx.push({ k: "beam", by: u.id, owner: u.owner, x0: x, y0: y, z0: z, x1: v.x, y1: ty, z1: v.z, big });
-      if (w.splash) this.splash(u.owner, v.x, v.z, w.splash, w.damage, w.hits, v);
-      else this.hurt(v, w.damage, u.owner);
+      if (w.splash) this.splash(u, v.x, v.z, w.splash, w.damage, w.hits, v);
+      else this.hurt(v, w.damage, u.owner, u);
       return;
     }
     let tx = v.x, tz = v.z;
@@ -872,10 +914,12 @@ export class Sim {
       const s = w.kind === "arty" ? 13 : 3;
       tx += this.rng.range(-s, s); tz += this.rng.range(-s, s);
     }
-    this.projectiles.push({
+    const p: Projectile = {
       id: this.nextId++, kind: w.kind, owner: u.owner, x, y, z, px: x, py: y, pz: z, sx: x, sy: y, sz: z, tx, ty, tz,
-      t: 0, dur: flight, speed: w.speed, target: w.kind === "missile" ? v.id : 0, damage: w.damage, toUnits: w.toUnits ?? w.damage, splash: w.splash, hits: w.hits, dead: false,
-    });
+      t: 0, dur: flight, speed: w.speed, target: w.kind === "missile" ? v.id : 0, damage: w.damage, toUnits: w.toUnits ?? w.damage, splash: w.splash, hits: w.hits, dead: false, by: u,
+    };
+    this.projectiles.push(p);
+    this.watch?.({ e: "fired", p, at: v });
   }
 
   private stepProjectiles(): void {
@@ -889,7 +933,7 @@ export class Sim {
         if (d <= s || p.t > 5) {
           p.x = p.tx; p.y = p.ty; p.z = p.tz;
           p.dead = true;
-          if (d <= s) { if (p.splash) this.splash(p.owner, p.x, p.z, p.splash, p.damage, p.hits, v); else if (v) this.hurt(v, p.damage, p.owner); }
+          if (d <= s) { if (p.splash) this.splash(p.by, p.x, p.z, p.splash, p.damage, p.hits, v); else if (v) this.hurt(v, p.damage, p.owner, p.by); }
           this.fx.push({ k: "boom", x: p.x, y: p.y, z: p.z, big: 0.5 });
         } else { p.x += (dx / d) * s; p.y += (dy / d) * s; p.z += (dz / d) * s; }
         continue;
@@ -902,32 +946,33 @@ export class Sim {
       if (k >= 1) {
         p.dead = true;
         this.fx.push({ k: "boom", x: p.x, y: p.y, z: p.z, big: Math.min(2.2, 0.4 + p.damage / 210) });
-        this.splash(p.owner, p.x, p.z, Math.max(8, p.splash), p.damage, p.hits, undefined, p.toUnits);
+        this.splash(p.by, p.x, p.z, Math.max(8, p.splash), p.damage, p.hits, undefined, p.toUnits);
       }
     }
   }
 
   /** Area damage, full in the centre and half at the rim. Never hits your own side. */
-  private splash(owner: number, x: number, z: number, r: number, dmg: number, hits: "ground" | "air" | "both", direct?: Unit, toUnits = dmg): void {
+  private splash(by: Unit, x: number, z: number, r: number, dmg: number, hits: "ground" | "air" | "both", direct?: Unit, toUnits = dmg): void {
     const hit: [Unit, number][] = [];
     this.near(x, z, r + 45, (v) => {
-      if (v.owner === owner || (hits !== "both" && (hits === "air") !== (v.def.cls === "air"))) return;
+      if (v.owner === by.owner || (hits !== "both" && (hits === "air") !== (v.def.cls === "air"))) return;
       const g = dist(v.x - x, v.z - z) - v.def.radius, full = v.def.cls === "building" ? dmg : toUnits;
       if (v === direct) hit.push([v, full]);
       else if (g <= r) hit.push([v, full * (1 - 0.5 * Math.max(0, g) / r)]);
     });
-    for (const [v, d] of hit) this.hurt(v, d, owner);
+    for (const [v, d] of hit) this.hurt(v, d, by.owner, by);
   }
 
-  private hurt(v: Unit, dmg: number, by: number): void {
+  /** @param by the side it is to the credit of, or -1. from: who fired, or what blew up */
+  private hurt(v: Unit, dmg: number, by: number, from?: Unit): void {
     if (v.dead || (this.over && v.def.id === "commander")) return;
     v.hp -= dmg;
     if (this.tick - v.lastHit > 80) this.tell(v.owner, "attacked", v, `${v.def.id} under attack`);
     v.lastHit = this.tick;
-    if (v.hp <= 0) this.kill(v, by);
+    if (v.hp <= 0) this.kill(v, by, from);
   }
 
-  private kill(v: Unit, by: number): void {
+  private kill(v: Unit, by: number, from?: Unit): void {
     if (v.dead) return;
     v.dead = true;
     v.hp = 0;
@@ -937,6 +982,7 @@ export class Sim {
     if (v.spot) this.spotTaken.delete(v.spot);
     p.stats.lost++;
     this.tell(v.owner, "lost", v, `lost ${v.def.id}`);
+    this.watch?.({ e: "lost", u: v, by: from, blast: by < 0 });
     const k = this.players[by];
     if (k && by !== v.owner) {
       k.stats.killed++;
@@ -948,14 +994,15 @@ export class Sim {
       const id = this.nextId++;
       this.wrecks.set(id, { id, def: v.def, x: v.x, z: v.z, heading: v.heading, metal, full: metal });
     }
-    if (v.def.id === "fusion" && v.progress >= 1) this.blast(v.x, v.z, 130, 1600);
+    if (v.def.id === "fusion" && v.progress >= 1) this.blast(v, 130, 1600);
     if (v.def.id === "commander") {
       this.fx.push({ k: "boom", x: v.x, y: v.y + 10, z: v.z, big: 7, owner: v.owner });
-      this.blast(v.x, v.z, 120, 1500);
+      this.blast(v, 120, 1500);
       p.alive = false;
       for (const q of this.players) this.tell(q.id, "end", v, `${p.name}'s commander is destroyed`);
       for (const u of this.units) if (u.owner === v.owner && !u.dead) {
         u.dead = true;
+        this.watch?.({ e: "fell", u });
         if (u.cells) this.nav.setOccupied(u.cells, 0);
         if (u.spot) this.spotTaken.delete(u.spot);
         this.fx.push({ k: "boom", x: u.x, y: u.y + 4, z: u.z, big: 0.6 + u.def.radius / 14, owner: u.owner });
@@ -964,10 +1011,10 @@ export class Sim {
   }
 
   /** Hurts both sides. Commanders are spared, so one explosion cannot decide the match twice. */
-  private blast(x: number, z: number, r: number, dmg: number): void {
-    const hit: Unit[] = [];
+  private blast(what: Unit, r: number, dmg: number): void {
+    const { x, z } = what, hit: Unit[] = [];
     this.near(x, z, r + 45, (v) => { if (v.def.cls !== "air" && v.def.id !== "commander" && dist(v.x - x, v.z - z) - v.def.radius < r) hit.push(v); });
-    for (const v of hit) this.hurt(v, dmg, -1);
+    for (const v of hit) this.hurt(v, dmg, -1, what);
   }
 
   private tell(player: number, kind: NewsKind, at: { x: number; z: number; def?: UnitDef }, text: string): void {

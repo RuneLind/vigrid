@@ -1,5 +1,7 @@
 import page from "../index.html";
 import { EFFORTS, MODELS, pickProvider, type Effort, type Model, type Session } from "./providers.ts";
+import { Recordings } from "./recordings.ts";
+import { version } from "./version.ts";
 
 const PORT = Number(process.env.PORT ?? 4747);
 const HOST = process.env.HOST ?? "127.0.0.1";
@@ -17,16 +19,19 @@ function shutdown(): void { for (const id of [...sessions.keys()]) drop(id); pro
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
-/** LLM turns cost money, so another website must not be able to start them through the visitor's browser. */
+const recordings = new Recordings();
+const VERSION = version(); // now: the page is made from the code as it is at the start
+
+/** LLM turns cost money and recordings fill the disk, so another website must not be able to start them through the visitor's browser. */
 function foreign(req: Request): boolean {
   const host = req.headers.get("host") ?? "", origin = req.headers.get("origin");
   if (!ALLOWED.has(host.replace(/:\d+$/, ""))) return true;
   return !origin || new URL(origin).host !== host;
 }
-const post = (f: (body: any) => Response | Promise<Response>) => ({
+const post = (f: (body: any, req: Request) => Response | Promise<Response>, read = (req: Request): Promise<unknown> => req.json()) => ({
   POST: async (req: Request) => {
-    if (foreign(req)) return Response.json({ error: "this page may not use the LLM" }, { status: 403 });
-    try { return await f(await req.json()); } catch (e) { return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 502 }); }
+    if (foreign(req)) return Response.json({ error: "this page may not use the LLM or keep recordings" }, { status: 403 });
+    try { return await f(await read(req), req); } catch (e) { return Response.json({ error: e instanceof Error ? e.message : String(e), turn: (e as { turn?: unknown }).turn }, { status: 502 }); }
   },
 });
 
@@ -34,10 +39,11 @@ const server = Bun.serve({
   port: PORT,
   hostname: HOST,
   idleTimeout: 120,
+  maxRequestBodySize: 4 << 20,
   development: process.argv.includes("--hot") || process.env.NODE_ENV === "development",
   routes: {
     "/": page,
-    "/api/llm": () => Response.json({ provider: provider?.name ?? null, models: MODELS, efforts: EFFORTS }),
+    "/api/llm": () => Response.json({ provider: provider?.name ?? null, models: MODELS, efforts: EFFORTS, version: VERSION }),
     "/api/llm/open": post((b) => {
       if (!provider) return Response.json({ error: "no LLM available: log in to Claude Code or set ANTHROPIC_API_KEY" }, { status: 503 });
       if (!MODELS.includes(b.model) || !EFFORTS.includes(b.effort) || typeof b.system !== "string" || b.system.length > 40_000) return Response.json({ error: "bad request" }, { status: 400 });
@@ -55,6 +61,8 @@ const server = Bun.serve({
       try { return Response.json(await e.s.turn(b.report)); } finally { e.busy = false; e.used = Date.now(); }
     }),
     "/api/llm/close": post((b) => { drop(b.id); return Response.json({ ok: true }); }),
+    "/api/recording/open": post((b) => recordings.begin(b)),
+    "/api/recording/add": post((b: Uint8Array, req) => recordings.add(new URL(req.url).searchParams, b), async (req) => new Uint8Array(await req.arrayBuffer())),
   },
   fetch: () => new Response("not found", { status: 404 }),
 });
