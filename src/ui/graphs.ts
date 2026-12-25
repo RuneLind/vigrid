@@ -60,16 +60,18 @@ export class Graphs {
   private at: number | null = null;
   private drawn = "";
 
-  constructor(private history: History, names: string[]) {
+  /** @param pick is told which second of the match one clicks on, on the page of a match that is over. There the last numbers are those of the end */
+  constructor(private history: Pick<History, "times" | "values">, names: string[], root: HTMLElement = $("graphs"), private pick?: (second: number) => void) {
     const key = (i: number, ...kids: (Node | string)[]) => { const k = el("span", { className: "key" }, ...kids); k.style.setProperty("--c", TEAM[i]!); return k; };
     this.rows = MEASURES.map((m) => {
       const cv = el("canvas", { ariaLabel: `${m.name} of both sides over the match` }) as HTMLCanvasElement, now = names.map(() => el("b"));
       cv.setAttribute("role", "img");
       cv.onpointermove = (e) => { const r = cv.getBoundingClientRect(); this.at = Math.min(1, Math.max(0, (e.clientX - r.left - LEFT) / (r.width - LEFT - RIGHT))); this.draw(); };
       cv.onpointerleave = () => { this.at = null; this.draw(); };
+      if (pick) cv.onclick = () => { if (this.at !== null) pick(this.at * (this.history.times.at(-1) ?? 0)); };
       return { cv, now };
     });
-    $("graphs").replaceChildren(
+    root.replaceChildren(
       el("header", {}, el("div", {}, ...names.map((n, i) => key(i, n))), this.when),
       ...MEASURES.map((m, i) => el("div", { title: m.title }, el("h4", {}, el("span", { textContent: m.name }), ...this.rows[i]!.now.map((b, side) => key(side, b))), this.rows[i]!.cv)),
       el("footer", {}, el("span", { textContent: "0:00" }), this.end),
@@ -84,7 +86,7 @@ export class Graphs {
     const last = times[n - 1]!;
     let k = n - 1;
     if (this.at !== null) { const t = this.at * last; k = times.findIndex((s) => s >= t); if (k > 0 && t - times[k - 1]! < times[k]! - t) k--; }
-    this.when.textContent = this.at === null ? "now" : `at ${mmss(times[k]!)}`;
+    this.when.textContent = this.at === null ? (this.pick ? "at the end" : "now") : `at ${mmss(times[k]!)}`;
     this.end.textContent = mmss(last);
     this.rows.forEach(({ cv, now }, i) => {
       const sides = values[i]!;

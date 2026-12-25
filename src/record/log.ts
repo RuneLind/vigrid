@@ -76,7 +76,10 @@ export function readLog(text: string): { lines: Line[]; whole: boolean } {
   let cut = false;
   for (const l of text.split("\n")) {
     if (!l) continue;
-    try { lines.push(JSON.parse(l) as Line); } catch { cut = true; break; }
+    let line: Line | null = null;
+    try { line = JSON.parse(l) as Line; } catch { /* half a line, or no log at all */ }
+    if (typeof line?.e !== "string") { cut = true; break; }
+    lines.push(line);
   }
   return { lines, whole: !cut && lines.some((l) => l.e === "end") };
 }

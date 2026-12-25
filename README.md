@@ -17,7 +17,7 @@ bun run dev      # the same with hot reload
 ```
 
 To open it from another machine, name the host it is reached by:
-`HOST=0.0.0.0 ALLOW_HOST=my-machine.example.ts.net bun start`. Anyone who can reach that address can start LLM matches on your account, and fill your disk with recordings.
+`HOST=0.0.0.0 ALLOW_HOST=my-machine.example.ts.net bun start`. Anyone who can reach that address can start LLM matches on your account, fill your disk with recordings, and read those that are there.
 
 `bun run build` writes the page without the server to `dist/`. GitHub Pages gets a new one on every push to `main` (`.github/workflows/pages.yml`).
 
@@ -117,9 +117,23 @@ Every match in the browser and every `scripts/llm-match.ts` match is recorded, i
 - `log.jsonl.gz` is for reading: one JSON object per line, each with its tick. The first line has the version of the game, which is the commit, with `-dirty` when anything in the repository had been changed or a file the game is made from was not in git, or "unknown" (packages in `node_modules` are not looked at), and all the numbers of every unit. Then come all orders and what became of them, the economy of both sides every second, what was built and lost and who did it, and what each side had found out. For an LLM it also has every report and every answer, word for word, with time, tokens and price. For a person it has what was selected, the camera and the pauses. `gzcat log.jsonl.gz | jq 'select(.e == "answer")'` shows the answers.
 - `drawing.bin.gz` is for playing the match back later: where everything was and what it did, twice a second, and every shot. Nothing shows it yet.
 
+To read them in the game, see [below](#reading-a-match-afterwards).
+
 The files are gzipped when the match ends. One that was cut off can be read up to there. `scripts/llm-match.ts` also finishes its recording when you stop it with Ctrl-C or it gives up after 13 failed turns. If it cannot save, the match goes on, and it says at the end whether the recording is whole. If the server is restarted during a match, the recording goes on in the same folder, and if its files are deleted, the page sends them again. The page keeps trying for ten minutes. The small file `.key` is how the server finds the folder again. A match takes a few hundred KB, and the server stops at 50 MB before gzipping. `RECORDINGS=some/folder` puts them somewhere else.
 
 You can save the recording as a file yourself for as long as the server has not confirmed that it has all of it: with "Save recording" when the match ends, or "Save last match" in the menu, until the next match begins. On the public page there is no server, so that is the only way to keep a recording there.
+
+## Reading a match afterwards
+
+"Recordings" in the menu lists all recorded matches: who played, who won, how long it took and what the models cost. A match that is still being played, or was cut off, can be read as far as it goes. "Open a file" opens a `.vigrid` file, also on the public page, and "Save as a file" makes one from a recording on the server.
+
+Under the four graphs is the whole match in one line, with a mark for each loss and each refused order. Click on it, or on a graph, to go to that moment. Below are three views:
+
+- **Turns**, for LLM players: the report beside the answer, and what became of each order in it, with why. It has the time, tokens and price of each turn, the turns that failed, and what the model was told at the start. The left and right arrow keys go to the turn before and the next.
+- **Orders**: those of both sides in one list, whoever gave them, by side, by unit, and refused or not. An order from a model leads to its turn, and back.
+- **Units**: what was built, upgraded, lost and destroyed of each type, and what it was lost to. Choose a unit to read its story from first to last. What went down with its commander stands apart, as the last screen of a match does not count it as lost.
+
+Esc goes back. Only the game's own page can read recordings from the server.
 
 ## Code
 
@@ -128,10 +142,10 @@ You can save the recording as a file yourself for as long as the server has not 
 | `src/sim/` | the game itself: no browser, no clock, no `Math.random`. The same seed and orders give the same match |
 | `src/ai/` | the scripted opponent |
 | `src/llm/` | report, brief, reply format and order translation for LLM players |
-| `src/record/` | writes a match down, and reads it again. The log is described in `log.ts`, the drawing in `drawing.ts` |
+| `src/record/` | writes a match down, and reads it again. The log is described in `log.ts`, the drawing in `drawing.ts`, and `story.ts` turns a log into turns, orders, units and totals |
 | `src/audio/` | the sounds, computed in code; what is heard, how loud and from which side |
 | `src/render/` | three.js: terrain, instanced models, strategic icons, particles, camera |
-| `src/input/`, `src/ui/` | touchpad, mouse and keyboard; panels, minimap and graphs |
+| `src/input/`, `src/ui/` | touchpad, mouse and keyboard; panels, minimap, graphs and the pages of recorded matches |
 | `server/` | serves the page and holds the LLM sessions |
 
 `bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`. After a change to them, run `bun scripts/fights.ts`: armies of equal price fight it out, and it fails if a unit no longer beats what it is meant to beat. After a change to the match itself or to the recorder, run `bun scripts/check-recording.ts`: it plays 20 maps and checks that a recording leaves the match as it was, gives the same match again, and holds all that happened and all that is drawn.
