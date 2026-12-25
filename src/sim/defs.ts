@@ -225,6 +225,8 @@ export const DEFS = Object.fromEntries(
 
 export const DEF_IDS = Object.keys(DEFS) as DefId[];
 
+/** "a mex_2", "an air_factory_2" */
+export const oneOf = (id: DefId): string => `${/^[aeiou]/.test(id) ? "an" : "a"} ${id}`;
 /** All the metal that has gone into one: an upgraded building has been paid for twice. */
 export const worth = (d: UnitDef): number => d.metal + (d.from ? worth(DEFS[d.from]) : 0);
 

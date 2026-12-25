@@ -1,4 +1,4 @@
-import { CELL, COLS, DEFS, OVERCHARGE, TICK, UNIT_CAP, WORLD, WRECK_SHARE, offers, wasOnce, worth, type DefId, type UnitDef, type WeaponKind } from "./defs.ts";
+import { CELL, COLS, DEFS, OVERCHARGE, TICK, UNIT_CAP, WORLD, WRECK_SHARE, offers, wasOnce, oneOf, worth, type DefId, type UnitDef, type WeaponKind } from "./defs.ts";
 import { generateMap, heightAt, SEA, type GameMap, type MetalSpot } from "./map.ts";
 import { Nav } from "./nav.ts";
 import { Rng } from "./rng.ts";
@@ -274,7 +274,7 @@ export class Sim {
       if (cmd.c === "repeat") f.repeat = cmd.on;
       else if (cmd.c === "rally") f.rally = { x: cmd.x, z: cmd.z };
       else {
-        if (f.def.id === cmd.def) return `already a ${cmd.def}`;
+        if (f.def.id === cmd.def) return `already ${oneOf(cmd.def)}`;
         if (!offers(f.def).includes(cmd.def)) return `${f.def.id} cannot build ${cmd.def}`;
         if (cmd.count > 0 && DEFS[cmd.def].from) {
           if (onOrder(f, cmd.def)) return `${cmd.def} is already on order there`;

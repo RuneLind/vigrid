@@ -1,4 +1,4 @@
-import { CELL, COLS, DEFS, DEF_IDS, OVERCHARGE, type DefId } from "../sim/defs.ts";
+import { CELL, COLS, DEFS, DEF_IDS, OVERCHARGE, oneOf, type DefId } from "../sim/defs.ts";
 import type { Sim } from "../sim/sim.ts";
 import { LETTERS, sectorOf } from "./places.ts";
 
@@ -12,7 +12,7 @@ export function buildBrief(sim: Sim, me: number, style: string): string {
     return `- ${id}: ${d.role}. ${d.from ? `Upgrade of ${d.from}, at this price. ` : ""}${bits.join(", ")}`;
   }).join("\n");
   const factories = DEF_IDS.filter((id) => DEFS[id].cls === "building" && DEFS[id].build).map((id) => `${id} makes: ${DEFS[id].build!.options.filter((o) => !DEFS[o].from).join(", ")}.`).join(" ");
-  const upgrades = DEF_IDS.flatMap((id) => (DEFS[id].from ? [`A finished ${DEFS[id].from} becomes ${/^[aeiou]/.test(id) ? "an" : "a"} ${id} with {"do":"produce","who":"#31","what":"${id}"}.`] : [])).join(" ");
+  const upgrades = DEF_IDS.flatMap((id) => (DEFS[id].from ? [`A finished ${DEFS[id].from} becomes ${oneOf(id)} with {"do":"produce","who":"#31","what":"${id}"}.`] : [])).join(" ");
 
   // energy for each metal, and what a level 2 air factory takes per second, both on average over what is made
   const made = (id: DefId) => DEFS[id].build!.options.map((o) => DEFS[o]).filter((o) => !o.from), avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;

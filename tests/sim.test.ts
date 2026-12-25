@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { SkirmishAI, levelIncome, type Level } from "../src/ai/skirmish.ts";
-import { CELL, COLS, DEFS, TICK, UNIT_CAP, WORLD, WRECK_SHARE, type DefId } from "../src/sim/defs.ts";
+import { CELL, COLS, DEFS, DEF_IDS, TICK, UNIT_CAP, WORLD, WRECK_SHARE, type DefId } from "../src/sim/defs.ts";
 import { generateMap, heightAt } from "../src/sim/map.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { MAX_ORDERS, Sim, angleDiff, type Command, type Order, type Unit } from "../src/sim/sim.ts";
@@ -291,6 +291,11 @@ describe("economy and building", () => {
       expect([m.repeat, m.rally, m.queue, foe.queue]).toEqual([false, null, [], []]);
       m.def = up; expect(all(m.id)).toEqual([units(up.id), units(up.id), "already a mex_2", "already a mex_2"]);
       expect(ask(s, m, 1, "tank")).toBe("mex_2 cannot build tank");
+    });
+
+    test("told to upgrade again, it answers in proper English, whatever it is", () => {
+      const s = new Sim(7, [{ name: "a" }, { name: "b" }]), told = DEF_IDS.filter((id) => DEFS[id].from).map((id) => s.issue(0, { c: "produce", factory: s.spawn(id, 0, 1024, 1024, 1).id, def: id, count: 1 }));
+      expect(told.sort()).toEqual(["already a land_factory_2", "already a mex_2", "already an air_factory_2"]);
     });
 
     test("an enemy who remembers it does not take its spot for free, whichever of the two he saw", () => {
