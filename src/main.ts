@@ -1,13 +1,18 @@
+import { version } from "../server/version.ts" with { type: "macro" };
 import { SkirmishAI, levelIncome, type Level } from "./ai/skirmish.ts";
 import { Sound, type SoundPrefs } from "./audio/audio.ts";
 import { Controls } from "./input/controls.ts";
 import type { WheelPrefs } from "./input/wheel.ts";
 import { GAPS, modelName } from "./llm/choices.ts";
 import { LlmDriver } from "./llm/driver.ts";
+import { pack } from "./record/pack.ts";
+import { Recorder } from "./record/recorder.ts";
+import { Shelf } from "./record/shelf.ts";
 import { Scene3D, TEAM, prepare } from "./render/scene.ts";
 import { TICK } from "./sim/defs.ts";
 import { generateMap } from "./sim/map.ts";
 import { Sim } from "./sim/sim.ts";
+import { clock } from "./ui/clock.ts";
 import { keepEsc, toggleFull } from "./ui/full.ts";
 import { History } from "./ui/graphs.ts";
 import { $, Hud, drawMap, el, mmss } from "./ui/hud.ts";
@@ -16,6 +21,8 @@ type Who = "you" | "script" | "llm";
 interface Side { who: Who; level: Level; model: string; effort: string; style: string; gap: number }
 interface Setup { sides: [Side, Side]; seed: number; wait: boolean }
 
+/** The code this page was made from. Bun's development server changes a page piece by piece, and then nobody knows. */
+const VERSION = import.meta.hot ? "unknown" : version();
 const KEY = "vigrid";
 const load = <T,>(k: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(`${KEY}.${k}`) ?? "{}") }; } catch { return d; } };
 const save = (k: string, v: unknown) => localStorage.setItem(`${KEY}.${k}`, JSON.stringify(v));
@@ -27,6 +34,7 @@ const setup: Setup = load("setup", { sides: [side("you"), side("llm")], seed: 7,
 let llm: { provider: string | null; models: string[]; efforts: string[] } = { provider: null, models: [], efforts: [] };
 let served = true; // false on a static host such as GitHub Pages, where nothing can run an LLM
 let match: Match | null = null;
+const shelf = new Shelf(() => { for (const id of ["end-save", "menu-save"]) $(id).hidden = !shelf.offer; });
 
 const nameOf = (s: Side) => (s.who === "you" ? "You" : s.who === "llm" ? modelName(s.model) : `Script AI (${s.level})`);
 
@@ -73,7 +81,7 @@ function preview(): void {
 }
 
 function showMenu(): void {
-  match?.stop();
+  if (match) { match.stop(); shelf.ended(); }
   match = null;
   $("menu").hidden = false;
   $("hud").hidden = true;
@@ -92,6 +100,7 @@ class Match {
   readonly hud: Hud;
   readonly drivers: LlmDriver[] = [];
   readonly history: History;
+  readonly rec: Recorder;
   private scripts: SkirmishAI[] = [];
   paused = false;
   speed = 1;
@@ -107,10 +116,15 @@ class Match {
     const names = s.sides.map(nameOf);
     this.sim = new Sim(s.seed, s.sides.map((p, i) => ({ name: names[i]!, incomeMul: p.who === "script" ? levelIncome(p.level) : 1 })));
     this.history = new History(this.sim);
+    this.rec = new Recorder(this.sim, {
+      version: VERSION, seed: s.seed, wait: s.wait,
+      players: s.sides.map((p, i) => ({ name: names[i]!, incomeMul: this.sim.players[i]!.incomeMul, ...(p.who === "you" ? { who: "person" } : p.who === "script" ? { who: "script", level: p.level } : { who: "model", model: p.model, effort: p.effort, gap: p.gap, style: p.style }) })),
+    });
+    shelf.begin(this.rec, { seed: s.seed, players: s.sides.map((p) => (p.who === "script" ? `script-${p.level}` : p.who === "llm" ? p.model : "you")) }, served);
     const me = s.sides.findIndex((p) => p.who === "you");
     s.sides.forEach((p, i) => {
       if (p.who === "script") this.scripts.push(new SkirmishAI(this.sim, i, p.level));
-      if (p.who === "llm") this.drivers.push(new LlmDriver(this.sim, i, { ...p, wait: s.wait }));
+      if (p.who === "llm") this.drivers.push(new LlmDriver(this.sim, i, { ...p, wait: s.wait }, this.rec));
     });
     this.scene = new Scene3D(canvas, this.sim);
     this.ctl = new Controls(this.sim, this.scene, canvas, me, prefs, {
@@ -132,7 +146,7 @@ class Match {
     const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
     this.last = now;
     const waiting = this.s.wait && this.drivers.some((d) => d.busy) && !this.sim.over;
-    const run = !this.paused && !waiting && !document.querySelector("dialog[open]#controls");
+    const { run, paused } = clock({ paused: this.paused, help: $<HTMLDialogElement>("controls").open, waiting });
     if (run) {
       this.acc += dt * this.speed;
       let n = 0;
@@ -143,6 +157,7 @@ class Match {
     const { cam } = this.scene;
     sound.frame(this.sim, this.ctl.overlay.viewer, this.ctl.eyes, { x: cam.x, z: cam.z, dist: cam.dist, wide: (cam.unitsPerPixel * cam.w) / 2 }, run && !this.sim.over);
     this.scene.render(Math.min(1, this.acc / TICK), dt, this.ctl.overlay);
+    this.rec.look({ selected: this.ctl.overlay.selected, cam, viewer: this.ctl.overlay.viewer, paused, speed: this.speed });
     this.hud.update(dt, { paused: this.paused, speed: this.speed, waiting });
     if (this.sim.over && !this.ended) { this.ended = true; setTimeout(() => this === match && this.finish(), 2600); }
   }
@@ -151,6 +166,7 @@ class Match {
     for (const d of this.drivers) d.tick();
     for (const a of this.scripts) a.tick();
     this.sim.step();
+    this.rec.note();
     this.history.note();
   }
 
@@ -161,13 +177,15 @@ class Match {
     $("end-text").textContent = `${sim.players[1 - w]?.name === "You" ? "Your" : `${sim.players[1 - w]?.name}'s`} commander fell after ${mmss(sim.time)}.`;
     const row = (t: string, f: (p: Sim["players"][number]) => number) => el("tr", {}, el("td", { textContent: t }), ...sim.players.map((p) => el("td", { textContent: Math.round(f(p)).toLocaleString("en") })));
     $("end-stats").replaceChildren(el("tr", {}, el("th"), ...sim.players.map((p) => el("th", { textContent: p.name }))), row("Units and structures built", (p) => p.stats.built), row("Lost", (p) => p.stats.lost), row("Destroyed", (p) => p.stats.killed), row("Metal gathered", (p) => p.stats.metalMade), row("Enemy metal destroyed", (p) => p.stats.metalKilled));
+    this.rec.end("over");
+    shelf.ended();
     sound.play(me < 0 || w === me ? "won" : "lost");
     $<HTMLDialogElement>("controls").close(); // or it would lie under this one, and Esc would close it first
     $<HTMLDialogElement>("end").showModal();
   }
 
   resize(): void { this.scene.resize(); this.hud.resize(); }
-  stop(): void { cancelAnimationFrame(this.raf); sound.reset(); this.ctl.dispose(); for (const d of this.drivers) d.close(); this.scene.dispose(); }
+  stop(): void { this.rec.close(); cancelAnimationFrame(this.raf); sound.reset(); this.ctl.dispose(); for (const d of this.drivers) d.close(); this.scene.dispose(); }
 }
 
 function start(): void {
@@ -177,6 +195,14 @@ function start(): void {
   match?.stop();
   match = new Match(structuredClone(setup));
   (window as unknown as { vigrid: Match }).vigrid = match; // for the console and the browser test
+}
+/** Hands over the last recording as a file. */
+async function saveRecording(): Promise<void> {
+  const kept = shelf.offer;
+  if (!kept) return;
+  const a = el("a", { href: URL.createObjectURL(new Blob([await pack(kept.rec)])), download: `vigrid-map${kept.seed}-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.vigrid` }) as HTMLAnchorElement;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }
 function openHelp(): void { $<HTMLSelectElement>("pref-scroll").value = prefs.scroll; $<HTMLInputElement>("pref-zoom").value = String(prefs.zoomSpeed); $<HTMLInputElement>("pref-volume").value = String(prefs.volume); $<HTMLInputElement>("pref-mute").checked = prefs.muted; $<HTMLDialogElement>("controls").showModal(); }
 
@@ -190,6 +216,7 @@ $("faster").onclick = () => match?.setSpeed(1);
 $("help").onclick = openHelp;
 $("quit").onclick = showMenu;
 $("end-look").onclick = () => $<HTMLDialogElement>("end").close();
+$("end-save").onclick = $("menu-save").onclick = () => void saveRecording();
 $("end-menu").onclick = () => { $<HTMLDialogElement>("end").close(); showMenu(); };
 $<HTMLSelectElement>("pref-scroll").onchange = (e) => { prefs.scroll = (e.target as HTMLSelectElement).value as WheelPrefs["scroll"]; save("prefs", prefs); };
 $<HTMLInputElement>("pref-zoom").oninput = (e) => { prefs.zoomSpeed = Number((e.target as HTMLInputElement).value); save("prefs", prefs); };
@@ -203,7 +230,7 @@ addEventListener("resize", () => match?.resize());
 document.addEventListener("keydown", keepEsc);
 // in a match the controls listen for this key
 document.addEventListener("keydown", (e) => { if (!match && e.key.toLowerCase() === "f" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest?.("input:not([type=checkbox]), textarea, select")) void toggleFull(); });
-addEventListener("pagehide", () => match?.stop());
+addEventListener("pagehide", () => { match?.stop(); shelf.leave(); });
 
 try { llm = await (await fetch("/api/llm")).json(); } catch { served = false; /* opened without the server: script AI still works */ }
 void sound.prepare();

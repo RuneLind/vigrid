@@ -23,6 +23,7 @@
     <div class="row">
       <label class="seed">Map <input id="seed" type="number" min="1" max="99999" value="7"></label>
       <button id="reroll" type="button">Another map</button>
+      <button id="menu-save" type="button" title="All that happened in the match you just left, in one file" hidden>Save last match</button>
       <button id="start" type="button" class="go">Start match</button>
     </div>
   </section>
@@ -102,7 +103,7 @@
   <form method="dialog"><button class="go">Back to the match</button></form>
 </dialog>
 
-<dialog id="end"><h2 id="end-title"></h2><p id="end-text"></p><table id="end-stats"></table><div class="row"><button id="end-look">Look around</button><button id="end-menu" class="go">New match</button></div></dialog>
+<dialog id="end"><h2 id="end-title"></h2><p id="end-text"></p><table id="end-stats"></table><div class="row"><button id="end-look">Look around</button><button id="end-save" title="All that happened in this match, in one file" hidden>Save recording</button><button id="end-menu" class="go">New match</button></div></dialog>
 <script type="module" src="./src/main.ts"></script>
 </body>
 </html>
