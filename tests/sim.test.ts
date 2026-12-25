@@ -1536,6 +1536,16 @@ describe("the script's upgrades", () => {
       old.put("scout"); expect(Array.from({ length: 20 }, old.asks)).not.toContain("engineer_2");
     });
 
+    test("with two level 2 factories it makes one, also while that is being made", () => {
+      for (const [mine, other] of [["free", "free"], ["busy", "free"], ["free", "busy"]] as const) {
+        const t = two(), g = t.s.spawn("land_factory_2", 0, t.b.x - 200, t.b.z, 1), making = () => ({ def: "engineer_2" as const, progress: 0.5 });
+        if (mine === "busy") t.f.making = making();
+        if (other === "busy") g.making = making();
+        for (let i = 0; i < 20; i++) { t.s["updateFog"](); t.ai.tick(); for (const f of [t.f, g]) f.queue = f.queue.filter((q) => q.def === "engineer_2"); }
+        expect([mine, other, [t.f, g].map((f) => f.queue.length + (f.making ? 1 : 0)).reduce((n, k) => n + k)]).toEqual([mine, other, 1]);
+      }
+    });
+
     /** What the base of `t` begins at the next look, with that income and store. */
     const rich = (who: DefId[], stands: DefId[], metal = 1000, incM = 46, room = true) => {
       const t = crewed(); for (const u of t.us) if (u !== t.b) u.dead = true;

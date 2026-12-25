@@ -251,7 +251,7 @@ export class SkirmishAI {
       if (f.def.id === "land_factory_2") {
         // an Ull is no use against anything but Berserks
         if (this.berserks > 0) { this.berserks--; make("sniper"); continue; }
-        if (n("engineer_2") < 1 && lasting(p) > BIG.sindre) { make("engineer_2"); continue; }
+        if (n("engineer_2") + ready.filter((u) => onOrder(u, "engineer_2")).length < 1 && lasting(p) > BIG.sindre) { make("engineer_2"); continue; }
         const mix = this.rng.next();
         if (mix < 0.75) { make(mix < 0.6 ? "heavy_tank" : "artillery"); continue; }
       }
