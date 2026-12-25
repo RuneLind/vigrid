@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { play } from "../scripts/check-recording.ts";
+import { SkirmishAI } from "../src/ai/skirmish.ts";
 import { LlmCommander } from "../src/llm/commander.ts";
 import { parseReply, type Unread } from "../src/llm/schema.ts";
 import { glance } from "../src/record/glance.ts";
@@ -7,7 +8,7 @@ import { readLog, type Line } from "../src/record/log.ts";
 import { Recorder } from "../src/record/recorder.ts";
 import { filterOrders, filterTurns, kindOf, lastAt, lifeOf, lostTo, saidIn, tell, typeName, type Story } from "../src/record/story.ts";
 import { DEFS } from "../src/sim/defs.ts";
-import { Sim } from "../src/sim/sim.ts";
+import { MAX_ORDERS, Sim } from "../src/sim/sim.ts";
 import { History } from "../src/ui/graphs.ts";
 
 const text = (r: Recorder) => new TextDecoder().decode(r.log.from()), read = (r: Recorder) => tell(readLog(text(r)));
@@ -127,6 +128,118 @@ describe("an order and its turn", () => {
     expect(s.orders.map((r) => [r.side, r.who, r.got, r.took])).toEqual([[1, "person", "part", [b.id]], [1, "person", "refused", undefined], [0, "model", "taken", undefined]]);
     expect([whats({ side: 0 }), whats({ unit: `#${a.id}` }), whats({ unit: "huskarl" }), whats({ unit: "solar" }), whats({ kind: "taken" }), whats({ unit: "nothing" })]).toEqual([["Stop"], ["Attack", "Stop"], ["Build Solar array", "Attack"], ["Build Solar array"], ["Stop"], []]);
   });
+});
+
+/** Each order of each turn has one verdict and one reason, wherever it is shown, and each row and each command is there once. */
+function oneVerdict(s: Story): Set<string> {
+  const seen = new Set<string>(), rows = new Set(s.orders);
+  expect(rows.size).toBe(s.orders.length);
+  expect(s.orders.filter((r) => r.cmd).length).toBe(s.lines.filter((l) => l.e === "command").length);
+  const refused = new Set(filterOrders(s, { kind: "refused" })), taken = new Set(filterOrders(s, { kind: "taken" }));
+  for (const t of s.turns) t.asked.forEach((a, place) => {
+    const own = s.orders.filter((r) => r.turn === t && r.place === place);
+    if (!own.length || (own.length > 1 && own.some((r) => !r.cmd)) || own.filter((r) => r.cmd).length !== a.rows.length || a.rows.some((r) => !own.includes(r))) throw new Error(`turn ${t.turn}: ${a.text} has ${own.length} rows`);
+    for (const r of own) if (r.got !== a.got || r.why !== a.why || (a.got === "taken" ? !taken.has(r) : !refused.has(r))) throw new Error(`turn ${t.turn}: “${a.text}” is ${a.got} (${a.why}), and in the list of orders ${r.got} (${r.why})`);
+    if (a.got !== "taken" && !a.why) throw new Error(`turn ${t.turn}: “${a.text}” is ${a.got} for no reason`);
+    seen.add(a.got).add(own[0]!.cmd ? (own.length > 1 ? "some commands" : "one command") : "no command");
+  });
+  for (const r of s.orders) if (r.took && (!r.took.length ? r.got !== "part" : r.took.length >= new Set(r.units).size)) throw new Error(`taken by ${r.took.length} of ${r.units.length}, and ${r.got}`);
+  return seen;
+}
+
+describe("one order, one verdict", () => {
+  /** A model with a factory. In its turn: nothing to call off, a unit it does not have, a factory that is full, an order with a remark, one that some of its commands do not get through, and two factories of which one is not there. */
+  function bad() {
+    const t = talk(), { sim, turn } = t, a = sim.commander(0)!, f = sim.spawn("land_factory", 0, a.x + 120, a.z, 1), g = sim.spawn("land_factory", 0, a.x - 120, a.z, 1);
+    for (const u of [f, g]) sim.watch!({ e: "started", u });
+    f.queue = [{ def: "scout", n: 1 }, { def: "tank", n: 99 }];
+    turn(JSON.stringify({ plan: "", orders: [{ do: "cancel", what: "raider", who: `#${f.id}` }, { do: "stop", who: `#${a.id}, #99999` }, { do: "produce", what: "tank", count: 2, who: `#${f.id}` }, { do: "produce", what: "tank" }, { do: "produce", what: "tank", count: 2, who: `#${f.id}, #${g.id}` }, { do: "assist", who: "commander", what: `#${a.id}` }] }));
+    return { ...t, a, f, g };
+  }
+  const row = (s: Story) => s.orders.map((r) => [r.place, r.what, r.got, r.why]);
+
+  test("what a model ordered has the verdict of its turn, also where the command itself went through", () => {
+    const { rec, a, f, g } = bad(), s = read(rec), part = `not taken by #${f.id}: has no room for more tank`;
+    expect(row(s)).toEqual([
+      [0, "Call off 1 Ulv", "refused", `not taken by #${f.id}: has no raider on order`], [1, "Stop", "part", "not taken by #99999: no such unit on this side"], [2, "Make 2 Huskarl", "refused", part], [3, "Make 1 Huskarl", "refused", `${part}; the game picked #${f.id}`],
+      [4, "Make 2 Huskarl", "part", part], [4, "Make 2 Huskarl", "part", part], [5, "Repair or help", "refused", `not taken by #${a.id}: cannot do that to itself`]]);
+    expect(oneVerdict(s)).toEqual(new Set(["refused", "part", "one command", "some commands"]));
+    expect(filterOrders(s, { kind: "refused" }).length).toBe(7);
+    // and in the stories of those who were to do it
+    expect(lifeOf(s, g.id).filter((e) => e.row).map((e) => [e.row!.got, e.row!.why])).toEqual([["part", part]]);
+    expect(lifeOf(s, a.id).filter((e) => e.row).map((e) => e.row!.got)).toEqual(["part", "refused"]);
+  });
+
+  test("a turn that was cut off before it says what became of its orders has what the match said", () => {
+    const { rec, a } = bad(), { lines } = readLog(text(rec)), s = tell({ lines: lines.filter((l) => l.e !== "orders"), whole: false });
+    expect(s.turns[0]!.asked).toEqual([]);
+    expect(s.orders.map((r) => r.got)).toEqual([...Array(6).fill("taken"), "refused"]);
+    expect(s.orders.at(-1)).toMatchObject({ units: [a.id], why: "a unit cannot do that to itself" });
+  });
+
+  test("a command that nobody took is refused, and says why", () => {
+    const { sim, rec, step } = talk(), b = sim.commander(1)!, f = sim.spawn("land_factory", 1, b.x + 120, b.z, 1), tank = sim.spawn("tank", 1, b.x + 60, b.z, 1);
+    for (const u of [f, tank]) sim.watch!({ e: "started", u });
+    step();
+    const guard = (units: number[], queue = false) => sim.issue(1, { c: "order", units, order: { t: "guard", target: b.id }, queue });
+    guard([b.id]); guard([b.id, f.id], true); // a building takes no orders, so there is nobody but itself
+    for (let i = 0; i <= MAX_ORDERS; i++) sim.issue(1, { c: "order", units: [b.id], order: { t: "move", x: 900 + i, z: 900 }, queue: true });
+    guard([b.id, tank.id], true); // one of the two takes it
+    for (let i = 0; i < MAX_ORDERS; i++) sim.issue(1, { c: "order", units: [tank.id], order: { t: "move", x: 900 + i, z: 900 }, queue: true });
+    const s = read(rec), all = filterOrders(s, { side: 1 }), odd = filterOrders(s, { side: 1, kind: "refused" });
+    expect(odd.map((r) => [r.what, r.got, r.why, r.took])).toEqual([
+      ["Guard", "refused", "a unit cannot do that to itself", undefined], ["Guard", "refused", "a unit cannot do that to itself", undefined], ["Move to", "refused", "no room for more orders", undefined],
+      ["Guard", "part", undefined, [tank.id]], ["Move to", "refused", "no room for more orders", undefined]]);
+    expect(all.length).toBe(4 + MAX_ORDERS * 2);
+    oneVerdict(s);
+  });
+
+  /** Two models that give many bad orders, while a script builds something up for each of them to give orders to. */
+  for (const seed of [3, 8]) test(`in every turn of a match with many bad orders, on map ${seed}`, () => {
+    const sim = new Sim(seed, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "test", seed, wait: false, players: [PLAYERS[0]!, PLAYERS[0]!] });
+    const scripts = [0, 1].map((i) => new SkirmishAI(sim, i, "hard")), models = [0, 1].map((i) => new LlmCommander(sim, i));
+    let r = seed * 7919 + 1;
+    const one = <T,>(xs: readonly T[]): T => xs[(r = (r * 48271) % 2147483647) % xs.length]!;
+    const order = (side: number): unknown => {
+      const mine = sim.units.filter((u) => u.owner === side), id = () => `#${one(mine).id}`, what = one(["stop", "move", "attack", "patrol", "focus", "assist", "produce", "produce", "cancel", "cancel", "rally", "repeat", "build", "reclaim", "squad", "dance"]), makes = /produce|cancel/.test(what);
+      const who = one([undefined, "army", "commander", id(), `${id()}, ${id()}`, `${id()} #99999`, "nobody"]), where = one(["home", "enemy", "H8", "nowhere"]);
+      return { do: what, ...(who && { who }), where: makes || what === "focus" || what === "assist" ? undefined : where, what: makes ? one(["tank", "scout", "engineer", "mex_2", "land_factory_2"]) : what === "build" ? one(["solar", "mex", "castle"]) : what === "squad" ? "alpha" : what === "repeat" ? "on" : what === "focus" || what === "assist" ? `#${one(sim.units).id}` : undefined, count: one([undefined, 1, 3, 60]), queue: one([undefined, true]) };
+    };
+    while (sim.tick < 2400 && !sim.over) {
+      for (const ai of scripts) ai.tick();
+      sim.step(); rec.note(); sim.fx.length = 0;
+      models.forEach((m, side) => {
+        if (sim.tick % 40 !== side * 20) return;
+        const answer = JSON.stringify({ plan: "", orders: Array.from({ length: 6 }, () => order(side)) }), unread: Unread[] = [], reply = parseReply(answer, unread);
+        rec.report(side, (m.report(), m.turn), "r");
+        rec.answer(side, m.turn, { text: answer, ms: 1, inTokens: 1, outTokens: 1, costUsd: null });
+        m.execute(reply, unread);
+        rec.orders(side, m.turn, m.outcomes, unread);
+      });
+    }
+    rec.end("limit");
+    const s = read(rec);
+    expect(oneVerdict(s)).toEqual(new Set(["taken", "part", "refused", "unreadable", "no command", "one command", "some commands"]));
+    for (const id of s.units.keys()) inTime(s, id);
+  }, 30_000);
+});
+
+/** The story of a unit goes forward. */
+function inTime(s: Story, id: number): void { const ticks = lifeOf(s, id).map((e) => e.tick); expect(ticks).toEqual(ticks.toSorted((a, b) => a - b)); }
+
+test("a unit's story goes forward in time, also past its death, and as the log has it within a tick", () => {
+  const { sim, rec, step } = talk(), b = sim.commander(1)!, tank = sim.spawn("tank", 1, b.x + 60, b.z, 1), f = sim.spawn("land_factory", 1, b.x + 150, b.z, 1), stop = () => sim.issue(1, { c: "stop", units: [b.id, tank.id] });
+  for (const u of [tank, f]) sim.watch!({ e: "started", u });
+  step(); stop(); step(9);
+  sim["hurt"](tank, 1e9, 0, sim.commander(0)!);
+  stop(); // in the tick it died in, and after that
+  step(20); stop();
+  f.making = { def: "tank", progress: 0.5 };
+  sim.issue(1, { c: "produce", factory: f.id, def: "tank", count: -1 });
+  const s = read(rec), said = (id: number) => lifeOf(s, id).map((e) => [e.tick, e.text.replace(/ (in|to|at) .*/, "")]);
+  expect(said(tank.id)).toEqual([[0, "Was there from the start"], [1, "Stop"], [10, "Lost"], [10, "Stop"], [30, "Stop"]]);
+  expect(said(f.id).slice(1)).toEqual([[30, "Huskarl was called off"], [30, "Call off 1 Huskarl"]]);
+  for (const id of s.units.keys()) inTime(s, id);
 });
 
 describe("the turns of a log", () => {

@@ -10,10 +10,14 @@ type Of<E extends Line["e"]> = Extract<Line, { e: E }>;
 type Got = Fate["got"];
 export type Kind = "taken" | "part" | "refused";
 
-/** One order in the list of all orders: a command anyone gave, or an order of a model that never became one. */
+/**
+ * One order in the list of all orders: a command anyone gave, or an order of a model that never became one. All commands
+ * that come from one order of a model have the verdict and the reason of that order, as in its turn: the match can take a
+ * command and yet nothing comes of it, such as calling off what is not on order.
+ */
 export interface OrderRow {
-  tick: number; side: number; who: Contestant["who"]; got: Got; why?: string;
-  /** who was to do it, and who did when that is not all of them */ units: number[]; took?: number[];
+  /** its place in the log */ line: number; tick: number; side: number; who: Contestant["who"]; got: Got; why?: string;
+  /** who was to do it, and who did when that is not all of them */ units: number[]; /** of this command, when the order was taken in part */ took?: number[];
   what: string; where: string; /** after what they have to do already */ queued?: boolean; /** what it is aimed at, or helps */ target?: number;
   /** the types it is about: those who do it, what they make or build, and whom it is aimed at */ types: DefId[];
   cmd?: Command; /** the answer it comes from, and its place there */ turn?: Turn; place?: number;
@@ -88,6 +92,15 @@ function reading(s: Pick<Story, "info">, cmd: Command): Pick<OrderRow, "units" |
   const units = [cmd.factory];
   if (cmd.c === "produce") return { units, what: s.info.types[cmd.def]?.from ? `${cmd.count < 0 ? "Call off upgrade" : "Upgrade"} to ${typeName(s, cmd.def)}` : `${cmd.count < 0 ? "Call off" : "Make"} ${Math.abs(cmd.count)} ${typeName(s, cmd.def)}`, where: "", types: [cmd.def] };
   return cmd.c === "rally" ? { units, what: "Send new units to", where: sectorOf(cmd.x, cmd.z), types: [] } : { units, what: `Repeat ${cmd.on ? "on" : "off"}`, where: "", types: [] };
+}
+
+/** What the match said to a command. The log has no reason for one that nobody took, but there are only two: no room for more orders, or a unit was to help or guard itself. */
+function ruling(l: Of<"command">, s: Pick<Story, "info" | "units">): Pick<OrderRow, "got" | "why" | "took"> {
+  if (l.refused !== undefined) return { got: "refused", why: l.refused, took: [] };
+  if (!l.took || l.took.length) return { got: l.took ? "part" : "taken", took: l.took };
+  const { cmd } = l, self = cmd.c === "order" && "target" in cmd.order ? cmd.order.target : undefined;
+  const could = (id: number) => { const u = s.units.get(id); return id !== self && !(u && (u.gone || s.info.types[typeAt(u)]?.cls === "building")); };
+  return { got: "refused", why: self === undefined || (cmd.c === "order" && cmd.queue && cmd.units.some(could)) ? "no room for more orders" : "a unit cannot do that to itself", took: [] };
 }
 
 const none = (): Count => ({ finished: 0, upgraded: 0, lost: 0, sites: 0, fell: 0, destroyed: 0, metal: { finished: 0, upgraded: 0, lost: 0, fell: 0, destroyed: 0 }, calledOff: 0, inFactory: 0, to: new Map() });
@@ -178,7 +191,7 @@ export function tell({ lines: read, whole }: { lines: Line[]; whole: boolean }):
     case "unused": { const t = turnOf(l.side, l.turn); if (t) t.unused = l.why; break; }
     case "command": {
       const turn = l.from && turnOf(l.side, l.from.turn);
-      orders.push({ tick: l.tick, side: l.side, who: sides[l.side]?.who ?? "script", got: l.refused !== undefined ? "refused" : l.took ? "part" : "taken", why: l.refused, took: l.took, ...reading(s, l.cmd), cmd: l.cmd, turn, place: l.from?.order });
+      orders.push({ line: i, tick: l.tick, side: l.side, who: sides[l.side]?.who ?? "script", ...ruling(l, s), ...reading(s, l.cmd), cmd: l.cmd, turn, place: l.from?.order });
       break;
     }
     case "orders": {
@@ -192,8 +205,9 @@ export function tell({ lines: read, whole }: { lines: Line[]; whole: boolean }):
       l.orders.forEach((f, place) => {
         const rows = own.filter((r) => r.place === place), text = wrote(f), why = f.why ?? (f.got === "too many" ? "there are more orders in the answer than the game takes" : undefined);
         t.asked.push({ text, got: f.got, why, rows });
+        for (const r of rows) Object.assign(r, { got: f.got, why });
         // one that became no command still belongs among all orders
-        orders.push(...(rows.length ? rows : [{ tick: l.tick, side: l.side, who: "model" as const, got: f.got, why, units: [], what: text, where: "", types: [], turn: t, place }]));
+        orders.push(...(rows.length ? rows : [{ line: i, tick: l.tick, side: l.side, who: "model" as const, got: f.got, why, units: [], what: text, where: "", types: [], turn: t, place }]));
       });
       orders.push(...own.filter((r) => r.place === undefined || r.place >= l.orders.length));
       break;
@@ -208,7 +222,10 @@ export function tell({ lines: read, whole }: { lines: Line[]; whole: boolean }):
       break;
     }
   }
-  for (const r of orders) r.types = [...new Set([...r.types, ...(r.target === undefined ? r.units : [...r.units, r.target]).flatMap((id) => { const u = units.get(id); return u ? [typeAt(u, r.tick)] : []; })])]; // now all units are known
+  for (const r of orders) {
+    if (r.got !== "part") r.took = undefined;
+    r.types = [...new Set([...r.types, ...(r.target === undefined ? r.units : [...r.units, r.target]).flatMap((id) => { const u = units.get(id); return u ? [typeAt(u, r.tick)] : []; })])]; // now all units are known
+  }
   return {
     info, lines, whole, sides, units, turns, orders, losses, length: end?.tick ?? lines.reduce((m, l) => Math.max(m, l.tick), 0), how: end?.how, winner: end?.winner ?? over?.winner,
     tallies: count(s, lines, sides.length), graphs: graph(s, lines, sides.length),
@@ -260,11 +277,8 @@ export function lifeOf(s: Story, id: number): Event[] {
     else if (l.e === "lost" && l.by?.id === id) put(`${l.blast ? "Its blast took" : "Destroyed"} ${name} #${l.id}${where}`, { unit: l.id });
     if ((l.e === "lost" || l.e === "fell") && l.id === id) put(`${l.e === "fell" ? "Fell with its commander" : `Lost to ${lostTo(s, { ...l, how: "lost" }, u?.side)}`}${where}${l.built < 1 ? `, ${part(l.built)} built` : ""}${l.making ? `, with ${typeName(s, l.making.type)} ${part(l.making.built)} made` : ""}`, { unit: l.e === "lost" ? l.by?.id : undefined, bad: true });
   });
-  const ends = out.findIndex((e) => e.bad);
-  const all: Event[] = s.orders.flatMap((r) => (r.cmd && r.units.includes(id) ? [{ tick: r.tick, text: orderText(s, r), row: r }] : []));
-  // an order is given after the step of its tick, so it stands after what happened in that step
-  const list = [...out.slice(0, ends < 0 ? undefined : ends).map((e) => ({ e: e as Event, k: 0 })), ...all.map((e) => ({ e, k: 1 }))].sort((a, b) => a.e.tick - b.e.tick || a.k - b.k).map((x) => x.e);
-  return ends < 0 ? list : [...list, ...out.slice(ends)];
+  for (const r of s.orders) if (r.cmd && r.units.includes(id)) out.push({ at: r.line, tick: r.tick, text: orderText(s, r), row: r });
+  return out.sort((a, b) => a.tick - b.tick || a.at - b.at); // within a tick as the log has it: an order is given after the step, so it stands after what happened in that
 }
 /** "the blast of Jarl #1", "Huskarl #45 of Ember" */
 export function lostTo(s: Story, { by, blast }: Pick<NonNullable<Life["gone"]>, "by" | "blast" | "how">, own?: number): string {
