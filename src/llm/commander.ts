@@ -10,6 +10,9 @@ const count = <T,>(xs: T[], key: (x: T) => string) => { const m = new Map<string
 const list = (m: Map<string, number>) => [...m].map(([k, n]) => `${n} ${k}`).join(", ");
 const label = (o: LlmOrder) => [o.do, o.count, o.type, o.what, o.who && `by ${o.who}`, o.where && `at ${o.where}`].filter(Boolean).join(" ");
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+/** A list of extractors, each named as in the report. A text that is not all of this form is refused whole. */
+const TYPE = "(mex|mex_2|extractors?)\\b", NAME = "(#?\\d+|m\\d+|[a-ln-p](1[0-6]|[1-9]))\\b", STATE = "(with mex_2 on order|(becoming mex_2|under construction) \\d+%)";
+const NAMED = `(${TYPE}\\s*)?${NAME}(\\s*\\b${TYPE}(?!\\s*${NAME})(\\s+${STATE})?)?`, NAMES = new RegExp(`^${NAMED}(([\\s,&+;/]|\\band\\b)+${NAMED})*$`, "i");
 
 /**
  * One side played by a language model. Turns the match into a text report,
@@ -151,19 +154,21 @@ export class LlmCommander {
 
   /** The extractors an upgrade is for, each as it was named. One that is not there has a reason instead of an id. None at all when no name was given. */
   private extractors(o: LlmOrder): "all" | { name: string; id?: number; why?: string }[] {
-    const { sim } = this, who = o.who?.trim(), text = who || (o.where?.trim() ?? ""), no = "no extractor of yours has that name";
-    if (!text || (!who && /^home$/i.test(text))) return [];
-    // "m 5" is m5, not id 5
-    const words = text.replace(/\b([a-p])\s+(?=\d)/gi, "$1").replace(/#\s*/g, " #").replace(/\.(?!\d)/g, "").split(/[\s,;&+/()[\]]+/).filter(Boolean);
-    const names = words.filter((w) => !/^(all|extractors?|mex|mex_2|and|on|at)$/i.test(w)), all = words.some((w) => /^all$/i.test(w));
-    if (!names.length) return all || words.some((w) => /^extractors$/i.test(w)) ? "all" : [{ name: text, why: no }];
-    if (all) throw new Error('give "all" or names, not both');
-    return names.map((name) => {
-      const spot = spotCalled(sim, name), there = spot && this.mine().find((u) => wasOnce(u.def, "mex") && sim.spotAt(u.x, u.z) === spot);
-      if (spot) return there ? { name, id: there.id } : { name, why: "you have no extractor there" };
-      if (sectorCenter(name)) return { name, why: `that is a sector, metal spots are m1 to m${sim.map.spots.length}` };
-      return /^#\d+$/.test(name) || (/^\d+$/.test(name) && (who || names.length === 1)) ? { name, id: Number(name.replace("#", "")) } : { name, why: no }; // two bare numbers in "where" are a place
-    });
+    const { sim } = this, who = o.who?.trim() ?? "", where = o.where?.trim().replace(/^home$/i, "") ?? "";
+    const read = (text: string, numbers: number) => {
+      if (/^(all|(all\s+)?extractors|all\s+mex)$/i.test(text)) return "all";
+      const names = NAMES.test(text) ? text.match(/#\d+|\b[a-p]?\d+\b(?!%)/gi)! : [];
+      if (!names.length || names.filter((n) => /^\d/.test(n)).length > (/mex|extractor/i.test(text) ? 0 : numbers)) throw new Error(`cannot read "${text}": write ids and metal spots, like "#5, m17", or "all"`);
+      return names.map((name) => {
+        const spot = spotCalled(sim, name), there = spot && this.mine().find((u) => wasOnce(u.def, "mex") && sim.spotAt(u.x, u.z) === spot);
+        const why = spot ? "you have no extractor there" : sectorCenter(name) ? `that is a sector, metal spots are m1 to m${sim.map.spots.length}` : /^m/i.test(name) ? "no extractor of yours has that name" : undefined;
+        return why && !there ? { name, why } : { name, id: there?.id ?? Number(name.replace("#", "")) };
+      });
+    };
+    const named = who ? read(who, Infinity) : [], there = where && named !== "all" ? read(where, 1) : []; // two bare numbers in "where" are a place
+    if (!who) return there;
+    if (where && (named === "all" || there === "all" || there.some((x) => !named.some((y) => (x.id ?? x.name) === (y.id ?? y.name))))) throw new Error('"who" and "where" do not agree: name the spots in "who" instead, like "#5, m17"');
+    return named;
   }
 
   private one(o: LlmOrder): string | null {

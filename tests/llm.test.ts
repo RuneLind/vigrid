@@ -171,8 +171,8 @@ describe("orders", () => {
     test("a metal spot names the extractor on it, also several, and mixed with ids", () => {
       const { say, set, id, all } = field();
       for (const [more, has] of [
-        [{ who: "m5" }, "0001"], [{ who: "m 5" }, "0001"], [{ who: "m5,m2" }, "0101"], [{ who: ["m5", "m2"] }, "0101"], [{ who: `${id(2)}, m5` }, "0011"], [{ who: `m3 ${id(2)} mex` }, "0010"], [{ who: "extractors m2 and m5" }, "0101"],
-        [{ who: String(all[1]!.id) }, "0100"], [{ who: `mex${id(1)}.` }, "0100"], [{ where: "m5" }, "0001"], [{ who: " ", where: "m3, m5" }, "0011"], [{ where: id(2) }, "0010"], [{ who: "m2", where: "m5" }, "0100"],
+        [{ who: "m5" }, "0001"], [{ who: "m5,m2" }, "0101"], [{ who: ["m5", "m2"] }, "0101"], [{ who: `${id(2)}, m5` }, "0011"], [{ who: `m3 ${id(2)} mex` }, "0010"], [{ who: "extractors m2 and m5" }, "0101"],
+        [{ who: String(all[1]!.id) }, "0100"], [{ who: `mex${id(1)}` }, "0100"], [{ where: "m5" }, "0001"], [{ who: " ", where: "m3, m5" }, "0011"], [{ where: id(2) }, "0010"], [{ who: "m5", where: id(3) }, "0001"],
       ] as const) {
         set("0000"); expect([more, ...say("produce", more)]).toEqual([more, 1, has]);
         set("1111"); expect([more, ...say("cancel", more)]).toEqual([more, 1, [...has].map((x) => 1 - +x).join("")]);
@@ -201,12 +201,93 @@ describe("orders", () => {
       }
       const no = "no extractor of yours has that name", sector = "that is a sector, metal spots are m1 to m20";
       for (const o of ["produce", "cancel"] as const) for (const [more, why] of [
-        [{ who: "army" }, `refused by army: ${no}`], [{ who: "mex" }, `refused by mex: ${no}`], [{ who: "m1-4" }, `refused by m1-4: ${no}`], [{ who: "m99" }, `refused by m99: ${no}`], [{ who: "M5" }, `refused by M5: ${sector}`], [{ where: "F7" }, `refused by F7: ${sector}`],
-        [{ where: `${all[0]!.id},${all[1]!.id}` }, `refused by ${all[0]!.id}, ${all[1]!.id}: ${no}`], // a place, not two ids
-        [{ who: "all but m3" }, 'give "all" or names, not both'],
+        [{ who: "m99" }, `refused by m99: ${no}`], [{ who: "M5" }, `refused by M5: ${sector}`], [{ where: "F7" }, `refused by F7: ${sector}`],
       ] as const) { const has = o === "cancel" ? "1111" : "0000"; set(has); expect([more, ...say(o, more)]).toEqual([more, 0, has, why]); }
       set("0000"); expect(say("cancel", { who: "all" })).toEqual([0, "0000", "no finished mex has mex_2 on order"]);
       all[0]!.progress = 0.5; expect(say("produce", { who: "all" })).toEqual([1, "0111"]);
+    });
+
+    const unread = (text: string) => `cannot read "${text}": write ids and metal spots, like "#5, m17", or "all"`, apart = '"who" and "where" do not agree: name the spots in "who" instead, like "#5, m17"';
+
+    test("all of them with a place beside it upgrades nothing", () => {
+      const { say, set } = field();
+      for (const o of ["produce", "cancel"] as const) for (const who of ["extractors", "all"]) { const has = o === "cancel" ? "1111" : "0000"; set(has); expect([who, ...say(o, { who, where: "m5" })]).toEqual([who, 0, has, apart]); }
+    });
+
+    test("an exception upgrades nothing", () => {
+      const { say, set } = field();
+      for (const o of ["produce", "cancel"] as const) for (const who of ["extractors except m3", "extractors but not m3", "mex except m3"]) { const has = o === "cancel" ? "1111" : "0000"; set(has); expect([who, ...say(o, { who })]).toEqual([who, 0, has, unread(who)]); }
+    });
+
+    test("a number of extractors is no id", () => {
+      const { say, set, all } = field(), n = all[1]!.id;
+      for (const o of ["produce", "cancel"] as const) for (const who of [`${n} extractors`, `${n} mex`, `extractor ${n}`, `m3 mex, ${n}`]) { const has = o === "cancel" ? "1111" : "0000"; set(has); expect([who, ...say(o, { who })]).toEqual([who, 0, has, unread(who)]); }
+    });
+
+    test("every kind of name, in pairs, with every separator and with a type word before or after", () => {
+      const { c, all, theirs, set, id } = field(); all[0]!.progress = 0.5;
+      const kinds: [text: string, is: number | string][] = [
+        ["m5", 3], [id(3), 3], [String(all[3]!.id), 3], ["m2", 1], [id(2), 2], [String(all[2]!.id), 2], ["m1", "still being built"], ["m4", "you have no extractor there"], ["M17", "you have no extractor there"], ["m9", "you have no extractor there"],
+        ["m99", "no extractor of yours has that name"], ["#999", "not your factory"], [`#${theirs.id}`, "not your factory"], ["F7", "that is a sector, metal spots are m1 to m20"], ["M5", "that is a sector, metal spots are m1 to m20"],
+      ];
+      const words: ((a: string, b: string, sep: string) => string)[] = [(a, b, x) => a + x + b, ...["mex", "Extractors"].flatMap((w) => [(a: string, b: string, x: string) => `${w} ${a}${x}${b}`, (a: string, b: string, x: string) => `${a}${x}${b} ${w}`, (a: string, b: string, x: string) => `${a} ${w}${x}${b}`, (a: string, b: string, x: string) => `${a}${x}${w} ${b}`]), (a, b, x) => `mex_2 ${a}${x}extractor ${b}`, (a, b, x) => `${a} mex_2${x}${b} extractor`];
+      const bare = (t: string) => +/^\d/.test(t); let taken = 0, whole = 0;
+      for (const field of ["who", "where"] as const) for (const [a, isA] of kinds) for (const [b, isB] of kinds) for (const sep of [",", ", ", " ", " and ", ", and ", " AND ", "&", " + ", ";", "/"]) for (const [i, put] of words.entries()) {
+        const text = put(a, b, sep), o = (a.length + i) % 2 ? "produce" : "cancel", off = +(o === "cancel"), numbers = bare(a) + bare(b);
+        const read = i ? !numbers : field === "who" || numbers < 2, takes = (k: number) => read && (isA === k || isB === k);
+        set(off ? "1111" : "0000"); c.report(); c.execute({ plan: "", orders: [{ do: o, what: "mex_2", [field]: text }] });
+        const failed = c.report().split("\n").find((l) => l.startsWith("ORDERS THAT FAILED")) ?? "", has = all.map((u) => u.queue.length).join(""), want = all.map((_, k) => +takes(k) ^ off).join("");
+        const says = !read ? failed.includes(unread(text)) : ([[a, isA], [b, isB]] as const).every(([t, is]) => typeof is === "number" || (failed.includes(t) && failed.includes(is))) && !!failed === (typeof isA === "string" || typeof isB === "string");
+        if (has !== want || !says) expect([field, o, text, has, failed]).toEqual([field, o, text, want, ""]);
+        if (read) taken++; else whole++;
+      }
+      expect([taken, whole]).toEqual([2 * 10 * 15 * 15 + 10 * 2 * 10 * 13 * 13 - 10 * 4, 2 * 10 * 10 * (15 * 15 - 13 * 13) + 10 * 4]);
+    });
+
+    test("who beside where, each empty, home, all, a list or neither", () => {
+      const { say, set, id, near, has } = field(), one = has(near[0]!), all = "1111", no = "0000", xy = "840,1200";
+      const wheres = [undefined, " ", "home", "all", "m5", id(3), `${id(3)} and m2`, "m3", "m4", "F7", xy, "foo"];
+      for (const [who, ...row] of [
+        [undefined, one, one, one, all, "0001", "0001", "0101", "0010", no, no, no, no],
+        ["", one, one, one, all, "0001", "0001", "0101", "0010", no, no, no, no],
+        ["home", ...wheres.map(() => no)],
+        ["all", all, all, all, ...Array(9).fill(no)], ["Extractors", all, all, all, ...Array(9).fill(no)],
+        ["m5", "0001", "0001", "0001", no, "0001", "0001", no, no, no, no, no, no],
+        [`m2, ${id(3)}`, "0101", "0101", "0101", no, "0101", "0101", "0101", no, no, no, no, no],
+        ["m4", ...wheres.map(() => no)], ["foo", ...wheres.map(() => no)],
+      ] as (string | undefined)[][]) wheres.forEach((where, i) => {
+        set(no); const [n, got, ...failed] = say("produce", { who, where });
+        expect([who, where, got, n, failed.length]).toEqual([who, where, row[i], +(row[i] !== no), +(row[i] === no)]);
+      });
+      expect(say("produce", { who: "m2", where: "m5" })).toEqual([0, no, apart]); expect(say("produce", { who: "m2", where: "all" })).toEqual([0, no, apart]); expect(say("produce", { who: "m4", where: "m4" })).toEqual([0, no, "refused by m4: you have no extractor there"]);
+    });
+
+    test("anything else upgrades nothing, and the next report says so", () => {
+      const { c, all, say, set, id } = field(), [x, y] = [all[0]!.id, all[1]!.id];
+      for (const text of [
+        "all but m3", "all except m3", "all, not m3", "not m3", "every mex but m3", "m1-m5", "m1-5", "m1 to m5", "m1..m3", `${id(0)}-${id(2)}`, "two extractors", "both", "m3 or m5", "the nearest", "army", "idle", "none", "none m3", "*", "?", "mex", "mex_2", "extractor", "all m3", "all all", "all mex m3",
+        "m3 m99 foo", "m3 foo", "foo m3", "m3,", ",m3", "m3 and", "m3m5", "m3 mex mex", "mex, m3", "m 3", "m3.", `# ${x}`, `${id(0)}${id(1)}`, `-${x}`, "-1", `${x}.5`, `(${x}, ${y})`, "840.5, 1200", "[m3]", '["m3"]', "m3 first", "m3 at F7", "F-7", "home m3", "enemy base", "m3 mex with land_factory_2 on order", "m3 45%",
+      ]) for (const o of ["produce", "cancel"] as const) for (const field of ["who", "where"] as const) {
+        const has = o === "cancel" ? "1111" : "0000"; set(has); expect([text, ...say(o, { [field]: text, count: 2 })]).toEqual([text, 0, has, unread(text)]);
+        expect(c.report()).toContain(unread(text));
+      }
+    });
+
+    test("a long text is read at once", () => {
+      const { say } = field();
+      for (const one of ["m3 ", "m3 mex ", "mex m3 and ", "m3 mex, ", "m3 mex becoming mex_2 45%, "]) {
+        const list = one.repeat(300), t = performance.now(), bad = say("produce", { who: `${list}!` })[1]; expect([one, bad, performance.now() - t < 500]).toEqual([one, "0000", true]);
+        expect([one, say("produce", { who: `${list} m3` })[1], say("cancel", { who: "m3" })[1]]).toEqual([one, "0010", "0000"]);
+      }
+    });
+
+    test("the line in the report is itself such a list", () => {
+      const { c, all, say, set } = field(), line = () => c.report().split("\n").find((l) => l.startsWith("EXTRACTORS"))!;
+      expect(say("produce", { who: line() })).toEqual([1, "1111"]);
+      set("0110"); all[0]!.progress = 0.3; all[1]!.queue = []; all[1]!.making = { def: "mex_2", progress: 0.45 };
+      const who = line(); expect(who).toMatch(/under construction 30%.*becoming mex_2 45%.*with mex_2 on order/);
+      expect(say("cancel", { who })).toEqual([1, "0000", expect.stringContaining("still being built")]);
+      set("0010"); all[0]!.progress = 1; expect(say("cancel", { who: `m3 ${"#" + all[2]!.id} mex with mex_2 on order` })).toEqual([1, "0000"]);
     });
 
     test("without a name the count is how many take it, nearest home first", () => {
