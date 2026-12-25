@@ -1,4 +1,4 @@
-import { CELL, COLS, DEFS, OVERCHARGE, TICK, UNIT_CAP, WORLD, WRECK_SHARE, offers, wasOnce, oneOf, worth, type DefId, type UnitDef, type WeaponKind } from "./defs.ts";
+import { CELL, DEFS, OVERCHARGE, TICK, UNIT_CAP, WRECK_SHARE, offers, wasOnce, oneOf, worth, type DefId, type SizeName, type UnitDef, type WeaponKind } from "./defs.ts";
 import { generateMap, heightAt, SEA, type GameMap, type MetalSpot } from "./map.ts";
 import { Nav } from "./nav.ts";
 import { Rng } from "./rng.ts";
@@ -110,9 +110,9 @@ export const REACH = {
   guard: (r: number) => r + 48,
 };
 /** A place straight away from something, for whoever stands too near to it. */
-export function backOff(p: { x: number; z: number }, v: { x: number; z: number }): { x: number; z: number } {
+export function backOff(p: { x: number; z: number }, v: { x: number; z: number }, world: number): { x: number; z: number } {
   const a = Math.atan2(p.x - v.x, p.z - v.z);
-  return { x: clampW(p.x + Math.sin(a) * 60), z: clampW(p.z + Math.cos(a) * 60) };
+  return { x: clampW(p.x + Math.sin(a) * 60, world), z: clampW(p.z + Math.cos(a) * 60, world) };
 }
 /** Distance to a unit counts from its body, not its centre. */
 export const gap = (u: { x: number; z: number }, v: Unit) => dist(u.x - v.x, u.z - v.z) - v.def.radius * 0.7;
@@ -123,7 +123,8 @@ const KEEP_BOMB = 2;
 
 /** Orders a unit can hold. */
 export const MAX_ORDERS = 40;
-const GRID = 64, GW = WORLD / GRID;
+/** Side of the squares in which it looks for the units near a place. */
+const GRID = 64;
 
 export class Sim {
   readonly map: GameMap;
@@ -142,27 +143,34 @@ export class Sim {
   /** Is told what happens, to write it down. It must change nothing here. */
   watch: ((h: Happening) => void) | null = null;
   private nextId = 1;
-  private head = new Int32Array(GW * GW);
+  /** from the size of the map: its edge, the cells along it, and the squares of `GRID` */
+  private world: number;
+  private cols: number;
+  private gw: number;
+  private head: Int32Array;
   private next = new Int32Array(1024);
   private spotTaken = new Map<string, number>();
   /** the one that stands in each ring of units that follow each other */
   private anchors = new Set<Unit>();
 
-  constructor(readonly seed: number, players: { name: string; incomeMul?: number }[]) {
-    this.map = generateMap(seed);
+  constructor(readonly seed: number, players: { name: string; incomeMul?: number }[], size: SizeName = "normal") {
+    this.map = generateMap(seed, size);
+    const { world, cols } = this.map.size;
+    this.world = world; this.cols = cols; this.gw = world / GRID;
+    this.head = new Int32Array(this.gw ** 2);
     this.nav = new Nav(this.map.blocked);
     this.rng = new Rng(seed ^ 0x5bd1e995);
     players.forEach((p, i) => {
       this.players.push({
         id: i, name: p.name, alive: true, incomeMul: p.incomeMul ?? 1,
         metal: 900, energy: 1000, capM: 1000, capE: 1000, incM: 0, incE: 0, useM: 0, useE: 0, eff: 1, wreckM: 0,
-        visible: new Uint8Array(COLS * COLS), radar: new Uint8Array(COLS * COLS), explored: new Uint8Array(COLS * COLS),
+        visible: new Uint8Array(cols * cols), radar: new Uint8Array(cols * cols), explored: new Uint8Array(cols * cols),
         ghosts: new Map(), news: [], count: 0,
         stats: { built: 0, lost: 0, killed: 0, metalMade: 0, metalKilled: 0 },
       });
       const s = this.map.starts[i]!;
       const u = this.spawn("commander", i, s.x, s.z, 1);
-      u.heading = u.pheading = u.turret = u.pturret = Math.atan2(WORLD / 2 - s.x, WORLD / 2 - s.z);
+      u.heading = u.pheading = u.turret = u.pturret = Math.atan2(world / 2 - s.x, world / 2 - s.z);
     });
     this.updateFog();
   }
@@ -175,21 +183,22 @@ export class Sim {
   // ---------------------------------------------------------------- visibility
 
   sees(player: number, u: { owner: number; x: number; z: number }): boolean {
-    return u.owner === player || this.players[player]!.visible[Nav.cell(u.x, u.z)] === 1;
+    return u.owner === player || this.players[player]!.visible[this.nav.cell(u.x, u.z)] === 1;
   }
   detects(player: number, u: { owner: number; x: number; z: number }): boolean {
-    return this.sees(player, u) || this.players[player]!.radar[Nav.cell(u.x, u.z)] === 1;
+    return this.sees(player, u) || this.players[player]!.radar[this.nav.cell(u.x, u.z)] === 1;
   }
 
   private updateFog(): void {
+    const { cols } = this;
     for (const p of this.players) { p.visible.fill(0); p.radar.fill(0); }
     const stamp = (g: Uint8Array, x: number, z: number, r: number) => {
       const rc = r / CELL, cx = x / CELL - 0.5, cz = z / CELL - 0.5;
-      const r0 = Math.max(0, Math.ceil(cz - rc)), r1 = Math.min(COLS - 1, Math.floor(cz + rc));
+      const r0 = Math.max(0, Math.ceil(cz - rc)), r1 = Math.min(cols - 1, Math.floor(cz + rc));
       for (let row = r0; row <= r1; row++) {
         const w = Math.sqrt(Math.max(0, rc * rc - (row - cz) ** 2));
-        const a = Math.max(0, Math.ceil(cx - w)), b = Math.min(COLS - 1, Math.floor(cx + w));
-        if (b >= a) g.fill(1, row * COLS + a, row * COLS + b + 1);
+        const a = Math.max(0, Math.ceil(cx - w)), b = Math.min(cols - 1, Math.floor(cx + w));
+        if (b >= a) g.fill(1, row * cols + a, row * cols + b + 1);
       }
     };
     for (const u of this.units) {
@@ -206,7 +215,7 @@ export class Sim {
           this.watch?.({ e: "saw", player: p.id, g, was: p.ghosts.get(u.id)?.def });
           p.ghosts.set(u.id, g);
         }
-      for (const g of p.ghosts.values()) if (p.visible[Nav.cell(g.x, g.z)] && !this.get(g.id)) { p.ghosts.delete(g.id); this.watch?.({ e: "foundGone", player: p.id, g }); }
+      for (const g of p.ghosts.values()) if (p.visible[this.nav.cell(g.x, g.z)] && !this.get(g.id)) { p.ghosts.delete(g.id); this.watch?.({ e: "foundGone", player: p.id, g }); }
     }
     this.fogVersion++;
   }
@@ -235,10 +244,10 @@ export class Sim {
   }
 
   private footprint(def: DefId, x: number, z: number, margin = 0): number[] | null {
-    const s = DEFS[def].size, c0 = Math.round(x / CELL - s / 2) - margin, r0 = Math.round(z / CELL - s / 2) - margin, n = s + margin * 2;
-    if (c0 < 1 || r0 < 1 || c0 + n > COLS - 1 || r0 + n > COLS - 1) return null;
+    const { cols } = this, s = DEFS[def].size, c0 = Math.round(x / CELL - s / 2) - margin, r0 = Math.round(z / CELL - s / 2) - margin, n = s + margin * 2;
+    if (c0 < 1 || r0 < 1 || c0 + n > cols - 1 || r0 + n > cols - 1) return null;
     const out: number[] = [];
-    for (let r = r0; r < r0 + n; r++) for (let c = c0; c < c0 + n; c++) out.push(r * COLS + c);
+    for (let r = r0; r < r0 + n; r++) for (let c = c0; c < c0 + n; c++) out.push(r * cols + c);
     return out;
   }
 
@@ -401,7 +410,7 @@ export class Sim {
         return bs.map((u) => give(u, { ...o }));
       }
       default: {
-        const x = clampW(o.x), z = clampW(o.z), at = slots ?? this.formation(us, x, z);
+        const x = clampW(o.x, this.world), z = clampW(o.z, this.world), at = slots ?? this.formation(us, x, z);
         return us.map((u, i) => {
           const s = at[i] ?? { x, z };
           if (o.t !== "patrol") return give(u, { t: o.t, x: s.x, z: s.z, fx: slots ? s.x : x, fz: slots ? s.z : z });
@@ -436,10 +445,10 @@ export class Sim {
       const line = order.slice(row * cols, (row + 1) * cols).sort((a, b) => side(us[a]!) - side(us[b]!));
       line.forEach((i, k) => {
         const s = (k - (line.length - 1) / 2) * gapW, d = ((rows - 1) / 2 - row) * gapW;
-        let px = clampW(x + dz * s + dx * d), pz = clampW(z - dx * s + dz * d);
+        let px = clampW(x + dz * s + dx * d, this.world), pz = clampW(z - dx * s + dz * d, this.world);
         if (us[i]!.def.cls === "ground" && this.nav.blockedAt(px, pz)) {
           const f = this.nav.nearestFree(px, pz);
-          if (f >= 0) ({ x: px, z: pz } = Nav.center(f));
+          if (f >= 0) ({ x: px, z: pz } = this.nav.center(f));
         }
         out[i] = { x: px, z: pz };
       });
@@ -486,7 +495,7 @@ export class Sim {
     this.head.fill(-1);
     for (let i = 0; i < this.units.length; i++) {
       const u = this.units[i]!;
-      const g = gridCell(u.x, u.z);
+      const g = gridCell(u.x, u.z, this.gw);
       this.next[i] = this.head[g]!;
       this.head[g] = i;
     }
@@ -494,11 +503,11 @@ export class Sim {
 
   /** Visit live units whose grid cell touches the circle. Callers still check distance. */
   near(x: number, z: number, r: number, f: (u: Unit) => void): void {
-    const c0 = Math.max(0, Math.floor((x - r) / GRID)), c1 = Math.min(GW - 1, Math.floor((x + r) / GRID));
-    const r0 = Math.max(0, Math.floor((z - r) / GRID)), r1 = Math.min(GW - 1, Math.floor((z + r) / GRID));
+    const { gw } = this, c0 = Math.max(0, Math.floor((x - r) / GRID)), c1 = Math.min(gw - 1, Math.floor((x + r) / GRID));
+    const r0 = Math.max(0, Math.floor((z - r) / GRID)), r1 = Math.min(gw - 1, Math.floor((z + r) / GRID));
     for (let row = r0; row <= r1; row++)
       for (let c = c0; c <= c1; c++)
-        for (let i = this.head[row * GW + c]!; i >= 0; i = this.next[i]!) {
+        for (let i = this.head[row * gw + c]!; i >= 0; i = this.next[i]!) {
           const u = this.units[i];
           if (u && !u.dead) f(u);
         }
@@ -594,12 +603,12 @@ export class Sim {
       this.watch?.({ e: "upgraded", u: f, was });
       return this.finishBuilding(f);
     }
-    const to = f.rally ?? { x: WORLD / 2, z: WORLD / 2 };
+    const to = f.rally ?? { x: this.world / 2, z: this.world / 2 };
     const a = Math.atan2(to.x - f.x, to.z - f.z), r = (f.def.size * CELL) / 2 + def.radius + 8;
     let x = f.x + Math.sin(a) * r, z = f.z + Math.cos(a) * r;
     if (def.cls === "ground") {
       const c = this.nav.nearestFree(x, z);
-      if (c >= 0 && this.nav.blockedAt(x, z)) ({ x, z } = Nav.center(c));
+      if (c >= 0 && this.nav.blockedAt(x, z)) ({ x, z } = this.nav.center(c));
     } else { x = f.x; z = f.z; }
     const u = this.spawn(def.id, f.owner, x, z, 1);
     u.heading = u.pheading = u.turret = u.pturret = a;
@@ -608,7 +617,7 @@ export class Sim {
     this.fx.push({ k: "done", owner: p.id, x, z, def: def.id });
     if (f.rally) u.orders.push({ t: "move", x: f.rally.x + this.rng.range(-26, 26), z: f.rally.z + this.rng.range(-26, 26), fx: f.rally.x, fz: f.rally.z });
     else u.orders.push({ t: "move", x: f.x + Math.sin(a) * (r + 40), z: f.z + Math.cos(a) * (r + 40) });
-    u.orders = u.orders.map((o) => ("x" in o ? { ...o, x: clampW(o.x), z: clampW(o.z) } : o));
+    u.orders = u.orders.map((o) => ("x" in o ? { ...o, x: clampW(o.x, this.world), z: clampW(o.z, this.world) } : o));
   }
 
   // ------------------------------------------------------------------- orders
@@ -710,7 +719,7 @@ export class Sim {
         if (!w) {
           // keep going through the wreck field
           let best: Wreck | undefined, bd = 150;
-          for (const k of this.wrecks.values()) { const d = dist(k.x - u.x, k.z - u.z); if (d < bd && this.players[u.owner]!.explored[Nav.cell(k.x, k.z)]) { bd = d; best = k; } }
+          for (const k of this.wrecks.values()) { const d = dist(k.x - u.x, k.z - u.z); if (d < bd && this.players[u.owner]!.explored[this.nav.cell(k.x, k.z)]) { bd = d; best = k; } }
           if (!best) return this.done(u);
           u.orders[0] = { t: "reclaim", target: best.id };
           return;
@@ -775,7 +784,7 @@ export class Sim {
     if (u.def.cls === "air") return this.go(u, v.x, v.z, 0);
     if (dist(u.x - v.x, u.z - v.z) > REACH.attack(u, v.def.radius)) this.go(u, v.x, v.z, w.range * 0.85 + v.def.radius * 0.7);
     else if (dist(u.x - v.x, u.z - v.z) < REACH.tooNear(u)) {
-      const to = backOff(u, v);
+      const to = backOff(u, v, this.world);
       this.go(u, to.x, to.z, 4);
     } else u.hasGoal = false;
   }
@@ -1053,7 +1062,7 @@ export class Sim {
     if (nav.blockedAt(u.x, u.z)) {
       // a building went up on top of us: walk out
       const c = nav.nearestFree(u.x, u.z);
-      if (c >= 0) { const p = Nav.center(c), d = dist(p.x - u.x, p.z - u.z) || 1, s = Math.min(d, 60 * TICK); u.x += ((p.x - u.x) / d) * s; u.z += ((p.z - u.z) / d) * s; }
+      if (c >= 0) { const p = this.nav.center(c), d = dist(p.x - u.x, p.z - u.z) || 1, s = Math.min(d, 60 * TICK); u.x += ((p.x - u.x) / d) * s; u.z += ((p.z - u.z) / d) * s; }
     }
     u.y = this.height(u.x, u.z);
   }
@@ -1064,7 +1073,7 @@ export class Sim {
     u.hasWay = true;
     u.way = 0;
     if (d < 300 && nav.clear(u.x, u.z, u.gx, u.gz)) { u.wx = u.gx; u.wz = u.gz; return; }
-    let goal = Nav.cell(u.fx, u.fz);
+    let goal = this.nav.cell(u.fx, u.fz);
     if (nav.blocked(goal)) goal = nav.nearestFree(u.fx, u.fz);
     const w = goal >= 0 ? nav.waypoint(nav.field(goal), u.x, u.z) : null;
     const ahead = w ? dist(w.x - u.x, w.z - u.z) : 0;
@@ -1078,7 +1087,7 @@ export class Sim {
 
   /** Move with wall sliding. */
   private shift(u: Unit, nx: number, nz: number): void {
-    nx = clampW(nx); nz = clampW(nz);
+    nx = clampW(nx, this.world); nz = clampW(nz, this.world);
     const nav = this.nav;
     if (!nav.blockedAt(nx, nz) || nav.blockedAt(u.x, u.z)) { u.x = nx; u.z = nz; }
     else if (!nav.blockedAt(nx, u.z)) { u.x = nx; u.speed *= 0.9; }
@@ -1100,11 +1109,11 @@ export class Sim {
       const d = dist(u.ax - u.x, u.az - u.z);
       want = d > 75 ? Math.atan2(u.ax - u.x, u.az - u.z) : u.heading + 1;
     }
-    if (u.x < 30 || u.z < 30 || u.x > WORLD - 30 || u.z > WORLD - 30) { want = Math.atan2(WORLD / 2 - u.x, WORLD / 2 - u.z); u.pass = 0; }
+    if (u.x < 30 || u.z < 30 || u.x > this.world - 30 || u.z > this.world - 30) { want = Math.atan2(this.world / 2 - u.x, this.world / 2 - u.z); u.pass = 0; }
     if (want !== null) u.heading = turnTo(u.heading, want, u.def.turn * TICK);
     u.speed += Math.max(-60 * TICK, Math.min(90 * TICK, top - u.speed));
-    u.x = clampW(u.x + Math.sin(u.heading) * u.speed * TICK);
-    u.z = clampW(u.z + Math.cos(u.heading) * u.speed * TICK);
+    u.x = clampW(u.x + Math.sin(u.heading) * u.speed * TICK, this.world);
+    u.z = clampW(u.z + Math.cos(u.heading) * u.speed * TICK, this.world);
     const alt = this.height(u.x, u.z) + (u.def.weapon?.kind === "bomb" ? 62 : 74);
     u.y += Math.max(-35 * TICK, Math.min(35 * TICK, alt - u.y));
   }
@@ -1127,7 +1136,7 @@ export class Sim {
       });
       if (!dx && !dz) continue;
       const L = dist(dx, dz), cap = (air ? 25 : 45) * TICK, k = L > cap ? cap / L : 1;
-      const nx = clampW(u.x + dx * k), nz = clampW(u.z + dz * k);
+      const nx = clampW(u.x + dx * k, this.world), nz = clampW(u.z + dz * k, this.world);
       if (air || !this.nav.blockedAt(nx, nz)) { u.x = nx; u.z = nz; }
       if (!u.orders.length && !u.hasGoal && !air) { u.ax = u.x; u.az = u.z; }
     }
@@ -1150,6 +1159,6 @@ export function canHit(u: Unit, v: Unit): boolean {
   const h = u.def.weapon?.hits;
   return h === "both" || (h === "air") === (v.def.cls === "air");
 }
-const clampW = (v: number) => Math.min(WORLD - 18, Math.max(18, v));
-const gridCell = (x: number, z: number) =>
-  Math.min(GW - 1, Math.max(0, Math.floor(z / GRID))) * GW + Math.min(GW - 1, Math.max(0, Math.floor(x / GRID)));
+const clampW = (v: number, world: number) => Math.min(world - 18, Math.max(18, v));
+const gridCell = (x: number, z: number, gw: number) =>
+  Math.min(gw - 1, Math.max(0, Math.floor(z / GRID))) * gw + Math.min(gw - 1, Math.max(0, Math.floor(x / GRID)));

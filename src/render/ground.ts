@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { sectorSide } from "../llm/places.ts";
 import { CLIFF, LITTER, MEADOW, SAND, SCREE, SLAB, SOIL, SPREAD, TURF } from "./earth.ts";
 import { SHAPE, type Relief } from "./relief.ts";
 import { LAND } from "./soil.ts";
@@ -13,13 +14,13 @@ const EARTH = "vec3(.150, .116, .078)", STONE = "vec3(.168, .158, .146)", BEACH 
  * is under it first where that is low and itself stands high, so that stones lie in the grass and blades hang over the edge.
  */
 export function ground(relief: Relief): THREE.Material {
-  const m = new THREE.MeshLambertMaterial();
+  const m = new THREE.MeshLambertMaterial(), { size } = relief, side = sectorSide(size).toFixed(1);
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, shared, { uShape: relief.uShape, uForm: { value: relief.form.texture } });
-    s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\nvarying vec3 vW; ${SHAPE}`).replace("#include <beginnormal_vertex>", "vec3 objectNormal = vec3(0., 1., 0.);").replace("#include <begin_vertex>", "vec3 transformed = vW = landAt(position);");
+    s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\nvarying vec3 vW; ${SHAPE(size)}`).replace("#include <beginnormal_vertex>", "vec3 objectNormal = vec3(0., 1., 0.);").replace("#include <begin_vertex>", "vec3 transformed = vW = landAt(position);");
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", /* glsl */ `#include <common>
-        varying vec3 vW; varying vec2 vMap; uniform sampler2D uForm, uMarks, uSoil; uniform sampler2DArray uTops, uBumps; ${LAND}${FOG}
+        varying vec3 vW; varying vec2 vMap; uniform sampler2D uForm, uMarks, uSoil; uniform sampler2DArray uTops, uBumps; ${LAND(size)}${FOG(size)}
         vec3 facing; float open, shine, shadow, near;
         // what has been laid so far: its colour, how high it stands, how it slopes and how open it lies
         vec3 topC = vec3(0.), topT = vec3(0.); float topH = -1., topO = 1.;
@@ -75,7 +76,7 @@ export function ground(relief: Relief): THREE.Material {
           vec4 crowns = texture2D(uSoil, p/71.); float wood = smoothstep(.35, .75, part.a + (crowns.r - .5)*.7)*dry;
           c = mix(c, vec3(.030, .050, .020)*(.45 + 1.1*crowns.r), wood*uStrat*.85);
           c = mix(c, chart, uStrat*mix(.42, .20, wood)); c *= mix(1., .74, (1.-smoothstep(.0,1.3,cl))*dry*uStrat);
-          vec2 gw = abs(fract(p/128.-.5)-.5) / max(vec2(1e-4), fwidth(p/128.));
+          vec2 gw = abs(fract(p/${side}-.5)-.5) / max(vec2(1e-4), fwidth(p/${side}));
           c += vec3(.10,.13,.14) * (1.-min(1., min(gw.x,gw.y))) * uStrat * .32;
         }
         diffuseColor.rgb = c;`)
@@ -85,5 +86,6 @@ export function ground(relief: Relief): THREE.Material {
       .replace("#include <aomap_fragment>", "reflectedLight.indirectDiffuse *= open; reflectedLight.directDiffuse += directLight.color*pow(max(0., dot(normal, normalize(directLight.direction + geometryViewDir))), 50.)*shine*.06*(1. - uStrat);")
       .replace("#include <opaque_fragment>", "outgoingLight = warFog(outgoingLight, vW.xz);\n#include <opaque_fragment>");
   };
+  m.customProgramCacheKey = () => `ground ${size.name}`;
   return m;
 }

@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { isMouseWheel, readWheel, type WheelLike } from "../src/input/wheel.ts";
-import { MAX_DIST, MIN_DIST, StrategicCamera } from "../src/render/camera.ts";
+import { MIN_DIST, StrategicCamera } from "../src/render/camera.ts";
+import { SIZES } from "../src/sim/defs.ts";
 import { Rng } from "../src/sim/rng.ts";
 
 const hills = (x: number, z: number) => 30 + 20 * Math.sin(x / 130) + 15 * Math.cos(z / 90);
-const cam = () => { const c = new StrategicCamera(hills); c.w = 1440; c.h = 860; return c; };
+const cam = () => { const c = new StrategicCamera(hills, SIZES.normal); c.w = 1440; c.h = 860; return c; };
 const settle = (c: StrategicCamera, each?: () => void) => { for (let i = 0; i < 90; i++) { c.update(1 / 60); each?.(); } };
 
 test("the ground under the cursor stays under the cursor in every frame of a zoom", () => {
@@ -27,7 +28,7 @@ test("zoom reaches both ends and never passes them", () => {
   expect(c.dist).toBeCloseTo(MIN_DIST, 0);
   for (let i = 0; i < 60; i++) c.zoom(1.25, 700, 400);
   settle(c);
-  expect(c.dist).toBeCloseTo(MAX_DIST, 0);
+  expect(c.dist).toBeCloseTo(SIZES.normal.farthest, 0);
   expect(c.strategic).toBe(1);
   const nw = c.project(0, 0, 0), se = c.project(2048, 0, 2048);
   expect(nw.x).toBeGreaterThan(0); expect(nw.y).toBeGreaterThan(0);

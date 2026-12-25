@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import { CELL, COLS, WORLD } from "../sim/defs.ts";
-import { HGRID, heightAt, type GameMap } from "../sim/map.ts";
-import { Nav } from "../sim/nav.ts";
+import { CELL, HSTEP, type Size } from "../sim/defs.ts";
+import { heightAt, type GameMap } from "../sim/map.ts";
+import type { Nav } from "../sim/nav.ts";
 import { Rng, makeNoise } from "../sim/rng.ts";
 import { CLIFF, SLAB } from "./earth.ts";
 import { LEAF } from "./leaves.ts";
@@ -57,7 +57,7 @@ export class Woods {
   private turn = new THREE.Matrix4();
 
   constructor(private map: GameMap) {
-    const { fbm, noise } = makeNoise(map.seed * 53 + 17), N = HGRID, S = WORLD / N, H = (x: number, z: number) => heightAt(map, x, z);
+    const { fbm, noise } = makeNoise(map.seed * 53 + 17), { size: land } = map, { world, grid: N } = land, S = HSTEP, H = (x: number, z: number) => heightAt(map, x, z);
     const steep = (x: number, z: number, d = 6) => Math.hypot(H(x + d, z) - H(x - d, z), H(x, z + d) - H(x, z - d)) / (2 * d);
     const clear = (x: number, z: number, spot: number, start: number) => map.spots.some((s) => Math.hypot(s.x - x, s.z - z) < spot) || map.starts.some((s) => Math.hypot(s.x - x, s.z - z) < start);
     // the woods lie in patches, with clearings, and end some way up the mountains
@@ -70,17 +70,17 @@ export class Woods {
     const rng = new Rng(map.seed + 99), found = new Map<Kind, One[]>(), o = new THREE.Object3D(), up = new THREE.Vector3(0, 1, 0), n = new THREE.Vector3(), tilt = new THREE.Quaternion();
     /** @param lean how much it follows the slope it stands on. sink: how deep it goes into the ground */
     const put = (kind: Kind, x: number, z: number, size: number, lean = 0, sink = 0.25, flat = 1) => {
-      if (x < 14 || z < 14 || x > WORLD - 14 || z > WORLD - 14) return;
+      if (x < 14 || z < 14 || x > world - 14 || z > world - 14) return;
       n.set(H(x - 5, z) - H(x + 5, z), 10, H(x, z - 5) - H(x, z + 5)).normalize();
       o.position.set(x, H(x, z) - sink * size, z); o.rotation.set(0, rng.range(0, 6.283), 0); o.updateMatrix();
       tilt.setFromUnitVectors(up, n.lerp(up, 1 - lean).normalize()); o.quaternion.premultiply(tilt); o.scale.set(size, size * flat, size); o.updateMatrix();
       let l = found.get(kind); if (!l) found.set(kind, (l = []));
-      l.push({ cell: Nav.cell(x, z), m: o.matrix.clone() });
+      l.push({ cell: this.cell(x, z), m: o.matrix.clone() });
     };
     for (const s of map.spots) put("ore", s.x, s.z, 1, 1, 0.1);
     // trees: one place in each square of a grid, taken more often the thicker the wood is. On slopes nobody can drive on they may stand close
     const GAP = 11;
-    for (let j = 1; j < WORLD / GAP - 1; j++) for (let i = 1; i < WORLD / GAP - 1; i++) {
+    for (let j = 1; j < world / GAP - 1; j++) for (let i = 1; i < world / GAP - 1; i++) {
       const x = (i + rng.range(0.05, 0.95)) * GAP, z = (j + rng.range(0.05, 0.95)) * GAP, dice = rng.next(), which = rng.next(), size = rng.range(0.72, 1.24), h = H(x, z);
       if (h < 3.5 || h > 78 || clear(x, z, 36, 150)) continue;
       const s = steep(x, z), w = wood(x, z), slope = smooth(0.42, 0.62, s) * (1 - smooth(0.95, 1.2, s)) * (1 - smooth(60, 78, h)) * (0.25 + 0.75 * smooth(0.45, 0.6, noise(x / 60 + 5, z / 60 + 8)));
@@ -96,10 +96,10 @@ export class Woods {
       if (rng.next() < 0.15) put(rng.next() < 0.45 ? "log" : "stump", x + rng.range(-7, 7), z + rng.range(-7, 7), rng.range(0.8, 1.15), 0.9, 0.12);
     }
     // bushes along the edge of the woods and in hollows
-    for (let i = 0; i < 7000; i++) { const x = rng.range(20, WORLD - 20), z = rng.range(20, WORLD - 20), w = wood(x, z), h = H(x, z); if (h > 3.2 && h < 60 && steep(x, z) < 0.8 && !clear(x, z, 26, 70) && rng.next() < 0.04 + 0.75 * w * (1 - w) * 2 + 0.12 * w) { const m = 1 + rng.int(3); for (let k = 0; k < m; k++) put("bush", x + rng.range(-4, 4) * k, z + rng.range(-4, 4) * k, rng.range(0.6, 1.35), 0.4); } }
+    for (let i = 0; i < land.bushes; i++) { const x = rng.range(20, world - 20), z = rng.range(20, world - 20), w = wood(x, z), h = H(x, z); if (h > 3.2 && h < 60 && steep(x, z) < 0.8 && !clear(x, z, 26, 70) && rng.next() < 0.04 + 0.75 * w * (1 - w) * 2 + 0.12 * w) { const m = 1 + rng.int(3); for (let k = 0; k < m; k++) put("bush", x + rng.range(-4, 4) * k, z + rng.range(-4, 4) * k, rng.range(0.6, 1.35), 0.4); } }
     // boulders: heaps at the foot of cliffs, crags in the cliffs, single ones in the open
-    for (let i = 0; i < 15000; i++) {
-      const x = rng.range(20, WORLD - 20), z = rng.range(20, WORLD - 20), h = H(x, z), s = steep(x, z), dice = rng.next();
+    for (let i = 0; i < land.stones; i++) {
+      const x = rng.range(20, world - 20), z = rng.range(20, world - 20), h = H(x, z), s = steep(x, z), dice = rng.next();
       if (h < -3 || clear(x, z, 30, 95)) continue;
       if (s > 0.85) { if (dice < 0.42) put(rng.next() < 0.6 ? "crag" : "slab", x, z, rng.range(0.55, 1.25), 0.55, 1.1, rng.range(0.8, 1.3)); continue; }
       let foot = 0; for (let a = 0; a < 6; a++) foot = Math.max(foot, H(x + Math.sin(a * 1.047) * 17, z + Math.cos(a * 1.047) * 17) - h);
@@ -108,7 +108,7 @@ export class Woods {
       const big = rng.range(0.18, 1) ** 1.8 * 0.95 + 0.10, m = 1 + rng.int(4); put(rng.next() < 0.6 ? "rock" : "slab", x, z, big, 0.8);
       for (let k = 0; k < m; k++) { const a = rng.range(0, 6.283), d = big * 5 + rng.range(0.5, 4), y = rng.range(0.10, 0.45) * Math.max(0.35, big); if (steep(x + Math.sin(a) * d, z + Math.cos(a) * d) < 0.8) put(rng.next() < 0.6 ? "rock" : "slab", x + Math.sin(a) * d, z + Math.cos(a) * d, y, 0.8); }
     }
-    const leafy = leafMaterial(), depth = leafShadow(), stony = stoneMaterial();
+    const leafy = leafMaterial(land), depth = leafShadow(land), stony = stoneMaterial(land);
     for (const [kind, at] of found) {
       const stone = STONY.has(kind), mesh = new THREE.InstancedMesh(growth(kind), stone ? stony : leafy, at.length), p = mesh.geometry.getAttribute("position"), stand: Stand = { kind, mesh, all: at, at, stale: true, tall: 0 };
       for (let i = 0; i < p.count; i++) stand.tall = Math.max(stand.tall, p.getY(i));
@@ -120,6 +120,9 @@ export class Woods {
     }
     this.restore();
   }
+
+  private col(v: number): number { return Math.max(0, Math.min(this.map.size.cols - 1, Math.floor(v / CELL))); }
+  private cell(x: number, z: number): number { return this.col(z) * this.map.size.cols + this.col(x); }
 
   /** Every plant and stone is there again, and every tree upright. */
   restore(): void {
@@ -133,21 +136,21 @@ export class Woods {
 
   /** Pushes over every tree with its root in the circle. dx, dz: which way, or none for away from the middle */
   fell(x: number, z: number, r: number, dx = 0, dz = 0): void {
-    const c = (v: number) => Math.max(0, Math.min(COLS - 1, Math.floor(v / CELL)));
-    for (let j = c(z - r); j <= c(z + r); j++) for (let i = c(x - r); i <= c(x + r); i++) {
-      const l = this.trees.get(j * COLS + i);
+    const { world, cols } = this.map.size;
+    for (let j = this.col(z - r); j <= this.col(z + r); j++) for (let i = this.col(x - r); i <= this.col(x + r); i++) {
+      const l = this.trees.get(j * cols + i);
       if (!l) continue;
       const left = l.filter((t) => {
         const e = t.one.m.elements, ax = e[12]! - x, az = e[14]! - z, d = Math.hypot(ax, az);
         if (d > r) return true;
         const px = dx + (ax / (d || 1)) * 0.6, pz = dz + (az / (d || 1)) * 0.6;
-        const land = (lx: number, lz: number) => { const gx = e[12]! + lx, gz = e[14]! + lz; return (gx < 0 || gz < 0 || gx > WORLD || gz > WORLD ? -90 : heightAt(this.map, gx, gz)) - e[13]!; };
+        const land = (lx: number, lz: number) => { const gx = e[12]! + lx, gz = e[14]! + lz; return (gx < 0 || gz < 0 || gx > world || gz > world ? -90 : heightAt(this.map, gx, gz)) - e[13]!; };
         t.one.fall = { t: this.now, ...rest(land, t.in.tall * Math.hypot(e[4]!, e[5]!, e[6]!), Math.atan2(px, pz)), was: t.one.m.clone() };
         this.falling.push(t);
         return false;
       });
       if (left.length === l.length) continue;
-      if (left.length) this.trees.set(j * COLS + i, left); else this.trees.delete(j * COLS + i);
+      if (left.length) this.trees.set(j * cols + i, left); else this.trees.delete(j * cols + i);
     }
   }
   /** Leans the trees that are on their way down a little further. */
@@ -192,9 +195,9 @@ export class Woods {
 }
 
 /** Where a leaf is, with the wind in it, and drawn in where the ground under the tree is burnt. */
-const SWAY = /* glsl */ `attribute vec4 leaf; varying vec4 vLeaf; uniform float uTime; uniform sampler2D uMarks;
+const SWAY = ({ world }: Size) => /* glsl */ `attribute vec4 leaf; varying vec4 vLeaf; uniform float uTime; uniform sampler2D uMarks;
 vec3 sway(vec3 p, vec3 root, out float burnt){
-  vLeaf = leaf; burnt = smoothstep(.22, .55, texture2D(uMarks, root.xz/${WORLD.toFixed(1)}).g);
+  vLeaf = leaf; burnt = smoothstep(.22, .55, texture2D(uMarks, root.xz/${world.toFixed(1)}).g);
   if (leaf.z > 0.) { p.xz *= 1. - burnt*.86; p.y *= 1. - burnt*.22; }
   float gust = .5 + .5*sin(uTime*.9 + root.x*.019 + root.z*.023);
   p.xz += leaf.w*(vec2(sin(uTime*2.1 + root.x + p.y*.7 + p.x), cos(uTime*1.7 + root.z + p.y*.6 + p.z))*.09 + vec2(.20, .12)*gust);
@@ -204,17 +207,17 @@ vec3 sway(vec3 p, vec3 root, out float burnt){
 const EXTRA = "const vec3 EXTRA[4] = vec3[4](vec3(.115, .150, .040), vec3(.150, .105, .040), vec3(.330, .230, .030), vec3(.200, .110, .035));";
 
 /** Trees and bushes. Each has its own shade of colour, as things have that grow. */
-function leafMaterial(): THREE.Material {
+function leafMaterial(size: Size): THREE.Material {
   const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, alphaToCoverage: true });
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, shared);
     s.vertexShader = s.vertexShader
-      .replace("#include <common>", `#include <common>\nattribute vec4 color; varying vec3 vW, vAt; varying vec4 vTint, vOwn; ${NOISE}${SWAY}`)
+      .replace("#include <common>", `#include <common>\nattribute vec4 color; varying vec3 vW, vAt; varying vec4 vTint, vOwn; ${NOISE}${SWAY(size)}`)
       // where a tree has fallen, the light falls on the side that is now on top
       .replace("#include <beginnormal_vertex>", "vec3 sky = vec3(instanceMatrix[0].y, instanceMatrix[1].y, instanceMatrix[2].y)/length(instanceMatrix[1].xyz), objectNormal = normalize(mix(sky*1.2 + normal*.5, normal, smoothstep(.2, .9, sky.y)));")
       .replace("#include <begin_vertex>", "vec3 root = instanceMatrix[3].xyz; float burnt; vec3 transformed = sway(position, root, burnt); vOwn = vec4(hash21(root.xz*.37), hash21(root.zx*.53), burnt, 0.); vTint = color; vAt = position; vW = (instanceMatrix*vec4(transformed, 1.)).xyz;");
     s.fragmentShader = s.fragmentShader
-      .replace("#include <common>", `#include <common>\nvarying vec3 vW, vAt; varying vec4 vTint, vOwn, vLeaf; uniform sampler2D uSoil; ${FOG}${LEAF}${EXTRA}`)
+      .replace("#include <common>", `#include <common>\nvarying vec3 vW, vAt; varying vec4 vTint, vOwn, vLeaf; uniform sampler2D uSoil; ${FOG(size)}${LEAF}${EXTRA}`)
       .replace("#include <color_fragment>", /* glsl */ `
         vec4 t = leafAt(vec3(vLeaf.xy, max(0., floor(vLeaf.z*16. + .5) - 1.)), dFdx(vLeaf.xy), dFdy(vLeaf.xy)); bool wood = vLeaf.z < .03; vec3 c = vTint.rgb*vTint.rgb; float g = texture2D(uSoil, vW.xz/9. + vW.y/7.).r;
         if (wood) { vec4 bark = texture2D(uSoil, vec2((vAt.x + vAt.z)*.31, vAt.y*.075)), knot = texture2D(uSoil, vec2((vAt.x - vAt.z)*.05, vAt.y*.33)); c *= .42 + bark.r*1.15; if (vTint.b > .7) c = mix(c, vec3(.035), smoothstep(.56, .66, knot.r)); t.a = 1.; } // a birch has black marks
@@ -227,21 +230,23 @@ function leafMaterial(): THREE.Material {
         if (!wood) reflectedLight.directDiffuse += directLight.color*diffuseColor.rgb*vec3(1.1, 1.15, .55)*pow(max(0., dot(-geometryViewDir, directLight.direction)*.5 + .5), 3.)*(1. - vOwn.z)*vTint.a*.24;`)
       .replace("#include <opaque_fragment>", "outgoingLight = warFog(outgoingLight, vW.xz);\n#include <opaque_fragment>");
   };
+  m.customProgramCacheKey = () => `leaves ${size.name}`;
   return m;
 }
 /** The shadow of a tree has the gaps between its leaves. */
-function leafShadow(): THREE.Material {
+function leafShadow(size: Size): THREE.Material {
   const m = new THREE.MeshDepthMaterial();
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, shared);
-    s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\n${SWAY}`).replace("#include <begin_vertex>", "float burnt; vec3 transformed = sway(position, instanceMatrix[3].xyz, burnt);");
+    s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\n${SWAY(size)}`).replace("#include <begin_vertex>", "float burnt; vec3 transformed = sway(position, instanceMatrix[3].xyz, burnt);");
     s.fragmentShader = s.fragmentShader.replace("#include <common>", `#include <common>\nvarying vec4 vLeaf; ${LEAF}`)
       .replace("#include <alphatest_fragment>", "vec4 t = leafAt(vec3(vLeaf.xy, max(0., floor(vLeaf.z*16. + .5) - 1.)), dFdx(vLeaf.xy), dFdy(vLeaf.xy)); if (vLeaf.z > .03 && t.a < .5) discard;");
   };
+  m.customProgramCacheKey = () => `leaf shadows ${size.name}`;
   return m;
 }
 /** Boulders, and the rock with metal in it that mines are built on. */
-function stoneMaterial(): THREE.Material {
+function stoneMaterial(size: Size): THREE.Material {
   const m = new THREE.MeshLambertMaterial();
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, shared);
@@ -249,7 +254,7 @@ function stoneMaterial(): THREE.Material {
       .replace("#include <common>", `#include <common>\nattribute vec4 color; varying vec3 vW, vUp; varying vec4 vTint; varying vec2 vOwn; ${NOISE}`)
       .replace("#include <begin_vertex>", "vec3 root = instanceMatrix[3].xyz, transformed = position; vOwn = vec2(hash21(root.xz*.37), hash21(root.zx*.53)); vTint = color; vUp = normalize(mat3(instanceMatrix)*normal); vW = (instanceMatrix*vec4(transformed, 1.)).xyz;");
     s.fragmentShader = s.fragmentShader
-      .replace("#include <common>", `#include <common>\nvarying vec3 vW, vUp; varying vec4 vTint; varying vec2 vOwn; uniform sampler2D uSoil; uniform sampler2DArray uTops, uBumps;${NOISE}${FOG}`)
+      .replace("#include <common>", `#include <common>\nvarying vec3 vW, vUp; varying vec4 vTint; varying vec2 vOwn; uniform sampler2D uSoil; uniform sampler2DArray uTops, uBumps;${NOISE}${FOG(size)}`)
       .replace("#include <color_fragment>", /* glsl */ `
         vec3 way = abs(normalize(vUp)), wx = dFdx(vW), wy = dFdy(vW); bool top = way.y > .62, side = way.x > way.z; const float S = 1./19.; vec2 slant;
         vec3 at = top ? vec3(vW.xz*S, ${SLAB.toFixed(1)}) : side ? vec3(vW.zy*S, ${CLIFF.toFixed(1)}) : vec3(vW.xy*S, ${CLIFF.toFixed(1)}); vec2 gx = top ? wx.xz : side ? wx.zy : wx.xy, gy = top ? wy.xz : side ? wy.zy : wy.xy;
@@ -272,5 +277,6 @@ function stoneMaterial(): THREE.Material {
           reflectedLight.directDiffuse += directLight.color*vec3(1., .97, .90)*(pow(hit, 14.)*.07 + pow(hit, 90.)*.55)*shiny; }`)
       .replace("#include <opaque_fragment>", "outgoingLight = warFog(outgoingLight, vW.xz);\n#include <opaque_fragment>");
   };
+  m.customProgramCacheKey = () => `rocks ${size.name}`;
   return m;
 }

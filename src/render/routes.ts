@@ -1,4 +1,4 @@
-import { CELL, COLS, DEFS, wasOnce, type DefId } from "../sim/defs.ts";
+import { CELL, DEFS, wasOnce, type DefId } from "../sim/defs.ts";
 import { Nav } from "../sim/nav.ts";
 import { MAX_ORDERS, REACH, backOff, type Order, type Sim, type Unit } from "../sim/sim.ts";
 
@@ -199,7 +199,7 @@ export class Routes {
     this.nav.setOccupied([], 0);
     for (const b of at) {
       const n = DEFS[b.def].size, c0 = Math.round(b.x / CELL - n / 2), r0 = Math.round(b.z / CELL - n / 2);
-      for (let r = r0; r < r0 + n; r++) for (let c = c0; c < c0 + n; c++) this.nav.occupied[r * COLS + c] = b.id;
+      for (let r = r0; r < r0 + n; r++) for (let c = c0; c < c0 + n; c++) this.nav.occupied[r * this.nav.cols + c] = b.id;
     }
     return this.nav;
   }
@@ -224,7 +224,7 @@ export class Routes {
       case "attack": {
         if (u.def.cls === "air") return { to: at, reach: 0 };
         const near = REACH.attack(u, at.r), least = REACH.tooNear(u);
-        if (d < least) return { to: backOff(p, at), reach: 0, clear: { at, d: least } };
+        if (d < least) return { to: backOff(p, at, this.sim.map.size.world), reach: 0, clear: { at, d: least } };
         return { to: at, reach: at.detected ? near : Math.max(REACH.look(u), Math.min(near, u.def.vision)) };
       }
       case "overcharge": return at.detected || d < u.def.vision ? { to: at, reach: REACH.overcharge(at.r) } : null;
@@ -243,8 +243,8 @@ export class Routes {
     const { nav } = this;
     let p = { x: from.x, z: from.z };
     const pts = [p.x, p.z], step = (q: Spot, max = STEP) => { const d = d2(p, q), k = d > max ? max / d : 1; p = { x: p.x + (q.x - p.x) * k, z: p.z + (q.z - p.z) * k }; pts.push(p.x, p.z); };
-    if (nav.blockedAt(p.x, p.z)) { const c = nav.nearestFree(p.x, p.z); if (c >= 0) step(Nav.center(c), Infinity); }
-    let goal = Nav.cell(to.x, to.z);
+    if (nav.blockedAt(p.x, p.z)) { const c = nav.nearestFree(p.x, p.z); if (c >= 0) step(nav.center(c), Infinity); }
+    let goal = nav.cell(to.x, to.z);
     if (nav.blocked(goal)) goal = nav.nearestFree(to.x, to.z);
     const f = goal < 0 ? null : nav.field(goal);
     if (!f || !nav.reachable(f, p.x, p.z)) return { ...straight(from, to, 0), ok: false };
@@ -252,32 +252,32 @@ export class Routes {
       const d = d2(p, to);
       if (d <= stop + 0.01 || (clear && d2(p, clear.at) >= clear.d)) break;
       if (d < 300 && this.sees(p, to)) { step(to, Math.min(STEP, d - stop)); continue; }
-      const here = Nav.cell(p.x, p.z);
+      const here = nav.cell(p.x, p.z);
       let i = here, best = here;
       for (let k = 0; k < 9; k++) {
         const j = nav.down(f, i);
-        if (j === i || (k > 0 && !this.sees(p, Nav.center(j)))) break;
+        if (j === i || (k > 0 && !this.sees(p, nav.center(j)))) break;
         best = i = j;
       }
-      if (best === here) { if (d2(p, Nav.center(here)) > 0.5) step(Nav.center(here)); break; }
-      const c = Nav.center(best);
+      if (best === here) { if (d2(p, nav.center(here)) > 0.5) step(nav.center(here)); break; }
+      const c = nav.center(best);
       if (this.sees(p, c)) step(c);
-      else { step(Nav.center(here), Infinity); step(c, Infinity); } // off centre behind a corner
+      else { step(nav.center(here), Infinity); step(c, Infinity); } // off centre behind a corner
     }
     return { pts, ok: true };
   }
 
   /** Straight line free of obstacles? Unlike `Nav.clear` it looks at every square the line touches. */
   private sees(a: Spot, b: Spot): boolean {
-    const { nav } = this, dx = b.x - a.x, dz = b.z - a.z, sx = Math.sign(dx), sz = Math.sign(dz);
+    const { nav } = this, { cols } = nav, dx = b.x - a.x, dz = b.z - a.z, sx = Math.sign(dx), sz = Math.sign(dz);
     let c = Math.floor(a.x / CELL), r = Math.floor(a.z / CELL);
     const c1 = Math.floor(b.x / CELL), r1 = Math.floor(b.z / CELL), tx = sx ? CELL / Math.abs(dx) : Infinity, tz = sz ? CELL / Math.abs(dz) : Infinity;
     let nx = sx ? ((sx > 0 ? c + 1 : c) * CELL - a.x) / dx : Infinity, nz = sz ? ((sz > 0 ? r + 1 : r) * CELL - a.z) / dz : Infinity;
-    for (let n = 0; n < COLS * 2; n++) {
-      if (nav.blocked(r * COLS + c)) return false;
+    for (let n = 0; n < cols * 2; n++) {
+      if (nav.blocked(r * cols + c)) return false;
       if (c === c1 && r === r1) return true;
       if (Math.min(nx, nz) > 1) return true;
-      if (Math.abs(nx - nz) < 1e-9) { if (nav.blocked(r * COLS + c + sx) || nav.blocked((r + sz) * COLS + c)) return false; c += sx; r += sz; nx += tx; nz += tz; }
+      if (Math.abs(nx - nz) < 1e-9) { if (nav.blocked(r * cols + c + sx) || nav.blocked((r + sz) * cols + c)) return false; c += sx; r += sz; nx += tx; nz += tz; }
       else if (nx < nz) { c += sx; nx += tx; }
       else { r += sz; nz += tz; }
     }

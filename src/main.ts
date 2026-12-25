@@ -74,7 +74,7 @@ function sidesForm(): void {
 function changed(): void { save("setup", setup); sidesForm(); }
 
 function preview(): void {
-  const cv = $<HTMLCanvasElement>("preview"), c = cv.getContext("2d")!, m = generateMap(setup.seed), k = 512 / 2048;
+  const cv = $<HTMLCanvasElement>("preview"), c = cv.getContext("2d")!, m = generateMap(setup.seed), k = 512 / m.size.world;
   drawMap(c, m, 512);
   c.fillStyle = "#e7d08c"; c.strokeStyle = "#0c1115"; c.lineWidth = 2;
   for (const s of m.spots) { c.beginPath(); c.arc(s.x * k, s.z * k, 4.5, 0, 7); c.fill(); c.stroke(); }

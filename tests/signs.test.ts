@@ -3,10 +3,10 @@ import * as THREE from "three";
 import { StrategicCamera } from "../src/render/camera.ts";
 import { ICON_WRECK, Sprites, drawIcon, iconUrl } from "../src/render/icons.ts";
 import { Lines, Rings } from "../src/render/signs.ts";
-import { DEF_IDS, DEFS, type DefId } from "../src/sim/defs.ts";
+import { DEF_IDS, DEFS, SIZES, type DefId } from "../src/sim/defs.ts";
 
 test("rings and lines show what was put this frame, no more than there is room for, and nothing when there is nothing", () => {
-  const rings = new Rings(3, new StrategicCamera(() => 0)), lines = new Lines(3), c = new THREE.Color("#62c466"), g = lines.mesh.geometry as THREE.InstancedBufferGeometry;
+  const rings = new Rings(3, new StrategicCamera(() => 0, SIZES.normal)), lines = new Lines(3), c = new THREE.Color("#62c466"), g = lines.mesh.geometry as THREE.InstancedBufferGeometry;
   const frame = (n: number) => {
     rings.begin(); lines.begin();
     for (let i = 0; i < n; i++) { rings.put(10 * i, 2, 5, 4 + i, c); lines.put(i, 1, 2, i + 1, 3, 4, 0xff0000); }
@@ -23,7 +23,7 @@ test("rings and lines show what was put this frame, no more than there is room f
 });
 
 test("the square that a ring is drawn on has room for its line and dark rim, and is no larger than that", () => {
-  const land = 60, cam = new StrategicCamera(() => land), rings = new Rings(1, cam), c = new THREE.Color(), m = new THREE.Matrix4(), radii = [...new Set(Object.values(DEFS).map((d) => d.radius * 1.35 + 1))];
+  const land = 60, cam = new StrategicCamera(() => land, SIZES.normal), rings = new Rings(1, cam), c = new THREE.Color(), m = new THREE.Matrix4(), radii = [...new Set(Object.values(DEFS).map((d) => d.radius * 1.35 + 1))];
   rings.mesh.geometry.computeBoundingBox();
   const edge = rings.mesh.geometry.boundingBox!.max.x, wrong: string[] = [];
   // how many radii of the ring the shader takes it to be from the middle of the square to its edge

@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { COLS, WORLD } from "../sim/defs.ts";
-import { HGRID, heightAt, type GameMap } from "../sim/map.ts";
+import { HSTEP, type Size } from "../sim/defs.ts";
+import { heightAt, type GameMap } from "../sim/map.ts";
 import type { Nav } from "../sim/nav.ts";
 import { Earth } from "./earth.ts";
 import { fill, pass } from "./frame.ts";
@@ -36,10 +36,10 @@ export const shared = {
   uRipple: { value: null as THREE.Texture | null },
 };
 
-export const FOG = /* glsl */ `
+export const FOG = ({ world }: Size) => /* glsl */ `
 uniform sampler2D uFog; uniform float uFogOn; uniform float uStrat; uniform float uTime;
 vec3 warFog(vec3 c, vec2 xz){
-  vec4 f = texture2D(uFog, xz / ${WORLD.toFixed(1)});
+  vec4 f = texture2D(uFog, xz / ${world.toFixed(1)});
   float seen = mix(1., f.r, uFogOn), known = mix(1., f.g, uFogOn), radar = f.b * uFogOn;
   float g = dot(c, vec3(.3,.55,.15));
   vec3 dim = mix(vec3(g), c, .45) * vec3(.50,.55,.62);
@@ -50,11 +50,11 @@ vec3 warFog(vec3 c, vec2 xz){
 
 export class Terrain {
   readonly group = new THREE.Group();
-  private fogData = new Uint8Array(COLS * COLS * 4);
-  private fogGoal = new Uint8Array(COLS * COLS * 4);
+  private fogData: Uint8Array<ArrayBuffer>;
+  private fogGoal: Uint8Array;
   private fogTex: THREE.DataTexture;
   /** the fog with soft edges, which is the one that is looked up. Blurred once a frame, not in every dot of the picture. */
-  private fogSoft = new THREE.WebGLRenderTarget(COLS * 2, COLS * 2, { depthBuffer: false });
+  private fogSoft: THREE.WebGLRenderTarget;
   private fogStep: THREE.ShaderMaterial;
   private fogMoved = true;
   readonly woods: Woods;
@@ -67,12 +67,15 @@ export class Terrain {
   private worn = new Set<number>();
 
   constructor(private map: GameMap) {
-    this.fogTex = new THREE.DataTexture(this.fogData, COLS, COLS, THREE.RGBAFormat);
+    const { size } = map, { cols, grid } = size;
+    this.fogData = new Uint8Array(cols * cols * 4); this.fogGoal = new Uint8Array(cols * cols * 4);
+    this.fogSoft = new THREE.WebGLRenderTarget(cols * 2, cols * 2, { depthBuffer: false });
+    this.fogTex = new THREE.DataTexture(this.fogData, cols, cols, THREE.RGBAFormat);
     this.fogTex.magFilter = this.fogTex.minFilter = THREE.LinearFilter;
     this.fogStep = pass({ uFog: { value: this.fogTex } }, /* glsl */ `varying vec2 vUv; uniform sampler2D uFog;
-      void main(){ vec4 s = vec4(0.); float all = 0.; for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { vec2 o = vec2(i, j)*.62; float w = exp(-dot(o, o)*.9); s += texture2D(uFog, vUv + o/${COLS.toFixed(1)})*w; all += w; } gl_FragColor = s/all; }`);
+      void main(){ vec4 s = vec4(0.); float all = 0.; for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { vec2 o = vec2(i, j)*.62; float w = exp(-dot(o, o)*.9); s += texture2D(uFog, vUv + o/${cols.toFixed(1)})*w; all += w; } gl_FragColor = s/all; }`);
     shared.uFog.value = this.fogSoft.texture;
-    const h = new THREE.DataTexture(Uint16Array.from(map.heights, (v) => THREE.DataUtils.toHalfFloat(v)), HGRID + 1, HGRID + 1, THREE.RedFormat, THREE.HalfFloatType);
+    const h = new THREE.DataTexture(Uint16Array.from(map.heights, (v) => THREE.DataUtils.toHalfFloat(v)), grid + 1, grid + 1, THREE.RedFormat, THREE.HalfFloatType);
     h.magFilter = h.minFilter = THREE.LinearFilter;
     h.unpackAlignment = 2;
     h.needsUpdate = true;
@@ -80,23 +83,23 @@ export class Terrain {
     shared.uSoil.value = grain().soil; shared.uRipple.value = grain().ripple;
     shared.uTops.value = this.earth.tops.texture; shared.uBumps.value = this.earth.bumps.texture; shared.uLeaves.value = this.leaves.rt.texture;
     this.woods = new Woods(map);
-    this.soil = new Soil(h, this.woods.thick, map.spots);
+    this.soil = new Soil(h, this.woods.thick, map);
     shared.uColor.value = this.soil.color.texture; shared.uLand.value = this.soil.land.texture; shared.uParts.value = this.soil.parts.texture;
     this.relief = new Relief(map, ground);
     shared.uShape.value = this.relief.uShape.value;
-    this.group.add(this.relief.mesh, water(), this.skirt(), this.woods.group);
+    this.group.add(this.relief.mesh, water(size), this.skirt(), this.woods.group);
   }
 
   /** Vertical walls down from the rim, so the map reads as a slab on a table when zoomed out. */
   private skirt(): THREE.Mesh {
-    const pos: number[] = [], step = WORLD / HGRID, m = this.map;
+    const pos: number[] = [], m = this.map, { world, grid } = m.size;
     const wall = (f: (t: number) => [number, number]) => {
-      for (let i = 0; i < HGRID; i++) {
-        const [ax, az] = f(i * step), [bx, bz] = f((i + 1) * step), ha = heightAt(m, ax, az), hb = heightAt(m, bx, bz);
+      for (let i = 0; i < grid; i++) {
+        const [ax, az] = f(i * HSTEP), [bx, bz] = f((i + 1) * HSTEP), ha = heightAt(m, ax, az), hb = heightAt(m, bx, bz);
         pos.push(ax, ha, az, bx, hb, bz, ax, -90, az, bx, hb, bz, bx, -90, bz, ax, -90, az);
       }
     };
-    wall((t) => [t, 0]); wall((t) => [t, WORLD]); wall((t) => [0, t]); wall((t) => [WORLD, t]);
+    wall((t) => [t, 0]); wall((t) => [t, world]); wall((t) => [0, t]); wall((t) => [world, t]);
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x1c2124, side: THREE.DoubleSide }));

@@ -7,7 +7,7 @@ import { buildBrief } from "../src/llm/brief.ts";
 import { LlmCommander } from "../src/llm/commander.ts";
 import { parsePlace, sectorCenter, sectorOf } from "../src/llm/places.ts";
 import { type LlmReply, parseReply } from "../src/llm/schema.ts";
-import { CELL, DEFS, DEF_IDS, WORLD, type DefId } from "../src/sim/defs.ts";
+import { CELL, DEFS, DEF_IDS, SIZES, type DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 import { apiProvider, cliProvider } from "../server/providers.ts";
 
@@ -16,9 +16,9 @@ const duel = () => new Sim(7, [{ name: "A" }, { name: "B" }]);
 describe("places", () => {
   test("sectors, spots, ids and coordinates", () => {
     const s = duel();
-    expect(sectorOf(0, 0)).toBe("A1"); expect(sectorOf(2047, 2047)).toBe("P16");
-    for (const n of ["A1", "f7", "P16"]) { const c = sectorCenter(n)!; expect(sectorOf(c.x, c.z)).toBe(n.toUpperCase()); }
-    expect(sectorCenter("Q3")).toBeNull(); expect(sectorCenter("A17")).toBeNull();
+    expect(sectorOf(0, 0, SIZES.normal)).toBe("A1"); expect(sectorOf(2047, 2047, SIZES.normal)).toBe("P16");
+    for (const n of ["A1", "f7", "P16"]) { const c = sectorCenter(n, SIZES.normal)!; expect(sectorOf(c.x, c.z, SIZES.normal)).toBe(n.toUpperCase()); }
+    expect(sectorCenter("Q3", SIZES.normal)).toBeNull(); expect(sectorCenter("A17", SIZES.normal)).toBeNull();
     expect(parsePlace(s, 0, "m3")).toEqual({ x: s.map.spots[2]!.x, z: s.map.spots[2]!.z });
     expect(parsePlace(s, 0, "840, 1200")).toEqual({ x: 840, z: 1200 });
     expect(parsePlace(s, 0, "nowhere")).toBeNull();
@@ -30,13 +30,13 @@ describe("places", () => {
     const s = duel(), spots = s.map.spots.length;
     expect(spots).toBeGreaterThan(16);
     for (let n = 1; n <= 16; n++) {
-      expect(parsePlace(s, 0, `M${n}`)).toEqual(sectorCenter(`M${n}`));
+      expect(parsePlace(s, 0, `M${n}`)).toEqual(sectorCenter(`M${n}`, SIZES.normal));
       expect(parsePlace(s, 0, `m${n}`)).toEqual({ x: s.map.spots[n - 1]!.x, z: s.map.spots[n - 1]!.z });
     }
     // no row 17, so this can only be the spot
     expect(parsePlace(s, 0, "M17")).toEqual({ x: s.map.spots[16]!.x, z: s.map.spots[16]!.z });
     expect(parsePlace(s, 0, `m${spots + 1}`)).toBeNull();
-    const c = new LlmCommander(s, 0), b = s.commander(0)!, m7 = sectorCenter("M7")!;
+    const c = new LlmCommander(s, 0), b = s.commander(0)!, m7 = sectorCenter("M7", SIZES.normal)!;
     c.execute({ plan: "", orders: [{ do: "move", who: `#${b.id}`, where: "M7" }] });
     expect(b.orders).toMatchObject([{ t: "move", ...m7 }]);
     expect(buildBrief(s, 0, "")).toContain("M7 is a sector, m7 a metal spot");
@@ -76,7 +76,7 @@ describe("report", () => {
 
   test("lists every builder but the commander, and says which is a Sindre", () => {
     const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, line = () => c.report().split("\n").find((l) => l.startsWith("ENGINEERS")), put = (id: DefId, dx: number, done = 1) => s.spawn(id, 0, b.x + dx, b.z, done);
-    const e = put("engineer", 30), at = sectorOf(e.x, e.z);
+    const e = put("engineer", 30), at = sectorOf(e.x, e.z, SIZES.normal);
     expect(line()).toBe(`ENGINEERS #${e.id} ${at} IDLE`);
     const two = put("engineer_2", 30); put("tank", 30); s.spawn("engineer_2", 1, e.x, e.z, 1);
     expect(line()).toBe(`ENGINEERS #${e.id} ${at} IDLE; #${two.id} engineer_2 ${at} IDLE`);
@@ -87,7 +87,7 @@ describe("report", () => {
   test("tells when a Sindre is attacked, or lost with an unfinished Forge behind it", () => {
     const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, two = s.spawn("engineer_2", 0, b.x + 40, b.z, 1);
     const at = s.findPlacement("forge", b.x + 80, b.z + 80)!; s.issue(0, { c: "order", units: [two.id], order: { t: "build", def: "forge", ...at } });
-    s.issue(0, { c: "order", units: [b.id], order: { t: "move", x: b.x - 300 * Math.sign(b.x - WORLD / 2), z: b.z } }); // or he would go on with it
+    s.issue(0, { c: "order", units: [b.id], order: { t: "move", x: b.x - 300 * Math.sign(b.x - SIZES.normal.world / 2), z: b.z } }); // or he would go on with it
     for (let i = 0; i < 100; i++) s.step();
     s["hurt"](two, 10, 1); expect(c.report()).toContain("engineer_2 under attack in ");
     s.step(); s["hurt"](two, 1e6, 1); for (let i = 0; i < 80; i++) s.step();
@@ -192,7 +192,7 @@ describe("the brief against the game", () => {
   });
 
   test("a heavy_bomber on its way with attack chooses its target as the brief says", () => {
-    const s = duel(), c = new LlmCommander(s, 0), at = sectorCenter("H8")!, v = s.spawn("land_factory", 1, at.x, at.z, 1), tank = s.spawn("tank", 1, at.x + 70, at.z, 1);
+    const s = duel(), c = new LlmCommander(s, 0), at = sectorCenter("H8", SIZES.normal)!, v = s.spawn("land_factory", 1, at.x, at.z, 1), tank = s.spawn("tank", 1, at.x + 70, at.z, 1);
     for (const d of [0, 40]) s.spawn("heavy_bomber", 0, at.x + 500, at.z + d, 1);
     c.execute(parseReply(JSON.stringify({ plan: "", orders: [{ do: "attack", who: "reserve", where: "H8" }] })));
     for (let i = 0; i < 300 && !v.dead; i++) s.step();
@@ -595,7 +595,7 @@ describe("orders", () => {
     c.execute({ plan: "", orders: [mex(e, "home")] });
     expect(c.failed).toEqual([`build mex by #${e.id} at home: no room for mex near home beside what is on order`]);
     c.report();
-    const bare = [..."ABCDEFGHIJKLMNOP"].flatMap((l) => Array.from({ length: 16 }, (_, i) => `${l}${i + 1}`)).find((q) => { const m = sectorCenter(q)!; return !s.findPlacement("mex", m.x, m.z, 260); })!;
+    const bare = [..."ABCDEFGHIJKLMNOP"].flatMap((l) => Array.from({ length: 16 }, (_, i) => `${l}${i + 1}`)).find((q) => { const m = sectorCenter(q, SIZES.normal)!; return !s.findPlacement("mex", m.x, m.z, 260); })!;
     c.execute({ plan: "", orders: [mex(e, bare)] });
     expect(c.failed).toEqual([`build mex by #${e.id} at ${bare}: no room for mex near ${bare}`]);
   });
@@ -787,7 +787,7 @@ describe("orders", () => {
   });
 
   test("a spot that already has your extractor is not left for another", () => {
-    const s = new Sim(2, [{ name: "A" }, { name: "B" }]), c = new LlmCommander(s, 0), b = s.commander(0)!, mid = sectorCenter("F7")!, spot = s.spotAt(mid.x, mid.z, 24)!, e = s.spawn("engineer", 0, spot.x + 60, spot.z, 1);
+    const s = new Sim(2, [{ name: "A" }, { name: "B" }]), c = new LlmCommander(s, 0), b = s.commander(0)!, mid = sectorCenter("F7", SIZES.normal)!, spot = s.spotAt(mid.x, mid.z, 24)!, e = s.spawn("engineer", 0, spot.x + 60, spot.z, 1);
     const say = (where: string) => { c.report(); c.execute({ plan: "", orders: [{ do: "build", who: `#${e.id}`, what: "mex", where }] }); return [...c.failed]; };
     expect(say("F7")).toEqual([]);
     for (let i = 0; i < 600 && s.spotOwner(spot.id) !== 0; i++) s.step();
@@ -819,7 +819,7 @@ describe("orders", () => {
   });
 
   test("a sector with a metal spot in the middle is still a sector", () => {
-    const s = new Sim(2, [{ name: "A" }, { name: "B" }]), c = new LlmCommander(s, 0), b = s.commander(0)!, mid = sectorCenter("F7")!, spot = s.spotAt(mid.x, mid.z, 24)!, us = [40, 70].map((d) => s.spawn("engineer", 0, b.x + d, b.z + d, 1));
+    const s = new Sim(2, [{ name: "A" }, { name: "B" }]), c = new LlmCommander(s, 0), b = s.commander(0)!, mid = sectorCenter("F7", SIZES.normal)!, spot = s.spotAt(mid.x, mid.z, 24)!, us = [40, 70].map((d) => s.spawn("engineer", 0, b.x + d, b.z + d, 1));
     const put = (where: string) => { c.execute({ plan: "", orders: us.map((u) => ({ do: "build" as const, who: `#${u.id}`, what: "mex", where })) }); return us.map((u) => s.spotAt((u.orders[0] as { x: number }).x, (u.orders[0] as { z: number }).z, 1)!.id); };
     const [one, two] = put("F7");
     expect([one, two !== spot.id]).toEqual([spot.id, true]);

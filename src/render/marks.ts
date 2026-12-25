@@ -1,19 +1,19 @@
 import * as THREE from "three";
-import { WORLD } from "../sim/defs.ts";
+import type { Size } from "../sim/defs.ts";
 import { NOISE } from "./soil.ts";
 import { shared } from "./terrain.ts";
 
-const SIZE = 4096, MAX = 1200, TRACK = 0, SCORCH = 1, FOOT = 2;
+const MAX = 1200, TRACK = 0, SCORCH = 1, FOOT = 2;
 /** Seconds for a fresh mark to wear off. Burnt ground lasts three times as long. */
 const LAST = 150;
 
 /**
  * What the fight leaves on the ground: tracks, footprints and burnt earth. They are painted into one
- * picture of the whole map, two dots to a unit, which the ground shader lays over its own colours. So
+ * picture of the whole map, two dots to a unit (see `dot` in `Size`), which the ground shader lays over its own colours. So
  * they follow every slope, and old marks cost nothing. Red is pressed ground, green is burnt ground.
  */
 export class Marks {
-  private rt = new THREE.WebGLRenderTarget(SIZE, SIZE, { format: THREE.RGFormat, depthBuffer: false, generateMipmaps: false });
+  private rt: THREE.WebGLRenderTarget;
   private scene = new THREE.Scene();
   private wear: THREE.Mesh;
   private cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -26,7 +26,8 @@ export class Marks {
   private steps = 0;
   private fresh = true;
 
-  constructor() {
+  constructor({ world, dot }: Size) {
+    this.rt = new THREE.WebGLRenderTarget((world / dot) * 2, (world / dot) * 2, { format: THREE.RGFormat, depthBuffer: false, generateMipmaps: false });
     const quad = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]);
     this.g.setAttribute("position", new THREE.BufferAttribute(quad, 3));
     for (const [n, at] of [["aA", this.a], ["aB", this.b], ["aC", this.c]] as const) this.g.setAttribute(n, at.setUsage(THREE.DynamicDrawUsage));
@@ -34,7 +35,7 @@ export class Marks {
       depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendEquation: THREE.MaxEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
       vertexShader: /* glsl */ `attribute vec4 aA, aB; attribute vec2 aC; varying vec2 vP, vH; varying vec3 vK; varying vec2 vC;
         void main(){ vP = position.xy; vH = aA.zw; vK = aB.yzw; vC = aC; vec2 f = vec2(sin(aB.x), cos(aB.x)), p = position.xy*aA.zw;
-          gl_Position = vec4((aA.xy + vec2(f.y, -f.x)*p.x + f*p.y)/${(WORLD / 2).toFixed(1)} - 1., 0., 1.); }`,
+          gl_Position = vec4((aA.xy + vec2(f.y, -f.x)*p.x + f*p.y)/${(world / 2).toFixed(1)} - 1., 0., 1.); }`,
       fragmentShader: /* glsl */ `varying vec2 vP, vH; varying vec3 vK; varying vec2 vC; ${NOISE}
         void main(){
           vec2 p = vP*vH; float m = 0., burnt = 0.;

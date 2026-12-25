@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { WORLD } from "../sim/defs.ts";
-import { HGRID } from "../sim/map.ts";
+import type { Size } from "../sim/defs.ts";
+import type { GameMap } from "../sim/map.ts";
 import { fill, pass } from "./frame.ts";
 
 export const NOISE = /* glsl */ `
@@ -9,10 +9,10 @@ float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
   return mix(mix(hash21(i),hash21(i+vec2(1,0)),f.x), mix(hash21(i+vec2(0,1)),hash21(i+vec2(1,1)),f.x), f.y); }`;
 
 /** Reading the pictures of the land. `heightUv`: where a place lies in the one with the heights, which has its dots on the corners of the land. */
-export const LAND = /* glsl */ `
-#define WORLD ${WORLD.toFixed(1)}
+export const LAND = ({ world, grid }: Size) => /* glsl */ `
+#define WORLD ${world.toFixed(1)}
 uniform sampler2D uHeight, uColor, uLand, uParts;
-vec2 heightUv(vec2 p){ return (p/WORLD*${HGRID.toFixed(1)} + .5)/${(HGRID + 1).toFixed(1)}; }`;
+vec2 heightUv(vec2 p){ return (p/WORLD*${grid.toFixed(1)} + .5)/${(grid + 1).toFixed(1)}; }`;
 
 /** Radius of the ground that is kept bare around a metal spot. */
 export const BARE = 11;
@@ -24,19 +24,26 @@ const WORN = 64;
  */
 export class Soil {
   /** root of the colour of the grass; alpha: how much bare rock there is */
-  readonly color = map(2048);
+  readonly color: THREE.WebGLRenderTarget;
   /** how well grass grows, how lush it is, how wet the ground is, how much of the sky it sees */
-  readonly land = map(1024);
+  readonly land: THREE.WebGLRenderTarget;
   /** how much there is of earth, scree, sand, and of what falls from trees */
-  readonly parts = map(1024);
+  readonly parts: THREE.WebGLRenderTarget;
   /** the same before anything was built */
-  private bare = map(1024);
+  private bare: THREE.WebGLRenderTarget;
+  private size: Size;
+  private spots: GameMap["spots"];
   private worn: { x: number; z: number; r: number }[] = [];
   private done = 0;
   private again = false;
 
   /** @param woods how thick the trees stand */
-  constructor(private height: THREE.Texture, private woods: THREE.Texture, private spots: readonly { x: number; z: number }[]) {}
+  constructor(private height: THREE.Texture, private woods: THREE.Texture, map: GameMap) {
+    this.size = map.size; this.spots = map.spots;
+    const { world, dot } = this.size, wide = world / dot;
+    this.color = picture(wide);
+    this.land = picture(wide / 2); this.parts = picture(wide / 2); this.bare = picture(wide / 2);
+  }
 
   /** What is built here wears the ground around it bare. */
   wear(x: number, z: number, r: number): void { this.worn.push({ x, z, r }); }
@@ -50,7 +57,7 @@ export class Soil {
     const list = { value: Array.from({ length: WORN }, () => new THREE.Vector3()) }, n = { value: 0 };
     const m = pass({ uAt: list, uN: n }, /* glsl */ `varying vec2 vUv; uniform vec3 uAt[${WORN}]; uniform int uN; ${NOISE}
       float rag(vec2 p){ float s = 0., a = 1.; for (int i = 0; i < 4; i++) { p = mat2(1.6, 1.2, -1.2, 1.6)*p + 3.7; s += a*(vnoise(p) - .5); a *= .55; } return s; } // turned from one layer to the next, or the edge would follow the map's own directions
-      void main(){ vec2 p = vUv*${WORLD.toFixed(1)}, q = p + vec2(rag(p*.021 + 5.), rag(p*.021 + 23.))*13.; float k = 0., edge = rag(q*.040)*.72; for (int i = 0; i < uN; i++) { float d = distance(p, uAt[i].xy)/uAt[i].z; if (d < 1.9) k = max(k, 1. - smoothstep(.70, 1.55, d + edge)); } if (k <= 0.) discard; gl_FragColor = vec4(1., 0., 0., k); }`, { transparent: true, blending: THREE.CustomBlending, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
+      void main(){ vec2 p = vUv*${this.size.world.toFixed(1)}, q = p + vec2(rag(p*.021 + 5.), rag(p*.021 + 23.))*13.; float k = 0., edge = rag(q*.040)*.72; for (int i = 0; i < uN; i++) { float d = distance(p, uAt[i].xy)/uAt[i].z; if (d < 1.9) k = max(k, 1. - smoothstep(.70, 1.55, d + edge)); } if (k <= 0.) discard; gl_FragColor = vec4(1., 0., 0., k); }`, { transparent: true, blending: THREE.CustomBlending, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
     const auto = gl.autoClear;
     gl.autoClear = false;
     for (; this.done < this.worn.length; this.done += n.value) {
@@ -74,7 +81,7 @@ export class Soil {
     this.done = 0;
     const from = { uHeight: { value: this.height }, uWoods: { value: this.woods }, uBare: { value: this.spots.map((s) => new THREE.Vector2(s.x, s.z)) } };
     for (const [to, what] of [[this.color, 0], [this.land, 1], [this.parts, 2]] as const) {
-      const m = pass(from, /* glsl */ `varying vec2 vUv; uniform vec2 uBare[${Math.max(1, this.spots.length)}]; uniform sampler2D uWoods; ${NOISE}${LAND}
+      const m = pass(from, /* glsl */ `varying vec2 vUv; uniform vec2 uBare[${Math.max(1, this.spots.length)}]; uniform sampler2D uWoods; ${NOISE}${LAND(this.size)}
         float H(vec2 p){ return texture2D(uHeight, heightUv(clamp(p, 0., WORLD))).r; }
         float fbm(vec2 p){ float s = 0., a = .533; for (int i = 0; i < 4; i++) { s += a*vnoise(p); p = mat2(1.6, 1.2, -1.2, 1.6)*p + 3.7; a *= .5; } return s; }
         void main(){
@@ -114,4 +121,4 @@ export class Soil {
   dispose(): void { for (const t of [this.color, this.land, this.parts, this.bare]) t.dispose(); }
 }
 
-const map = (size: number) => new THREE.WebGLRenderTarget(size, size, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 4 });
+const picture = (dots: number) => new THREE.WebGLRenderTarget(dots, dots, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 4 });

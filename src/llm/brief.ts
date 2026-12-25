@@ -1,7 +1,7 @@
 import { BIG } from "../ai/skirmish.ts";
-import { CELL, COLS, DEFS, DEF_IDS, OVERCHARGE, oneOf, type DefId } from "../sim/defs.ts";
+import { DEFS, DEF_IDS, OVERCHARGE, oneOf, type DefId } from "../sim/defs.ts";
 import type { Sim } from "../sim/sim.ts";
-import { LETTERS, sectorOf } from "./places.ts";
+import { LETTERS, sectorOf, sectorSide } from "./places.ts";
 
 /** The part of the prompt that stays the same for the whole match: rules, unit table, map. */
 export function buildBrief(sim: Sim, me: number, style: string): string {
@@ -22,12 +22,14 @@ export function buildBrief(sim: Sim, me: number, style: string): string {
   const made = (id: DefId) => DEFS[id].build!.options.map((o) => DEFS[o]).filter((o) => !o.from), avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
   const perMetal = (id: DefId) => Math.round(avg(made(id).map((o) => o.energy / o.metal))), takes = (k: "metal" | "energy") => Math.round((avg(made("air_factory_2").map((o) => o[k] / o.work)) * DEFS.air_factory_2.build!.power) / 10) * 10;
   const up = DEFS.land_factory_2, wing = DEFS.air_factory_2, deep = DEFS.mex_2, plant = DEFS.fusion, rows: string[] = [];
+  // of the cells of a sector so many make it water, cliff or broken ground
+  const { size } = sim.map, n = size.cols / 16, many = (n * n * 26) / 64;
   for (let r = 0; r < 16; r++) {
     let s = String(r + 1).padStart(2) + " ";
     for (let c = 0; c < 16; c++) {
       let wet = 0, cliff = 0;
-      for (let z = 0; z < 8; z++) for (let x = 0; x < 8; x++) { const i = (r * 8 + z) * COLS + c * 8 + x; if (sim.map.water[i]) wet++; else if (sim.map.blocked[i]) cliff++; }
-      s += wet > 26 ? "~" : cliff > 26 ? "^" : wet + cliff > 26 ? "x" : ".";
+      for (let z = 0; z < n; z++) for (let x = 0; x < n; x++) { const i = (r * n + z) * size.cols + c * n + x; if (sim.map.water[i]) wet++; else if (sim.map.blocked[i]) cliff++; }
+      s += wet > many ? "~" : cliff > many ? "^" : wet + cliff > many ? "x" : ".";
     }
     rows.push(s);
   }
@@ -35,7 +37,7 @@ export function buildBrief(sim: Sim, me: number, style: string): string {
   const spots = sim.map.spots
     .map((s) => ({ s, d: Math.hypot(s.x - home.x, s.z - home.z) }))
     .sort((a, b) => a.d - b.d)
-    .map(({ s, d }) => `${s.id}@${sectorOf(s.x, s.z)}(${Math.round(d)})`)
+    .map(({ s, d }) => `${s.id}@${sectorOf(s.x, s.z, size)}(${Math.round(d)})`)
     .join(" ");
 
   return `You command one side in Vigrid, a real-time strategy game in the style of Supreme Commander and Beyond All Reason. The game keeps running while you think. Every few seconds you get a REPORT and answer with ORDERS. Destroy the enemy commander to win. If your commander dies you lose.
@@ -50,11 +52,11 @@ ${factories}
 ${upgrades} An upgrade goes through the queue. A factory makes nothing while its upgrade runs, but an extractor goes on mining, and several can be upgraded with one order that names them all, by id or by metal spot. The line EXTRACTORS in the report has both. Builders can assist. An upgrade is taken once, also with repeat on, and keeps the queue. Cancelling it gives back what it has cost so far, but only as much as your storage has room for: usually most of the energy of an extractor's upgrade, and less than half of a factory's.
 Raiders are cheap map control and kill undefended extractors. For the same metal, heavy_tank beats tank, and bastion beats heavy_tank. sniper behind tanks beats heavy_tank, but loses to an army of tanks only. Artillery outranges towers but needs tanks in front; together they beat an army of tanks only, but lose to heavy_tank in fights below about 8000 M a side. Aircraft ignore terrain. For the same metal, heavy_fighter beats fighter and lives longer over aa_tower, but still loses to aa_tower and to flak. Unless told to focus, heavy_bomber chooses buildings before units. 2 of them also break a level 1 factory in one run, but 4 aa_tower beside a bastion stop them. Against tanks, bomber does more for the same metal. Units fire on their own at anything in range.
 
-MAP ${16}x${16} sectors, ${CELL * 8} units each, columns ${LETTERS[0]}-${LETTERS[15]} west to east, rows 1-16 north to south.
+MAP ${16}x${16} sectors, ${sectorSide(size)} units each, columns ${LETTERS[0]}-${LETTERS[15]} west to east, rows 1-16 north to south.
    ${LETTERS}
 ${rows.join("\n")}
 (. open, ~ water, ^ cliffs, x broken ground. Ground units cannot cross water or cliffs; pathfinding is automatic.)
-Your base: ${sectorOf(home.x, home.z)}. Enemy base starts at: ${sectorOf(foe.x, foe.z)}.
+Your base: ${sectorOf(home.x, home.z, size)}. Enemy base starts at: ${sectorOf(foe.x, foe.z, size)}.
 Metal spots, nearest first, with distance from your base: ${spots}
 
 HOW TO ORDER

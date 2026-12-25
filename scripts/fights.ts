@@ -7,7 +7,6 @@
  * So does the order of the kinds, because the first stands in front: tank+sniper wins 68% against heavy_tank on maps 1-40, sniper+tank 7%.
  */
 import { DEFS, DEF_IDS, type DefId } from "../src/sim/defs.ts";
-import { Nav } from "../src/sim/nav.ts";
 import { Sim } from "../src/sim/sim.ts";
 
 const SIZES = [2800, 3500, 4200, 5600, 7000], AT_ONCE = 10, KINDS: DefId[] = DEF_IDS.filter((id) => id !== "commander");
@@ -51,7 +50,7 @@ export function fight(s: Sim, armies: string[], metal: number): [number, number]
     const team = muster(army, metal), row = Math.ceil(team.length / 3), dir = p ? 1 : -1;
     const units = team.map((id, i) => {
       let x = at.x + dir * (290 + Math.floor(i / row) * 24), z = at.z + ((i % row) - (row - 1) / 2) * 22;
-      if (s.nav.blockedAt(x, z)) ({ x, z } = Nav.center(s.nav.nearestFree(x, z)));
+      if (s.nav.blockedAt(x, z)) ({ x, z } = s.nav.center(s.nav.nearestFree(x, z)));
       const u = s.spawn(id, p, x, z, 1);
       u.heading = (-dir * Math.PI) / 2;
       return u.id;

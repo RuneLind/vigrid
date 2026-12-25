@@ -1,8 +1,7 @@
-import { WORLD } from "../sim/defs.ts";
+import type { Size } from "../sim/defs.ts";
 
 export const FOV = 45;
 export const MIN_DIST = 75;
-export const MAX_DIST = 2750;
 /** Between these distances the view turns from 3D battlefield into strategic map. */
 export const ICON_FROM = 620;
 export const ICON_FULL = 1000;
@@ -23,18 +22,23 @@ export function tiltAt(dist: number): number {
  * animation, including while the tilt changes.
  */
 export class StrategicCamera {
-  x = WORLD / 2; z = WORLD / 2; y = 0;
-  dist = MAX_DIST;
-  goal = MAX_DIST;
+  x: number; z: number; y = 0;
+  dist: number;
+  goal: number;
   w = 1; h = 1;
   private anchor: { sx: number; sy: number; x: number; y: number; z: number } | null = null;
   private glide: { x: number; z: number } | null = null;
 
-  constructor(private heightAt: (x: number, z: number) => number) {}
+  constructor(private heightAt: (x: number, z: number) => number, readonly size: Size) {
+    this.x = this.z = size.world / 2;
+    this.dist = this.goal = size.farthest;
+  }
 
   get tilt(): number { return tiltAt(this.dist); }
   /** 0 = battlefield, 1 = strategic map */
   get strategic(): number { return smoothstep(ICON_FROM, ICON_FULL, this.dist); }
+  /** Is this a look at the map as a whole, or on the way there? */
+  get overview(): boolean { return this.goal > this.size.overview; }
   get unitsPerPixel(): number { return (2 * TAN * this.dist) / this.h; }
 
   position() {
@@ -57,9 +61,10 @@ export class StrategicCamera {
 
   /** Ground point under a pixel, following the terrain. */
   pick(px: number, py: number): { x: number; y: number; z: number } {
+    const { world } = this.size;
     let y = this.y, g = this.onPlane(px, py, y);
     for (let i = 0; i < 6; i++) {
-      y = this.heightAt(clamp(g.x, 0, WORLD), clamp(g.z, 0, WORLD));
+      y = this.heightAt(clamp(g.x, 0, world), clamp(g.z, 0, world));
       g = this.onPlane(px, py, y);
     }
     return { x: g.x, y, z: g.z };
@@ -76,7 +81,7 @@ export class StrategicCamera {
   zoom(factor: number, px: number, py: number): void {
     const a = this.anchor;
     if (!a || Math.hypot(a.sx - px, a.sy - py) > 2) this.anchor = { sx: px, sy: py, ...this.pick(px, py) };
-    this.goal = clamp(this.goal * factor, MIN_DIST, MAX_DIST);
+    this.goal = clamp(this.goal * factor, MIN_DIST, this.size.farthest);
     this.glide = null;
   }
 
@@ -93,10 +98,10 @@ export class StrategicCamera {
   flyTo(x: number, z: number, dist?: number): void {
     this.glide = { x, z };
     this.anchor = null;
-    if (dist) this.goal = clamp(dist, MIN_DIST, MAX_DIST);
+    if (dist) this.goal = clamp(dist, MIN_DIST, this.size.farthest);
   }
   jump(x: number, z: number, dist: number): void {
-    this.x = x; this.z = z; this.dist = this.goal = clamp(dist, MIN_DIST, MAX_DIST);
+    this.x = x; this.z = z; this.dist = this.goal = clamp(dist, MIN_DIST, this.size.farthest);
     this.anchor = this.glide = null;
     this.clampFocus();
     this.y = this.heightAt(this.x, this.z);
@@ -104,8 +109,8 @@ export class StrategicCamera {
 
   /** Overview and back: from far away dive to the cursor, otherwise pull out to the whole map. */
   toggleOverview(px: number, py: number): void {
-    if (this.goal > 1500) { const g = this.pick(px, py); this.flyTo(g.x, g.z, 330); }
-    else this.flyTo(WORLD / 2, WORLD / 2, MAX_DIST);
+    if (this.overview) { const g = this.pick(px, py); this.flyTo(g.x, g.z, 330); }
+    else this.flyTo(this.size.world / 2, this.size.world / 2, this.size.farthest);
   }
 
   update(dt: number): void {
@@ -136,10 +141,10 @@ export class StrategicCamera {
   }
 
   private clampFocus(): void {
-    const hz = TAN * this.dist * 0.82, hx = hz * (this.w / this.h);
-    const lx = Math.min(WORLD / 2, hx), lz = Math.min(WORLD / 2, hz);
-    this.x = clamp(this.x, lx, WORLD - lx);
-    this.z = clamp(this.z, lz, WORLD - lz);
+    const { world } = this.size, hz = TAN * this.dist * 0.82, hx = hz * (this.w / this.h);
+    const lx = Math.min(world / 2, hx), lz = Math.min(world / 2, hz);
+    this.x = clamp(this.x, lx, world - lx);
+    this.z = clamp(this.z, lz, world - lz);
   }
 
   /** Rectangle of ground on screen, padded, for culling. */

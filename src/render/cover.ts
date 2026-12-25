@@ -1,4 +1,6 @@
 import * as THREE from "three";
+import type { Size } from "../sim/defs.ts";
+import type { GameMap } from "../sim/map.ts";
 import { Rng } from "../sim/rng.ts";
 import { SLAB, SPREAD } from "./earth.ts";
 import { BERRY, FERN, GRASS, HEATHER, HERB, LEAF, REED } from "./leaves.ts";
@@ -14,11 +16,11 @@ const NEAR = { tile: 300, n: 24000, cards: 3, full: 120, gone: 235 }, WIDE = { t
 type Ring = typeof NEAR;
 
 /** Where one of them is, and what is there. Gives back how much of it there is to see. */
-const PLACE = (r: Ring) => /* glsl */ `attribute vec4 aAt; uniform vec2 uEye; uniform vec4 uBox; uniform float uSize; uniform sampler2D uShape, uMarks;
-${NOISE}${LAND}
+const PLACE = (r: Ring, size: Size) => /* glsl */ `attribute vec4 aAt; uniform vec2 uEye; uniform vec4 uBox; uniform float uSize; uniform sampler2D uShape, uMarks;
+${NOISE}${LAND(size)}
 float place(out vec2 at, out vec3 pos){
   const float T = ${r.tile.toFixed(1)}; at = uEye + mod(aAt.xy*T - uEye + T*.5, T) - T*.5;
-  vec4 s = texture2D(uShape, (at + .5)/WORLD); pos = vec3(at.x + s.x, s.y, at.y + s.z); // on the ground as it is drawn
+  vec4 s = texture2D(uShape, (at + .5*${size.dot.toFixed(1)})/WORLD); pos = vec3(at.x + s.x, s.y, at.y + s.z); // on the ground as it is drawn
   if (min(min(at.x, at.y), WORLD - max(at.x, at.y)) < 1.5 || at.x < uBox.x || at.x > uBox.y || at.y < uBox.z || at.y > uBox.w) return 0.; // the map ends there, or the picture
   return uSize*(1. - smoothstep(.42, .5, length(at - uEye)/T));
 }`;
@@ -30,8 +32,12 @@ export class Cover {
   private box = { value: new THREE.Vector4() };
   private rings: { ring: Ring; mesh: THREE.Mesh; size: { value: number } }[];
 
-  /** @param bare places where nothing grows, such as the metal spots */
-  constructor(private bare: readonly { x: number; z: number }[]) {
+  private size: Size;
+  /** places where nothing grows */
+  private bare: readonly { x: number; z: number }[];
+
+  constructor(map: Pick<GameMap, "size" | "spots">) {
+    this.size = map.size; this.bare = map.spots;
     this.rings = [this.plants(NEAR), this.plants(WIDE), this.stones(STONES)];
     for (const r of this.rings) { r.mesh.frustumCulled = false; r.mesh.receiveShadow = true; this.group.add(r.mesh); }
   }
@@ -55,7 +61,7 @@ export class Cover {
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.uniforms(size));
       s.vertexShader = s.vertexShader
-        .replace("#include <common>", `#include <common>\nuniform float uTime; varying vec3 vTint, vExtra, vAt; varying vec2 vXZ; ${PLACE(r)}`)
+        .replace("#include <common>", `#include <common>\nuniform float uTime; varying vec3 vTint, vExtra, vAt; varying vec2 vXZ; ${PLACE(r, this.size)}`)
         .replace("#include <beginnormal_vertex>", "vec3 objectNormal = normal;")
         .replace("#include <begin_vertex>", /* glsl */ `
           vec2 at; vec3 root, transformed = vec3(0., -99., 0.); float s = place(at, root); vXZ = at; vTint = vExtra = vec3(0.); vAt = vec3(position.x*.5 + .5, position.y, ${GRASS.toFixed(1)});
@@ -80,14 +86,14 @@ export class Cover {
         .replace("#include <project_vertex>", "vec4 mvPosition = viewMatrix*vec4(transformed, 1.); gl_Position = projectionMatrix*mvPosition;")
         .replace("#include <worldpos_vertex>", "vec4 worldPosition = vec4(transformed, 1.);");
       s.fragmentShader = s.fragmentShader
-        .replace("#include <common>", `#include <common>\nvarying vec3 vTint, vExtra, vAt; varying vec2 vXZ;${FOG}${LEAF}`)
+        .replace("#include <common>", `#include <common>\nvarying vec3 vTint, vExtra, vAt; varying vec2 vXZ;${FOG(this.size)}${LEAF}`)
         .replace("#include <color_fragment>", "vec4 t = leafAt(vec3(vAt.xy, floor(vAt.z + .5)), dFdx(vAt.xy), dFdy(vAt.xy)); if (t.a < .03) discard; diffuseColor = vec4(vTint*t.g + vExtra*t.r + vec3(.100, .062, .030)*t.b, t.a);")
         .replace("#include <normal_fragment_begin>", "vec3 normal = normalize(vNormal), nonPerturbedNormal = normal; float faceDirection = 1.;")
         // against the sun it shines
         .replace("#include <aomap_fragment>", "reflectedLight.directDiffuse += directLight.color*diffuseColor.rgb*vec3(1.1, 1.12, .6)*pow(max(0., dot(-geometryViewDir, directLight.direction)*.5 + .5), 3.)*vAt.y*.20;")
         .replace("#include <opaque_fragment>", "outgoingLight = warFog(outgoingLight, vXZ);\n#include <opaque_fragment>");
     };
-    m.customProgramCacheKey = () => `plants ${r.tile}`;
+    m.customProgramCacheKey = () => `plants ${r.tile} ${this.size.name}`;
     const mesh = new THREE.Mesh(g, m);
     mesh.renderOrder = 0.6; // after the ground, and unknown to what looks for corners: each blade would get a dark spot round it
     return { ring: r, mesh, size };
@@ -100,7 +106,7 @@ export class Cover {
     m.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, this.uniforms(size));
       s.vertexShader = s.vertexShader
-        .replace("#include <common>", `#include <common>\nuniform vec2 uBare[${Math.max(1, this.bare.length)}]; varying vec3 vW, vTint, vUp; ${PLACE(r)}`)
+        .replace("#include <common>", `#include <common>\nuniform vec2 uBare[${Math.max(1, this.bare.length)}]; varying vec3 vW, vTint, vUp; ${PLACE(r, this.size)}`)
         .replace("#include <beginnormal_vertex>", "float a0 = aAt.z*6.283; mat3 turn = mat3(cos(a0), 0., -sin(a0), 0., 1., 0., sin(a0), 0., cos(a0)); vec3 objectNormal = vUp = turn*normal;")
         .replace("#include <begin_vertex>", /* glsl */ `
           vec2 at; vec3 root, transformed = vec3(0., -99., 0.); float s = place(at, root); vTint = vec3(0.);
@@ -116,10 +122,11 @@ export class Cover {
         .replace("#include <project_vertex>", "vec4 mvPosition = viewMatrix*vec4(transformed, 1.); gl_Position = projectionMatrix*mvPosition;")
         .replace("#include <worldpos_vertex>", "vec4 worldPosition = vec4(transformed, 1.);");
       s.fragmentShader = s.fragmentShader
-        .replace("#include <common>", `#include <common>\nvarying vec3 vW, vTint, vUp; uniform sampler2DArray uTops;${FOG}`)
+        .replace("#include <common>", `#include <common>\nvarying vec3 vW, vTint, vUp; uniform sampler2DArray uTops;${FOG(this.size)}`)
         .replace("#include <color_fragment>", `vec4 t = texture(uTops, vec3((vW.xz + vW.y*.6)/${(SPREAD[SLAB]! * 0.3).toFixed(1)}, ${SLAB.toFixed(1)})); diffuseColor.rgb = mix(vTint*t.rgb*2., vec3(.075, .096, .030)*(.5 + t.g*1.1), smoothstep(.75, .95, vUp.y + t.a*.3 - .15)*.45);`)
         .replace("#include <opaque_fragment>", "outgoingLight = warFog(outgoingLight, vW.xz);\n#include <opaque_fragment>");
     };
+    m.customProgramCacheKey = () => `stones ${this.bare.length} ${this.size.name}`;
     return { ring: r, mesh: new THREE.Mesh(g, m), size };
   }
 

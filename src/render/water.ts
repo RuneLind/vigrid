@@ -1,16 +1,17 @@
 import * as THREE from "three";
-import { WORLD } from "../sim/defs.ts";
+import type { Size } from "../sim/defs.ts";
 import { SKY } from "./sky.ts";
 import { LAND } from "./soil.ts";
 import { FOG, shared } from "./terrain.ts";
 
 /** The lakes: one sheet over the whole land, which shows where that lies lower. */
-export function water(): THREE.Mesh {
-  const g = new THREE.PlaneGeometry(WORLD, WORLD).rotateX(-Math.PI / 2).translate(WORLD / 2, -0.6, WORLD / 2);
+export function water(size: Size): THREE.Mesh {
+  const { world } = size;
+  const g = new THREE.PlaneGeometry(world, world).rotateX(-Math.PI / 2).translate(world / 2, -0.6, world / 2);
   const m = new THREE.ShaderMaterial({
     uniforms: shared, transparent: true, // it hides the bed also from what asks how far away things are
     vertexShader: "varying vec3 vW; void main(){ vW = position; gl_Position = projectionMatrix*viewMatrix*vec4(position,1.); }",
-    fragmentShader: /* glsl */ `varying vec3 vW; uniform sampler2D uRipple; ${LAND}${SKY}${FOG}
+    fragmentShader: /* glsl */ `varying vec3 vW; uniform sampler2D uRipple; ${LAND(size)}${SKY}${FOG(size)}
       void main(){
         vec2 p = vW.xz; float t = uTime, px = length(fwidth(p)); const mat2 R = mat2(.80,.60,-.60,.80);
         float deep = max(0., -.6 - texture2D(uHeight, heightUv(p)).r);

@@ -2,12 +2,13 @@ import { describe, expect, test } from "bun:test";
 import * as THREE from "three";
 import type { Kind } from "../src/render/plants.ts";
 import { Terrain, shared } from "../src/render/terrain.ts";
-import { WORLD } from "../src/sim/defs.ts";
+import { SIZES } from "../src/sim/defs.ts";
 import { heightAt } from "../src/sim/map.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { Sim } from "../src/sim/sim.ts";
 import { things, type Thing } from "./measure.ts";
 
+const WORLD = SIZES.normal.world;
 const ALL = { x0: 0, x1: WORLD, z0: 0, z1: WORLD };
 type View = typeof ALL;
 
@@ -60,7 +61,7 @@ describe("what grows and lies on the land", () => {
     const { s, t, look } = land(), sent = () => (t.woods.group.children as THREE.InstancedMesh[]).reduce((n, m) => n + m.instanceMatrix.version, 0), tree = look().find((o) => TREES.includes(o.kind))!;
     const after = (f: () => void) => { const n = sent(); f(); return sent() > n; }, still = () => { for (let i = 0; i < 5; i++) look(ALL, 300, 0.1); };
     expect([after(still), after(() => look({ ...ALL, x0: 500 }))]).toEqual([false, true]);
-    look(); expect([after(still), after(() => { s.nav.setOccupied([Nav.cell(tree.x, tree.z)], 99); look(); }), after(still)]).toEqual([false, true, false]);
+    look(); expect([after(still), after(() => { s.nav.setOccupied([s.nav.cell(tree.x, tree.z)], 99); look(); }), after(still)]).toEqual([false, true, false]);
     const other = look().find((o) => TREES.includes(o.kind))!; expect([after(() => { t.woods.fell(other.x, other.z, 1, 1, 0); look(ALL, 300, 0.1); }), after(() => look(ALL, 300, 5)), after(still)]).toEqual([true, true, false]);
   });
 
@@ -70,12 +71,12 @@ describe("what grows and lies on the land", () => {
   });
 
   test("a tree that made way for a building does not grow back when the building falls, but the metal under a mine shows again", () => {
-    const { s, t, look } = land(), all = look(), tree = all.find((o) => TREES.includes(o.kind))!, ore = all.find((o) => o.kind === "ore")!, [a, b] = [Nav.cell(tree.x, tree.z), Nav.cell(ore.x, ore.z)], left = all.filter((o) => Nav.cell(o.x, o.z) !== a), at = (l: Thing[]) => l.map((o) => [o.kind, o.x, o.z]);
-    s.nav.setOccupied([a, b], 99); expect(at(look())).toEqual(at(left.filter((o) => Nav.cell(o.x, o.z) !== b)));
+    const { s, t, look } = land(), all = look(), tree = all.find((o) => TREES.includes(o.kind))!, ore = all.find((o) => o.kind === "ore")!, [a, b] = [s.nav.cell(tree.x, tree.z), s.nav.cell(ore.x, ore.z)], left = all.filter((o) => s.nav.cell(o.x, o.z) !== a), at = (l: Thing[]) => l.map((o) => [o.kind, o.x, o.z]);
+    s.nav.setOccupied([a, b], 99); expect(at(look())).toEqual(at(left.filter((o) => s.nav.cell(o.x, o.z) !== b)));
     s.nav.setOccupied([a, b], 0); const now = look();
-    expect([now.some((o) => o.kind === "ore" && o.x === ore.x && o.z === ore.z), now.some((o) => Nav.cell(o.x, o.z) === a)]).toEqual([true, false]);
-    expect(now.filter((o) => TREES.includes(o.kind)).length).toBe(left.filter((o) => TREES.includes(o.kind) && Nav.cell(o.x, o.z) !== b).length);
-    const other = new Nav(s.map.blocked), c = Nav.cell(ore.x, ore.z); other.occupied[c] = 5; other.version = s.nav.version; // somebody else looks, who knows of a mine there
+    expect([now.some((o) => o.kind === "ore" && o.x === ore.x && o.z === ore.z), now.some((o) => s.nav.cell(o.x, o.z) === a)]).toEqual([true, false]);
+    expect(now.filter((o) => TREES.includes(o.kind)).length).toBe(left.filter((o) => TREES.includes(o.kind) && s.nav.cell(o.x, o.z) !== b).length);
+    const other = new Nav(s.map.blocked), c = s.nav.cell(ore.x, ore.z); other.occupied[c] = 5; other.version = s.nav.version; // somebody else looks, who knows of a mine there
     t.update(0, other, 300, ALL); expect(things(t).some((o) => o.kind === "ore" && o.x === ore.x && o.z === ore.z)).toBe(false);
   });
 
@@ -144,10 +145,10 @@ describe("the land", () => {
   test("is as it was before the match for another who looks at it, and what that one sees leaves its marks anew", () => {
     const { s, t, look } = land(), was = look(), spruce = was.filter((o) => o.kind === "spruce"), [a, b] = [spruce[0]!, spruce.at(-1)!], made: number[] = [];
     const soil = (t as unknown as { soil: { wear(x: number, z: number, r: number): void } }).soil, wear = soil.wear.bind(soil); soil.wear = (...v) => { made.push(v[0]); wear(...v); };
-    s.nav.setOccupied([Nav.cell(a.x, a.z)], 9); t.wear(9, a.x, a.z, 16); t.woods.fell(b.x, b.z, 6);
+    s.nav.setOccupied([s.nav.cell(a.x, a.z)], 9); t.wear(9, a.x, a.z, 16); t.woods.fell(b.x, b.z, 6);
     look(ALL, 300, 1); const then = look(ALL, 300, 1);
     expect([then.length < was.length, then.some((o) => o.x === b.x && o.z === b.z && o.up.y < 0.6)]).toEqual([true, true]);
-    s.nav.setOccupied([Nav.cell(a.x, a.z)], 0); t.forget();
+    s.nav.setOccupied([s.nav.cell(a.x, a.z)], 0); t.forget();
     expect(look(ALL, 300, 5)).toEqual(was);
     t.woods.fell(b.x, b.z, 6); t.wear(9, a.x, a.z, 16); look(ALL, 300, 1);
     expect([look(ALL, 300, 1).some((o) => o.x === b.x && o.z === b.z && o.up.y < 0.6), made]).toEqual([true, [a.x, a.x]]);

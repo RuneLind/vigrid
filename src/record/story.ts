@@ -2,7 +2,7 @@
 import { modelName } from "../llm/choices.ts";
 import { sectorOf } from "../llm/places.ts";
 import type { LlmOrder } from "../llm/schema.ts";
-import type { DefId } from "../sim/defs.ts";
+import { SIZES, type DefId, type Size } from "../sim/defs.ts";
 import { shortOf } from "../sim/short.ts";
 import type { Command, Player } from "../sim/sim.ts";
 import type { Contestant, Economy, Fate, Line, MatchInfo, TypeInfo, readLog } from "./log.ts";
@@ -66,6 +66,7 @@ export interface Means {
 export interface Moment { fell?: number; now?: Economy; short?: Shortage["of"]; /** until then */ stats?: Player["stats"] }
 export interface Story {
   info: MatchInfo & { started: string; types: Record<string, Partial<TypeInfo>> };
+  /** of the map */ size: Size;
   lines: Line[]; /** it has an end, and could be read to the last line */ whole: boolean; /** in ticks */ length: number; /** none: it has no end */ how?: Of<"end">["how"]; winner?: number;
   sides: Side[]; turns: Turn[]; orders: OrderRow[]; units: Map<number, Life>;
   /** in the order they went. Those that fell with their commander are not here */ losses: Life[];
@@ -99,15 +100,15 @@ const wrote = (f: Fate): string => {
 export const kindOf = (r: { got: Got }): Kind => (r.got === "taken" || r.got === "part" ? r.got : "refused");
 
 /** Who was given a command, what it says and where. */
-function reading(s: Pick<Story, "info">, cmd: Command): Pick<OrderRow, "units" | "what" | "where" | "queued" | "target" | "types"> {
+function reading(s: Pick<Story, "info" | "size">, cmd: Command): Pick<OrderRow, "units" | "what" | "where" | "queued" | "target" | "types"> {
   if (cmd.c === "stop") return { units: cmd.units, what: "Stop", where: "", types: [] };
   if (cmd.c === "order") {
     const o = cmd.order, what = (VERBS[o.t] ?? o.t) + (o.t === "build" ? ` ${typeName(s, o.def)}` : "");
-    return { units: cmd.units, what, where: "x" in o ? sectorOf(o.x, o.z) : "", queued: !!cmd.queue, types: o.t === "build" ? [o.def] : [], ...("target" in o && { target: o.target }) };
+    return { units: cmd.units, what, where: "x" in o ? sectorOf(o.x, o.z, s.size) : "", queued: !!cmd.queue, types: o.t === "build" ? [o.def] : [], ...("target" in o && { target: o.target }) };
   }
   const units = [cmd.factory];
   if (cmd.c === "produce") return { units, what: s.info.types[cmd.def]?.from ? `${cmd.count < 0 ? "Call off upgrade" : "Upgrade"} to ${typeName(s, cmd.def)}` : `${cmd.count < 0 ? "Call off" : "Make"} ${Math.abs(cmd.count)} ${typeName(s, cmd.def)}`, where: "", types: [cmd.def] };
-  return cmd.c === "rally" ? { units, what: "Send new units to", where: sectorOf(cmd.x, cmd.z), types: [] } : { units, what: `Repeat ${cmd.on ? "on" : "off"}`, where: "", types: [] };
+  return cmd.c === "rally" ? { units, what: "Send new units to", where: sectorOf(cmd.x, cmd.z, s.size), types: [] } : { units, what: `Repeat ${cmd.on ? "on" : "off"}`, where: "", types: [] };
 }
 
 /** What the match said to a command. The log has no reason for one that nobody took, but there are only two: no room for more orders, or a unit was to help or guard itself. */
@@ -237,7 +238,7 @@ export function tell({ lines, whole }: ReturnType<typeof readLog>): Story {
   const first = lines[0];
   if (first?.e !== "match") throw new Error("this is not the log of a match");
   const info = first, end = lines.find((l) => l.e === "end"), over = lines.find((l) => l.e === "over");
-  const sides: Side[] = first.players.map((p) => ({ ...p, called: called(p), unheard: [], cost: null, unpriced: 0, tokens: null })), units = new Map<number, Life>(), s = { info, units };
+  const sides: Side[] = first.players.map((p) => ({ ...p, called: called(p), unheard: [], cost: null, unpriced: 0, tokens: null })), units = new Map<number, Life>(), s = { info, size: SIZES.normal, units };
   const turns: Turn[] = [], orders: OrderRow[] = [], losses: Life[] = [], open = new Map<string, Turn>(), turnOf = (side: number, turn: number) => open.get(`${side} ${turn}`);
   const born = (l: Thing & { tick: number }) => { let u = units.get(l.id); if (!u) units.set(l.id, (u = { id: l.id, side: l.side, types: [{ tick: l.tick, type: l.type }] })); return u; };
   // The first recordings counted only the orders that could be read when they said which one a command came from. They also knew less of each type.
@@ -305,7 +306,7 @@ export function tell({ lines, whole }: ReturnType<typeof readLog>): Story {
   }
   const tallies = count(s, lines, sides.length);
   return {
-    info, lines, whole, sides, units, turns, orders, losses, length: end?.tick ?? lines.reduce((m, l) => Math.max(m, l.tick), 0), how: end?.how, winner: end?.winner ?? over?.winner,
+    info, size: s.size, lines, whole, sides, units, turns, orders, losses, length: end?.tick ?? lines.reduce((m, l) => Math.max(m, l.tick), 0), how: end?.how, winner: end?.winner ?? over?.winner,
     tallies, graphs: graph(s, lines, sides.length), economy: means(lines, tallies),
   };
 }
@@ -373,7 +374,7 @@ export interface Event { tick: number; text: string; unit?: number; row?: OrderR
 export function lifeOf(s: Story, id: number): Event[] {
   const out: (Event & { at: number })[] = [], u = s.units.get(id), part = (v: number) => `${Math.floor(v * 100)}%`;
   s.lines.forEach((l, at) => {
-    const put = (text: string, more: Partial<Event> = {}) => out.push({ at, tick: l.tick, text, ...more }), where = "x" in l && "z" in l ? ` in ${sectorOf(l.x, l.z)}` : "", name = "type" in l ? typeName(s, l.type) : "";
+    const put = (text: string, more: Partial<Event> = {}) => out.push({ at, tick: l.tick, text, ...more }), where = "x" in l && "z" in l ? ` in ${sectorOf(l.x, l.z, s.size)}` : "", name = "type" in l ? typeName(s, l.type) : "";
     if (l.e === "started" && l.id === id) put(l.built >= 1 ? `Was there from the start${where}` : `Building began${where}`);
     else if (l.e === "finished" && l.id === id) put(l.factory === undefined ? "Finished" : `Left ${unitName(s, l.factory, l.tick)}${where}`, { unit: l.factory });
     else if (l.e === "finished" && l.factory === id) put(`Made ${name} #${l.id}`, { unit: l.id });
