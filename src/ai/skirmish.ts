@@ -1,4 +1,4 @@
-import { DEFS, WORLD, starts, wasOnce, worth, type DefId, type UnitDef } from "../sim/defs.ts";
+import { BIG_WORKS, DEFS, WORLD, starts, wasOnce, worth, type DefId, type UnitDef } from "../sim/defs.ts";
 import { gap, onOrder, type Ghost, type Order, type Player, type Sim, type Unit } from "../sim/sim.ts";
 import { Rng } from "../sim/rng.ts";
 
@@ -106,7 +106,7 @@ export class SkirmishAI {
       const boss = b.def.id === "commander" || b.def.id === "engineer_2"; // these two take no far metal spots
       const order = (id: DefId, x: number, z: number, room?: number) => {
         const at = sim.findPlacement(id, x, z, room);
-        return !!at && sim.issue(me, { c: "order", units: [b.id], order: { t: "build", def: id, x: at.x, z: at.z } }) === null;
+        return !!at && !(BIG_WORKS.includes(id) && danger(at)) && sim.issue(me, { c: "order", units: [b.id], order: { t: "build", def: id, x: at.x, z: at.z } }) === null;
       };
       const nearHome = (id: DefId, room?: number) => order(id, this.home.x + this.rng.range(-70, 70), this.home.z + this.rng.range(-70, 70), room);
       /** A plant or a Forge, if fewer than `most` stand or have a Sindre: one that was left goes before a new one. Left ones do not count, or one beside an enemy would keep it from beginning another. */

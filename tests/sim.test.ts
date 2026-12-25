@@ -1596,6 +1596,19 @@ describe("the script's upgrades", () => {
       return { ...t, sindres: us, vs, stand, tower, to, go: () => { t.look(); return us.map(to); }, others: () => t.us.map(to) };
     };
 
+    test("it begins no fusion plant and no Forge beside an armed enemy it knows of, but other buildings as before", () => {
+      for (const plant of [false, true]) for (const what of ["tank", "tower", "nobody"] as const) for (const where of ["there", "at home"] as const) {
+        const t = left(plant ? [["fusion", 200, 1]] : []), place = t.s.findPlacement("forge", t.b.x, t.b.z - 500 * Math.sign(t.b.z - WORLD / 2))!, at = where === "there" ? place : t.b;
+        t.s.findPlacement = () => place;
+        if (what === "tank") { t.s.spawn("tank", 1, at.x + 60, at.z, 1); t.s.spawn("raider", 0, at.x + 90, at.z, 1); t.s["updateFog"](); }
+        if (what === "tower") t.tower(at);
+        expect([plant, what, where, t.go()[0]]).toEqual([plant, what, where, where === "there" && what !== "nobody" ? null : plant ? "forge" : "fusion"]);
+      }
+      const t = left([]), place = t.s.findPlacement("solar", t.b.x, t.b.z)!;
+      t.s.findPlacement = () => place; t.tower(place); t.p.incE = 0;
+      t.look(); expect(t.sindres[0]!.orders[0]).toMatchObject({ t: "build", def: "solar", ...place });
+    });
+
     test("a Sindre goes on with a plant or a Forge that was left, and nobody else does", () => {
       for (const id of ["fusion", "forge"] as const) {
         const stands: [DefId, number, number][] = id === "forge" ? [["fusion", 250, 1]] : [], n = stands.length;
