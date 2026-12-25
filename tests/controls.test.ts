@@ -40,7 +40,7 @@ async function hands(s: Sim, sel: Unit[], side = 0) {
     click(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 2, ...more })); win.emit("pointerup", at(p, { button: 2, ...more })); },
   };
 }
-const setup = () => { const s = new Sim(7, [{ name: "A" }, { name: "B" }]), b = s.commander(0)!, p = Nav.center(s.nav.nearestFree(b.x + 60, b.z + 60)), e = s.spawn("engineer", 0, p.x, p.z, 1); s.step(); return { s, e }; };
+const setup = (id: DefId = "engineer") => { const s = new Sim(7, [{ name: "A" }, { name: "B" }]), b = s.commander(0)!, p = Nav.center(s.nav.nearestFree(b.x + 60, b.z + 60)), e = s.spawn(id, 0, p.x, p.z, 1); s.step(); return { s, e }; };
 /** An extractor that holds its metal spot, as one built in a match does. */
 const mex = (s: Sim, owner: number, p: { id: string; x: number; z: number }, def: DefId = "mex") => { const m = s.spawn(def, owner, p.x, p.z, 1); (s as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
 const far = (s: Sim) => s.commander(1)!;
@@ -64,7 +64,7 @@ test("each thing a factory can make has a key of its own, none of them one that 
   for (const d of Object.values(DEFS)) if (d.build && d.cls === "building") {
     const keys = factoryMenu([s.spawn(d.id, 0, e.x + 60, e.z, 1)], 0)!.choices.map((c) => c.key);
     const upgrade = d.build.options.findIndex((id) => DEFS[id].from), units = d.build.options.length - +(upgrade >= 0);
-    expect([d.id, keys]).toEqual([d.id, [...["q", "w", "e", "r", "a", "s", "d", "z"].slice(0, units), ...(upgrade < 0 ? [] : ["d"])]]); // an upgrade is last, and on D wherever it is. F is full screen, X the army, C the commander, V the view
+    expect([d.id, keys]).toEqual([d.id, [...["q", "w", "e", "r", "a", "s", "d", "z", ""].slice(0, units), ...(upgrade < 0 ? [] : ["d"])]]); // an upgrade is last, and on D wherever it is. The ninth unit of a factory has no key left: F is full screen, X the army, C the commander, V the view
   }
 });
 
@@ -193,6 +193,68 @@ test("a builder that dies takes the choice of a structure with it, and F is full
   press("f");
   expect(h.heard()).toEqual(["full"]);
   h.c.dispose();
+});
+
+describe("builders of two levels", () => {
+  const press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more });
+  const pair = async (order: DefId[]) => { const { s, e } = setup(), sindre = s.spawn("engineer_2", 0, e.x + 24, e.z, 1), b = s.commander(0)!, all = { engineer: e, engineer_2: sindre, commander: b } as Record<string, Unit>, h = await hands(s, order.map((id) => all[id]!)); return { s, e, sindre, b, h }; };
+
+  test("C and V after B are the fusion plant and the Forge with a Sindre among them, in any order, and nothing without one", async () => {
+    for (const [order, c, v] of [
+      [["engineer_2"], "fusion", "forge"], [["engineer", "engineer_2"], "fusion", "forge"], [["engineer_2", "engineer"], "fusion", "forge"], [["commander", "engineer_2"], "fusion", "forge"], [["engineer_2", "commander"], "fusion", "forge"],
+      [["engineer"], undefined, undefined], [["commander"], undefined, undefined], [["commander", "engineer"], undefined, undefined],
+    ] as [DefId[], DefId?, DefId?][]) for (const [k, def] of [["c", c], ["v", v], ["x", "fabricator"], ["q", "mex"]] as const) {
+      const { h } = await pair(order), was = h.c.selection;
+      press("b"); press(k);
+      // a letter that stands for nothing does not jump to the commander or change the view either
+      expect([order, k, h.c.overlay.place?.def, h.c.overlay.viewer, h.c.selection === was || h.c.selection.length]).toEqual([order, k, def, 0, order.length]);
+      if (!def) expect(h.c.buildKeys).toBe(true);
+    }
+  });
+
+  test("a fusion plant goes to the Sindre alone, at once, queued or in a row, and the others go on with what they had", async () => {
+    for (const row of [false, true]) {
+      const { s, e, sindre, b, h } = await pair(["engineer", "commander", "engineer_2"]), away = s.findPlacement("radar", b.x - 80, b.z)!;
+      for (const u of [e, b]) s.issue(0, { c: "order", units: [u.id], order: { t: "build", def: "radar", ...away } });
+      s.issue(0, { c: "order", units: [sindre.id], order: { t: "move", x: 1024, z: 1024 } });
+      s.canPlace = () => true;
+      const at = s.snap("fusion", 1024, 900), works = (u: Unit) => u.orders.map((o) => (o.t === "build" ? o.def : o.t));
+      press("b"); press("c"); expect(h.over(at)).toEqual([{ t: "build", def: "fusion", ...at }]);
+      h.heard();
+      if (row) { h.hold(at, 0); h.pull([{ x: at.x + 200, z: at.z }]); h.drop({ x: at.x + 200, z: at.z }, { button: 0, shiftKey: false }); } else h.tap(at);
+      expect([row, works(sindre), works(e), works(b), h.heard(), h.c.overlay.place]).toEqual([row, Array(row ? 3 : 1).fill("fusion"), ["radar"], ["radar"], ["place"], null]);
+      // with Shift it comes after what the Sindre has, and what all can build goes to all
+      press("b"); press("v"); h.tap({ x: 1024, z: 1200 }, { shiftKey: true }); press("Escape"); press("b"); press("w"); h.tap({ x: 1100, z: 700 }, { shiftKey: true });
+      expect([works(sindre).slice(-2), works(e), works(b)]).toEqual([["forge", "solar"], ["radar", "solar"], ["radar", "solar"]]);
+    }
+  });
+
+  test("a fusion plant that is being placed goes when the last Sindre does, and stays while there is another. A solar array stays", async () => {
+    for (const [def, second, stays] of [["fusion", false, false], ["fusion", true, true], ["solar", false, true]] as const) {
+      const { s, sindre, e, h } = await pair(["engineer", "engineer_2"]);
+      if (second) h.c.select([s.spawn("engineer_2", 0, e.x, e.z + 30, 1).id], true);
+      h.c.startPlace(def); h.c.update(0);
+      s["hurt"](sindre, 1e6, 1); s.step(); h.c.update(0);
+      expect([def, second, h.c.overlay.place?.def === def, h.c.selection.includes(e)]).toEqual([def, second, stays, true]);
+      // the menu that waits for a letter is then the engineer's
+      h.c.cancel(); press("b"); h.c.update(0); press("c"); expect([def, second, h.c.overlay.place?.def]).toEqual([def, second, second ? "fusion" : undefined]);
+    }
+  });
+
+  test("another selection ends the placing, and a click on half a fusion plant sends an engineer to help with it", async () => {
+    const { s, e, sindre, h } = await pair(["engineer_2"]);
+    press("1", { code: "Digit1", altKey: true }); h.c.select([e.id]); press("2", { code: "Digit2", altKey: true });
+    for (const more of [{}, { shiftKey: true }]) { press("1", { code: "Digit1" }); press("b"); press("c"); expect(h.c.overlay.place?.def).toBe("fusion"); press("2", { code: "Digit2", ...more }); expect(h.c.overlay.place).toBeNull(); }
+    const at = s.findPlacement("fusion", e.x + 80, e.z)!; s.issue(0, { c: "order", units: [sindre.id], order: { t: "build", def: "fusion", ...at } });
+    for (let i = 0; i < 100; i++) s.step();
+    const site = s.units.find((u) => u.def.id === "fusion")!; h.c.select([e.id]); h.heard();
+    expect(h.over(site)).toEqual([{ t: "repair", target: site.id }]);
+    h.click(site, { shiftKey: false }); expect([e.orders, h.heard()]).toEqual([[{ t: "repair", target: site.id }], ["order"]]);
+    // Tab finds an idle Sindre too
+    s.issue(0, { c: "stop", units: [sindre.id] }); h.c["scene"].cam.flyTo = () => {}; const found: string[] = [];
+    for (let i = 0; i < 2; i++) { press("Tab"); found.push(h.c.selection[0]!.def.id); }
+    expect(found.sort()).toEqual(["commander", "engineer_2"]);
+  });
 });
 
 describe("a line drawn with two fingers", () => {
@@ -620,13 +682,13 @@ describe("through the eyes of the other side", () => {
   });
 
   test("V shows the next view, unless a builder of one's own is about to build", async () => {
-    const forge = DEFS.engineer.build!.options[11];
+    const forge = DEFS.engineer_2.build!.options[11];
     // what is chosen, who is selected with the tank, and then: whose eyes, and what is being placed
     for (const [chosen, who, viewer, place] of [
       ["nothing", "own", 1, undefined], ["nothing", "none", 1, undefined], ["keys", "own", 0, forge], ["place", "own", 0, "solar"],
       ...(["keys", "place"] as const).flatMap((c) => (["dead", "foe", "factory"] as const).map((w) => [c, w, 1, undefined] as const)),
     ] as const) for (const drag of chosen === "place" ? [null, 0, 1, 2] : [null]) {
-      const { s, e } = setup(), at = s.commander(1)!, foe = s.spawn("engineer", 1, at.x + 60, at.z, 1), tank = s.spawn("tank", 0, 1100, 1024, 1), f = s.spawn("land_factory", 0, 900, 1100, 1);
+      const { s, e } = setup("engineer_2"), at = s.commander(1)!, foe = s.spawn("engineer_2", 1, at.x + 60, at.z, 1), tank = s.spawn("tank", 0, 1100, 1024, 1), f = s.spawn("land_factory", 0, 900, 1100, 1);
       const h = await hands(s, who === "none" ? [tank] : who === "foe" ? [e, foe, tank] : who === "factory" ? [e, f, tank] : [e, tank]), cam = h.c["scene"].cam, p = { x: 1024, z: 900 };
       let panned = 0; cam.pan = () => { panned++; }; cam.bounds = () => ({ x0: 0, x1: 2048, z0: 0, z1: 2048 });
       if (chosen === "keys") press("b"); else if (chosen === "place") h.c.startPlace("solar");

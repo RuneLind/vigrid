@@ -6,7 +6,7 @@ export const CELL = 16; // nav / footprint cell
 export const COLS = WORLD / CELL; // 128
 
 export type DefId =
-  | "commander" | "engineer" | "scout" | "raider" | "tank" | "artillery" | "flak" | "heavy_tank" | "sniper" | "jotun"
+  | "commander" | "engineer" | "scout" | "raider" | "tank" | "artillery" | "flak" | "heavy_tank" | "sniper" | "engineer_2" | "jotun"
   | "fighter" | "bomber" | "heavy_fighter" | "heavy_bomber"
   | "mex" | "mex_2" | "solar" | "fusion" | "fabricator" | "silo" | "radar"
   | "land_factory" | "land_factory_2" | "air_factory" | "air_factory_2" | "forge"
@@ -65,8 +65,10 @@ export interface UnitDef {
 const STRUCTURES: DefId[] = [
   "mex", "solar", "land_factory", "air_factory",
   "laser_tower", "aa_tower", "bastion", "radar",
-  "silo", "fabricator", "fusion", "forge",
+  "silo", "fabricator",
 ];
+/** What only a Sindre can start. Last in its menu, so that all the rest has the same key for every builder. */
+const BIG_WORKS: DefId[] = ["fusion", "forge"];
 
 type Spec = Partial<UnitDef> & Pick<UnitDef, "name" | "role" | "cls" | "metal" | "energy" | "work" | "hp" | "radius">;
 
@@ -116,6 +118,11 @@ const spec: Record<DefId, Spec> = {
     name: "Ull", role: "long-range gun: kills heavy tanks from behind your own, slow to reload, loses to crowds and to anything that gets close",
     cls: "ground", level: 2, metal: 520, energy: 5200, work: 430, hp: 700, radius: 7, height: 10, speed: 31, turn: 2, vision: 200,
     weapon: { kind: "laser", range: 270, damage: 1250, reload: 4, speed: 0, splash: 0, hits: "ground" },
+  },
+  engineer_2: {
+    name: "Sindre", role: "heavy builder: works three times as fast as an engineer, and nobody else can start a fusion plant or a Forge. Unarmed",
+    cls: "ground", level: 2, metal: 300, energy: 2500, work: 240, hp: 900, radius: 7.5, height: 12, speed: 34, turn: 2.6, vision: 180,
+    build: { power: 15, range: 90, options: [...STRUCTURES, ...BIG_WORKS] },
   },
   jotun: {
     name: "Jotun", role: "experimental walker: slow, enormous, breaks bases",
@@ -179,9 +186,9 @@ const spec: Record<DefId, Spec> = {
     store: { metal: 100, energy: 100 },
   },
   land_factory_2: {
-    name: "Level 2 land factory", role: "builds ground units, the heavy ones too, twice as fast",
+    name: "Level 2 land factory", role: "builds ground units, the heavy ones and the heavy builder too, twice as fast",
     cls: "building", level: 2, from: "land_factory", metal: 700, energy: 5000, work: 450, hp: 6000, radius: 38, height: 24, size: 5, vision: 160,
-    build: { power: 20, range: 0, options: ["engineer", "scout", "raider", "tank", "artillery", "flak", "heavy_tank", "sniper"] },
+    build: { power: 20, range: 0, options: ["engineer", "scout", "raider", "tank", "artillery", "flak", "heavy_tank", "sniper", "engineer_2"] },
     store: { metal: 100, energy: 100 },
   },
   air_factory: {
@@ -233,6 +240,11 @@ export const worth = (d: UnitDef): number => d.metal + (d.from ? worth(DEFS[d.fr
 
 /** Whether something is `id`, or has been upgraded from it. */
 export const wasOnce = (d: UnitDef, id: DefId): boolean => d.id === id || (!!d.from && wasOnce(DEFS[d.from], id));
+
+/** A builder of either level, but not the commander. */
+export const isEngineer = (d: UnitDef): boolean => !!d.build && d.cls === "ground" && d.id !== "commander";
+/** Whether something that moves can start this building. Helping with one that has begun takes no more than any builder. */
+export const starts = (d: UnitDef, id: DefId): boolean => d.cls !== "building" && !!d.build?.options.includes(id);
 
 /** All that can be ordered in a building: what it makes, and what it can be upgraded to. */
 export const offers = (d: UnitDef): DefId[] => (d.cls !== "building" ? [] : d.build?.options ?? (d.grows ? [d.grows.to] : []));

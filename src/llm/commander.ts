@@ -1,4 +1,4 @@
-import { DEFS, offers, wasOnce, type DefId } from "../sim/defs.ts";
+import { DEFS, DEF_IDS, isEngineer, offers, oneOf, starts, wasOnce, type DefId } from "../sim/defs.ts";
 import { onOrder, type Command, type Sim, type Unit } from "../sim/sim.ts";
 import { parsePlace, sectorCenter, sectorOf, spotCalled } from "./places.ts";
 import type { LlmOrder, LlmReply } from "./schema.ts";
@@ -61,8 +61,8 @@ export class LlmCommander {
     const hp = (us: Unit[]) => Math.round((us.reduce((s, u) => s + u.hp, 0) / us.reduce((s, u) => s + u.def.hp, 0)) * 100);
     const boss = sim.commander(me);
     if (boss) out.push(`COMMANDER #${boss.id} ${sectorOf(boss.x, boss.z)} hp ${hp([boss])}%${sim.tick - boss.lastHit < 50 ? " UNDER FIRE" : ""}: ${doing(boss)}`);
-    const eng = mine.filter((u) => u.def.id === "engineer" && u.progress >= 1);
-    out.push("ENGINEERS " + (eng.length ? eng.map((u) => `#${u.id} ${sectorOf(u.x, u.z)} ${doing(u)}`).join("; ") : "none"));
+    const eng = mine.filter((u) => isEngineer(u.def) && u.progress >= 1);
+    out.push("ENGINEERS " + (eng.length ? eng.map((u) => `#${u.id} ${u.def.id === "engineer" ? "" : `${u.def.id} `}${sectorOf(u.x, u.z)} ${doing(u)}`).join("; ") : "none"));
     const fac = mine.filter((u) => u.def.cls === "building" && u.def.build);
     out.push("FACTORIES " + (fac.length ? fac.map((u) => {
       if (u.progress < 1) return `#${u.id} ${u.def.id} ${sectorOf(u.x, u.z)} under construction ${Math.round(u.progress * 100)}%`;
@@ -140,7 +140,7 @@ export class LlmCommander {
   private who(sel = ""): Unit[] {
     const mine = this.mine().filter((u) => u.progress >= 1), s = sel.trim().toLowerCase();
     if (s === "idle") return mine.filter((u) => u.def.build && u.def.cls !== "building" && !u.orders.length);
-    if (s === "builders" || s === "engineers") return mine.filter((u) => u.def.id === "engineer");
+    if (s === "builders" || s === "engineers") return mine.filter((u) => isEngineer(u.def));
     if (s === "commander") return mine.filter((u) => u.def.id === "commander");
     if (s === "army" || s === "all") return this.fighters(mine);
     const out = new Set<Unit>();
@@ -171,6 +171,12 @@ export class LlmCommander {
     return named;
   }
 
+  /** What it takes to start a building that not every builder can. */
+  private takes(def: DefId): string {
+    const kinds = DEF_IDS.filter((id) => starts(DEFS[id], def)), have = this.mine().filter((u) => u.progress >= 1 && starts(u.def, def)), from = DEF_IDS.filter((id) => offers(DEFS[id]).some((d) => kinds.includes(d)));
+    return `only ${kinds.map(oneOf).join(" or ")} can start ${oneOf(def)}: ${have.length ? `you have ${have.map((u) => `#${u.id}`).join(", ")}` : `${from.map(oneOf).join(" or ")} makes one`}. Any builder can assist one that has begun`;
+  }
+
   private one(o: LlmOrder): string | null {
     const { sim, me } = this;
     const at = () => { const p = parsePlace(sim, me, o.where ?? ""); if (!p) throw new Error(`unknown place "${o.where ?? ""}"`); return p; };
@@ -191,7 +197,9 @@ export class LlmCommander {
         const def = tidyDef(o.what);
         if (!isDef(def) || DEFS[def].cls !== "building") return `no structure called "${o.what}"`;
         if (DEFS[def].from) return `${def} is an upgrade: tell a ${DEFS[def].from} to produce it`;
-        const near = at(), us = this.who(o.who).filter((u) => u.def.build && u.def.cls !== "building");
+        const near = at(), who = this.who(o.who).filter((u) => u.def.build && u.def.cls !== "building"), us = who.filter((u) => starts(u.def, def));
+        if (who.length && !us.length) return this.takes(def);
+        // the rest of them keep what they had: they have not been told anything in this reply
         const ids = need(us), sector = sectorCenter(o.where ?? ""), spot = def === "mex" ? sim.spotAt(near.x, near.z, 24) : undefined;
         if (spot && sim.spotOwner(spot.id) === me) return `${spot.id} already has your extractor`;
         const exact = sector?.x === near.x && sector.z === near.z ? undefined : spot; // a sector is more than the spot in its middle

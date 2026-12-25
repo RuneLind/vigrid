@@ -1,4 +1,4 @@
-import { CELL, DEFS, offers, type DefId } from "../sim/defs.ts";
+import { CELL, DEFS, offers, starts, type DefId } from "../sim/defs.ts";
 import { Nav } from "../sim/nav.ts";
 import type { Order, Sim, Unit } from "../sim/sim.ts";
 import type { Overlay, Scene3D } from "../render/scene.ts";
@@ -16,6 +16,8 @@ const DRAG = 6;
 
 /** What the panel offers to build, and the key for each. A key of "" is none. */
 export interface Choice { def: DefId; key: string }
+/** The builder whose choices are on show: the one with the highest level, the first of them if there are more. The others help with all that they can build too. */
+export const foreman = (sel: Unit[], me: number): Unit | undefined => sel.reduce<Unit | undefined>((a, b) => (b.owner === me && b.def.build && b.def.cls !== "building" && (!a || b.def.level > a.def.level) ? b : a), undefined);
 /** The player's own factories, once they are finished. */
 export const factories = (sel: Unit[], me: number): Unit[] => sel.filter((u) => u.owner === me && u.def.build && u.def.cls === "building" && u.progress >= 1);
 /** The buildings that take what the keys and the panel order: those, and the extractors that can be upgraded. */
@@ -113,7 +115,8 @@ export class Controls {
     if (k.has("+") || k.has("=")) this.scene.cam.zoom(Math.exp(-dt * 2.4), this.mx, this.my);
     if (k.has("-")) this.scene.cam.zoom(Math.exp(dt * 2.4), this.mx, this.my);
     for (const id of this.overlay.selected) if (!this.sim.get(id)) this.overlay.selected.delete(id);
-    if (this.buildKeys && !this.selection.some((u) => u.def.build && u.def.cls !== "building")) this.cancel(); // the last builder died
+    const place = this.overlay.place?.def;
+    if ((this.buildKeys && !foreman(this.selection, this.me)) || (place && !this.selection.some((u) => u.owner === this.me && starts(u.def, place)))) this.cancel(); // the last builder died, or the last that can build this
     if (this.sim.over && (this.mode || this.overlay.place || this.buildKeys)) this.cancel(); // nobody takes orders any more
     const over = this.down ? null : this.unitAt(this.mx, this.my);
     this.overlay.hover = over?.id ?? 0;
@@ -372,7 +375,7 @@ export class Controls {
     if (k === "k") return this.hooks.pause();
     if (k === "l") return this.hooks.speed(1);
     const sel = this.selection.filter((u) => u.owner === this.me);
-    const slot = GRID_KEYS.indexOf(k), builder = sel.find((u) => u.def.build && u.def.cls !== "building"), menu = builder ? null : factoryMenu(sel, this.me);
+    const slot = GRID_KEYS.indexOf(k), builder = foreman(sel, this.me), menu = builder ? null : factoryMenu(sel, this.me);
     if (k === "v" && !(builder && (this.buildKeys || this.overlay.place))) { const all = this.views; return this.look(all[(all.indexOf(Math.max(-1, this.overlay.viewer)) + 1) % all.length]!); }
     if (this.open && plain) {
       if (k === "o" && this.overlay.viewer < 0) return this.setFog(!this.fog);

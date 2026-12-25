@@ -12,6 +12,8 @@ export function buildBrief(sim: Sim, me: number, style: string): string {
     return `- ${id}: ${d.role}. ${d.from ? `Upgrade of ${d.from}, at this price. ` : ""}${bits.join(", ")}`;
   }).join("\n");
   const factories = DEF_IDS.filter((id) => DEFS[id].cls === "building" && DEFS[id].build).map((id) => `${id} makes: ${DEFS[id].build!.options.filter((o) => !DEFS[o].from).join(", ")}.`).join(" ");
+  const builders = DEF_IDS.filter((id) => DEFS[id].cls !== "building" && DEFS[id].build), can = (id: DefId) => DEFS[id].build!.options, shared = can(builders[0]!).filter((o) => builders.every((id) => can(id).includes(o)));
+  const alone = builders.flatMap((id) => { const own = can(id).filter((o) => !shared.includes(o)); return own.length ? [` Only ${oneOf(id)} can also start: ${own.join(", ")}. Any builder can assist one that has begun.`] : []; }).join("");
   const upgrades = DEF_IDS.flatMap((id) => (DEFS[id].from ? [`A finished ${DEFS[id].from} becomes ${oneOf(id)} with {"do":"produce","who":"#31","what":"${id}"}.`] : [])).join(" ");
 
   // energy for each metal, and what a level 2 air factory takes per second, both on average over what is made
@@ -41,7 +43,7 @@ Metal (M) and energy (E) flow in per second and are spent gradually while things
 
 UNITS AND STRUCTURES (cost, stats)
 ${units}
-Builders (commander, engineer) can build: ${DEFS.engineer.build!.options.join(", ")}.
+Builders (${builders.join(", ")}) can build: ${shared.join(", ")}.${alone}
 ${factories}
 ${upgrades} An upgrade goes through the queue. A factory makes nothing while its upgrade runs, but an extractor goes on mining, and several can be upgraded with one order that names them all, by id or by metal spot. The line EXTRACTORS in the report has both. Builders can assist. An upgrade is taken once, also with repeat on, and keeps the queue. Cancelling it gives back what it has cost so far, but only as much as your storage has room for: usually most of the energy of an extractor's upgrade, and less than half of a factory's.
 Raiders are cheap map control and kill undefended extractors. For the same metal, heavy_tank beats tank, and bastion beats heavy_tank. sniper behind tanks beats heavy_tank, but loses to an army of tanks only. Artillery outranges towers but needs tanks in front; together they beat an army of tanks only, but lose to heavy_tank in fights below about 8000 M a side. Aircraft ignore terrain. For the same metal, heavy_fighter beats fighter and lives longer over aa_tower, but still loses to aa_tower and to flak. Unless told to focus, heavy_bomber chooses buildings before units. 2 of them also break a level 1 factory in one run, but 4 aa_tower beside a bastion stop them. Against tanks, bomber does more for the same metal. Units fire on their own at anything in range.

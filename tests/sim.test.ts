@@ -319,7 +319,7 @@ describe("economy and building", () => {
   describe("a builder faces what it works on", () => {
     const off = (a: number, u: Unit, v: { x: number; z: number }) => Math.abs(angleDiff(a, Math.atan2(v.x - u.x, v.z - u.z)));
     /** Both sides have all they need. `u` stands with its back to what it is to work on. */
-    const work = (id: "commander" | "engineer", start: (s: Sim, u: Unit) => { x: number; z: number }) => {
+    const work = (id: "commander" | "engineer" | "engineer_2", start: (s: Sim, u: Unit) => { x: number; z: number }) => {
       const s = duel(), b = boss(s), u = id === "commander" ? b : s.spawn(id, 0, b.x + 30, b.z + 30, 1);
       if (u !== b) { b.x = 1900; b.z = 1900; } // out of the way, he would join in
       const on = start(s, u), away = Math.atan2(u.x - on.x, u.z - on.z);
@@ -334,7 +334,7 @@ describe("economy and building", () => {
       "a unit in a factory": (s, u) => { const at = near(s, u, "land_factory", 70), f = s.spawn("land_factory", 0, at.x, at.z, 1); f.making = { def: "artillery", progress: 0 }; s.issue(0, { c: "order", units: [u.id], order: { t: "guard", target: f.id } }); return f; },
       "a wreck": (s, u) => { const q = free(s, u.x - 40, u.z); s.wrecks.set(9999, { id: 9999, def: DEFS.tank, ...q, heading: 0, metal: 5000, full: 5000 }); s.issue(0, { c: "order", units: [u.id], order: { t: "reclaim", target: 9999 } }); return q; },
     };
-    for (const id of ["commander", "engineer"] as const) for (const [what, start] of Object.entries(starts)) test(`${id}: ${what}`, () => {
+    for (const id of ["commander", "engineer", "engineer_2"] as const) for (const [what, start] of Object.entries(starts)) test(`${id}: ${what}`, () => {
       const { s, u, on } = work(id, start);
       expect(until(s, () => !!u.job && u.speed === 0, 100)).toBe(true);
       const at = { x: u.x, z: u.z }, first = off(u.heading, u, on);
@@ -373,6 +373,61 @@ describe("economy and building", () => {
     s.issue(0, { c: "order", units: [e.id], order: { t: "reclaim", target: w.id } });
     expect(until(s, () => !s.wrecks.has(w.id), 900)).toBe(true);
     expect(s.players[0]!.stats.metalMade).toBeGreaterThan(w.full);
+  });
+});
+
+describe("only a Sindre starts a fusion plant or a Forge", () => {
+  type Who = "commander" | "engineer" | "engineer_2";
+  const crew = (who: readonly Who[]) => { const s = duel(), b = boss(s); return { s, b, us: who.map((id, i) => (id === "commander" ? b : s.spawn(id, 0, b.x + 30 + i * 20, b.z + 30, 1))) }; };
+  const works = (u: Unit) => u.orders.map((o) => (o.t === "build" ? o.def : o.t));
+
+  test("in every mix of builders the order goes to the Sindres, and the others keep theirs, whether it replaces or is queued", () => {
+    const mixes: Who[][] = [["commander"], ["engineer"], ["commander", "engineer"], ["engineer_2"], ["engineer", "engineer_2"], ["engineer_2", "commander"], ["commander", "engineer", "engineer_2", "engineer_2"]];
+    for (const def of ["fusion", "forge", "solar"] as const) for (const who of mixes) for (const queue of [false, true]) {
+      const { s, b, us } = crew(who), at = s.findPlacement(def, b.x + 200, b.z + 100)!, able = (i: number) => def === "solar" || who[i] === "engineer_2", go: Order = { t: "move", x: 1024, z: 1024 };
+      for (const u of us) s.issue(0, { c: "order", units: [u.id], order: go });
+      const no = s.issue(0, { c: "order", units: us.map((u) => u.id), order: { t: "build", def, ...at }, queue }), some = who.some((_, i) => able(i));
+      expect([def, who, queue, no, us.map(works)]).toEqual([def, who, queue, some ? null : `those units cannot build ${def}`, who.map((_, i) => (able(i) ? (queue ? ["move", def] : [def]) : ["move"]))]);
+    }
+  });
+
+  test("on top of one that has begun: a Sindre goes on with it, the others are refused that but may repair, guard or just stand by", () => {
+    for (const def of ["fusion", "forge"] as const) for (const how of ["order", "repair", "guard", "none"] as const) for (const id of ["commander", "engineer", "engineer_2"] as const) {
+      const { s, b, us: [u] } = crew([id]), at = s.findPlacement(def, b.x + 60, b.z + 60)!, site = s.spawn(def, 0, at.x, at.z, 0.1);
+      if (id !== "commander") { b.x = 1900; b.z = 1900; } // or he would help
+      s.issue(0, { c: "stop", units: [u!.id] });
+      const no = how === "none" ? null : s.issue(0, { c: "order", units: [u!.id], order: how === "order" ? { t: "build", def, ...at } : { t: how, target: site.id } });
+      expect([def, how, id, no]).toEqual([def, how, id, how === "order" && id !== "engineer_2" ? `those units cannot build ${def}` : null]);
+      if (no) continue;
+      for (let i = 0; i < 9000 && site.progress < 1; i++) { Object.assign(s.players[0]!, { metal: 900, energy: 900 }); s.step(); }
+      expect([def, how, id, site.progress, s.units.filter((v) => v.def.id === def).length]).toEqual([def, how, id, 1, 1]);
+    }
+  });
+
+  test("those who guard a Sindre help with what it builds, and it can still be finished when the Sindre dies halfway", () => {
+    const { s, b, us } = crew(["engineer_2", "engineer", "engineer"]), [two, e, f] = us as [Unit, Unit, Unit], at = s.findPlacement("fusion", b.x + 90, b.z + 90)!, pay = () => { Object.assign(s.players[0]!, { metal: 900, energy: 900 }); s.step(); };
+    b.x = 1900; b.z = 1900;
+    s.issue(0, { c: "order", units: [two.id], order: { t: "build", def: "fusion", ...at } });
+    for (const u of [e, f]) s.issue(0, { c: "order", units: [u.id], order: { t: "guard", target: two.id } });
+    for (let i = 0; i < 150; i++) pay();
+    const site = s.units.find((u) => u.def.id === "fusion")!;
+    expect([two, e, f].map((u) => u.job)).toEqual(Array(3).fill({ kind: "site", id: site.id }));
+    const was = site.progress; for (let i = 0; i < 10; i++) pay();
+    expect(site.progress - was).toBeCloseTo((two.def.build!.power + 2 * e.def.build!.power) / DEFS.fusion.work, 5);
+    s["hurt"](two, 1e6, 1); s.step();
+    expect(site.progress).toBeLessThan(0.5);
+    s.issue(0, { c: "order", units: [e.id], order: { t: "repair", target: site.id } });
+    for (let i = 0; i < 4000 && site.progress < 1; i++) pay();
+    expect(site.progress).toBe(1);
+  });
+
+  test("a level 2 land factory makes it, and a level 1 factory does not", () => {
+    for (const id of ["land_factory", "land_factory_2"] as const) {
+      const s = duel(), f = s.spawn(id, 0, 1024, 1024, 1), no = s.issue(0, { c: "produce", factory: f.id, def: "engineer_2", count: 1 });
+      expect([id, no]).toEqual([id, id === "land_factory" ? "land_factory cannot build engineer_2" : null]);
+      for (let i = 0; i < 200; i++) { Object.assign(s.players[0]!, { metal: 900, energy: 900 }); s.step(); }
+      expect(s.units.filter((u) => u.def.id === "engineer_2").length).toBe(no ? 0 : 1);
+    }
   });
 });
 

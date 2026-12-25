@@ -7,7 +7,7 @@ import { buildBrief } from "../src/llm/brief.ts";
 import { LlmCommander } from "../src/llm/commander.ts";
 import { parsePlace, sectorCenter, sectorOf } from "../src/llm/places.ts";
 import { type LlmReply, parseReply } from "../src/llm/schema.ts";
-import { CELL, DEFS, type DefId } from "../src/sim/defs.ts";
+import { CELL, DEFS, WORLD, type DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 import { apiProvider, cliProvider } from "../server/providers.ts";
 
@@ -74,6 +74,27 @@ describe("report", () => {
     for (const m of ["m2", "m3", "m4", "m5", "m8"]) expect(`${free},`).not.toMatch(new RegExp(`[ ]${m} `));
   });
 
+  test("lists every builder but the commander, and says which is a Sindre", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, line = () => c.report().split("\n").find((l) => l.startsWith("ENGINEERS")), put = (id: DefId, dx: number, done = 1) => s.spawn(id, 0, b.x + dx, b.z, done);
+    const e = put("engineer", 30), at = sectorOf(e.x, e.z);
+    expect(line()).toBe(`ENGINEERS #${e.id} ${at} IDLE`);
+    const two = put("engineer_2", 30); put("tank", 30); s.spawn("engineer_2", 1, e.x, e.z, 1);
+    expect(line()).toBe(`ENGINEERS #${e.id} ${at} IDLE; #${two.id} engineer_2 ${at} IDLE`);
+    s.issue(0, { c: "order", units: [two.id], order: { t: "build", def: "fusion", ...s.findPlacement("fusion", b.x, b.z + 60)! } }); e.dead = true;
+    expect(line()).toMatch(new RegExp(`^ENGINEERS #${two.id} engineer_2 ${at} building fusion at `));
+  });
+
+  test("tells when a Sindre is attacked, or lost with half a Forge behind it", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, two = s.spawn("engineer_2", 0, b.x + 40, b.z, 1);
+    const at = s.findPlacement("forge", b.x + 80, b.z + 80)!; s.issue(0, { c: "order", units: [two.id], order: { t: "build", def: "forge", ...at } });
+    s.issue(0, { c: "order", units: [b.id], order: { t: "move", x: b.x - 300 * Math.sign(b.x - WORLD / 2), z: b.z } }); // or he would go on with it
+    for (let i = 0; i < 100; i++) s.step();
+    s["hurt"](two, 10, 1); expect(c.report()).toContain("engineer_2 under attack in ");
+    s.step(); s["hurt"](two, 1e6, 1); for (let i = 0; i < 80; i++) s.step();
+    const r = c.report(), site = s.units.find((u) => u.def.id === "forge")!;
+    expect(r).toContain("lost engineer_2 in "); expect(r).toContain(`ABANDONED SITES #${site.id} forge `);
+  });
+
   test("the brief stays the same through a match, so it can be cached", () => {
     const s = duel(), a = buildBrief(s, 0, "rush");
     for (let i = 0; i < 100; i++) s.step();
@@ -83,9 +104,10 @@ describe("report", () => {
 
   test("the brief says what each factory makes, and how one is upgraded", () => {
     const a = buildBrief(duel(), 0, "");
-    expect(a).toContain("land_factory_2 makes: engineer, scout, raider, tank, artillery, flak, heavy_tank, sniper.");
+    expect(a).toContain("land_factory_2 makes: engineer, scout, raider, tank, artillery, flak, heavy_tank, sniper, engineer_2.");
     expect(a).toContain("land_factory makes: engineer, scout, raider, tank, artillery, flak.");
     expect(a).toContain("forge makes: jotun.");
+    expect(a).toContain("Builders (commander, engineer, engineer_2) can build: mex, solar, land_factory, air_factory, laser_tower, aa_tower, bastion, radar, silo, fabricator. Only an engineer_2 can also start: fusion, forge. Any builder can assist one that has begun.\n");
     expect(a).toContain("air_factory makes: fighter, bomber."); expect(a).toContain("air_factory_2 makes: fighter, bomber, heavy_fighter, heavy_bomber.");
     expect(a).toContain('A finished air_factory becomes an air_factory_2 with {"do":"produce","who":"#31","what":"air_factory_2"}.');
     expect(a.split("\n").find((l) => l.startsWith("- heavy_bomber: "))).toEndWith("dps 229 vs ground, but only 38 vs units and commanders");
@@ -563,6 +585,62 @@ describe("orders", () => {
     const bare = [..."ABCDEFGHIJKLMNOP"].flatMap((l) => Array.from({ length: 16 }, (_, i) => `${l}${i + 1}`)).find((q) => { const m = sectorCenter(q)!; return !s.findPlacement("mex", m.x, m.z, 260); })!;
     c.execute({ plan: "", orders: [mex(e, bare)] });
     expect(c.failed).toEqual([`build mex by #${e.id} at ${bare}: no room for mex near ${bare}`]);
+  });
+
+  describe("a fusion plant or a Forge, which takes a Sindre", () => {
+    /** The commander, a Brokk and, if asked for, a Sindre, all with an old order to walk away. */
+    const crew = (sindre = true) => {
+      const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, e = s.spawn("engineer", 0, b.x + 40, b.z + 40, 1), two = sindre ? s.spawn("engineer_2", 0, b.x + 70, b.z + 70, 1) : null, all = [b, e, two].filter((u) => !!u);
+      for (const u of all) s.issue(0, { c: "order", units: [u.id], order: { t: "move", x: 1024, z: 1024 } });
+      const say = (...orders: LlmReply["orders"]) => { c.report(); c.execute({ plan: "", orders }); return [...c.failed]; }, work = (u: Unit | null) => u?.orders.map((o) => (o.t === "build" ? o.def : o.t)), id = (...us: (Unit | null)[]) => us.map((u) => `#${u!.id}`).join();
+      return { s, c, b, e, two, all, say, work, id, by: (who: string, what: string, more: object = {}) => ({ do: "build" as const, who, what, where: "home", ...more }) };
+    };
+
+    test("goes to the Sindre among those named, and the others are as if nobody had told them anything", () => {
+      for (const what of ["fusion", "forge"] as const) for (const who of ["ids", "ids, Sindre first", "builders", "idle"]) {
+        const t = crew(), { b, e, two } = t;
+        if (who === "idle") t.s.issue(0, { c: "stop", units: t.all.map((u) => u!.id) });
+        const said = who === "ids" ? t.id(b, e, two) : who === "builders" || who === "idle" ? who : t.id(two, b, e), old = who === "idle" ? [] : ["move"];
+        expect([what, who, t.say(t.by(said, what)), t.work(two), t.work(e), t.work(b)]).toEqual([what, who, [], [what], old, old]);
+        // their next line in the same reply replaces the old order. The Sindre's comes after
+        const u = crew(), all = u.id(u.b, u.e, u.two);
+        expect([u.say(u.by(all, what), u.by(all, "solar")), u.work(u.two), u.work(u.e), u.work(u.b)]).toEqual([[], [what, "solar"], ["solar"], ["solar"]]);
+      }
+    });
+
+    test("keeps clear of what the others have on order, because they go on with it", () => {
+      const t = crew(), { s, e, two } = t;
+      s.players[0]!.metal = 1000;
+      expect(t.say(t.by(t.id(e), "land_factory"))).toEqual([]);
+      expect(t.say(t.by(t.id(e, two), "fusion"))).toEqual([]);
+      const [f, p] = [e, two!].map((u) => u.orders[0] as { x: number; z: number }) as [{ x: number; z: number }, { x: number; z: number }];
+      expect([t.work(e), t.work(two), Math.max(Math.abs(f.x - p.x), Math.abs(f.z - p.z)) >= 5 * CELL]).toEqual([["land_factory"], ["fusion"], true]);
+    });
+
+    test("is refused to the others, and the model hears what it takes", () => {
+      const why = (what: string, have: string) => `only an engineer_2 can start a ${what}: ${have}. Any builder can assist one that has begun`;
+      for (const what of ["fusion", "forge"] as const) {
+        const none = crew(false), one = crew(), site = none.s.spawn("engineer_2", 1, 1024, 1024, 1); site.owner = 1;
+        for (const [t, have] of [[none, "a land_factory_2 makes one"], [one, `you have #${one.two!.id}`]] as const) for (const who of [t.id(t.b), t.id(t.e), t.id(t.b, t.e), "commander"]) {
+          expect(t.say(t.by(who, what))).toEqual([`build ${what} by ${who} at home: ${why(what, have)}`]);
+          expect(t.all.map((u) => t.work(u))).toEqual(t.all.map(() => ["move"]));
+        }
+        expect(none.say(none.by("builders", what))).toEqual([`build ${what} by builders at home: ${why(what, "a land_factory_2 makes one")}`]);
+        // who is nobody's name is still nobody
+        expect(none.say(none.by("#999", what))).toEqual([`build ${what} by #999 at home: nobody matches "#999"`]);
+        expect(none.say(none.by(none.id(none.e), what), none.by(none.id(none.e), "solar"))).toEqual([expect.stringContaining("only an engineer_2")]); expect(none.work(none.e)).toEqual(["solar"]);
+      }
+    });
+
+    test("can be finished by a Brokk that is told to assist", () => {
+      const t = crew(), { s, e, two } = t;
+      expect(t.say(t.by(t.id(two), "fusion"))).toEqual([]);
+      for (let i = 0; i < 100; i++) s.step();
+      const site = s.units.find((u) => u.def.id === "fusion")!; two!.dead = true;
+      expect(t.say({ do: "assist", who: t.id(e), what: `#${site.id}` })).toEqual([]);
+      for (let i = 0; i < 6000 && site.progress < 1; i++) { Object.assign(s.players[0]!, { metal: 900, energy: 900 }); s.step(); }
+      expect(site.progress).toBe(1);
+    });
   });
 
   test("a metal spot asked for by name goes to each builder once", () => {

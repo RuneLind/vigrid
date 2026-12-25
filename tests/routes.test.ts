@@ -339,7 +339,7 @@ describe("route preview", () => {
       for (const t of ["repair", "guard"] as const) {
         run(`${t} something damaged`, who, (_, put) => ({ t, target: put("fusion", 0, 0, 0, 100).id }));
         run(`${t} a builder with nothing to do`, who, (_, put) => ({ t, target: put("engineer", 0, 0, 0).id }));
-        run(`${t} a builder at work`, who, (s, put) => { const v = put("engineer", 0, 0, 0), b = v.x + 70; order(s, [v], { t: "build", def: "fusion", ...s.findPlacement("fusion", b, v.z)! }); for (let i = 0; i < 20; i++) s.step(); if (!v.job) throw new Error("not at work"); return { t, target: v.id }; });
+        run(`${t} a builder at work`, who, (s, put) => { const v = put("engineer_2", 0, 0, 0), b = v.x + 70; order(s, [v], { t: "build", def: "fusion", ...s.findPlacement("fusion", b, v.z)! }); for (let i = 0; i < 20; i++) s.step(); if (!v.job) throw new Error("not at work"); return { t, target: v.id }; });
       }
     }
     for (const who of ["tank", "engineer"] as const) run("guard something whole", who, (_, put) => ({ t: "guard", target: put("tank", 0, 0, 0).id }));
@@ -431,7 +431,7 @@ describe("route preview", () => {
     const s = duel(), kept = routes(s), at = [6, 8, 10, 12].map((i) => free(s, s.map.spots[i]!.x + 40, s.map.spots[i]!.z)), put = (id: DefId, p: { x: number; z: number }, i: number) => { const q = free(s, p.x + (i % 5) * 24, p.z + Math.floor(i / 5) * 24); return s.spawn(id, 0, q.x, q.z, 1); };
     const groups = [[0, 1, 2, 3].map((i) => put("tank", at[0]!, i)), [put("scout", at[1]!, 0), put("tank", at[1]!, 1)], Array.from({ length: 15 }, (_, i) => put((["tank", "raider", "scout"] as const)[i % 3]!, at[2]!, i)), [s.commander(0)!]], to = free(s, 1024, 1024), next: Order[] = [{ t: "patrol", ...at[3]! }], marks = ({ legs, stops }: Plan) => [...stops, ...legs.flatMap((l) => [spots(l)[0]!, spots(l).at(-1)!])];
     for (const g of groups.slice(0, 3)) order(s, g, { t: "move", ...to });
-    order(s, groups[3]!, { t: "build", def: "fusion", ...s.findPlacement("fusion", s.commander(0)!.x + 150, s.commander(0)!.z)! });
+    order(s, groups[3]!, { t: "build", def: "land_factory", ...s.findPlacement("land_factory", s.commander(0)!.x + 150, s.commander(0)!.z)! });
     for (let i = 0; i < 80; i++) {
       s.step();
       for (const g of groups) {
@@ -653,7 +653,7 @@ describe("route preview", () => {
       "a damaged building": (_, put) => put("fusion", 0, 10),
       "a building site": (_, put) => { const v = put("fusion", 0, 10); v.progress = 0.01; return v; },
       "an idle builder": (_, put) => put("engineer", 0),
-      "a builder at work": (s, put) => { const v = put("engineer", 0); order(s, [v], { t: "build", def: "fusion", ...s.findPlacement("fusion", v.x + 70, v.z)! }); for (let i = 0; i < 20; i++) s.step(); return v; },
+      "a builder at work": (s, put) => { const v = put("engineer_2", 0); order(s, [v], { t: "build", def: "fusion", ...s.findPlacement("fusion", v.x + 70, v.z)! }); for (let i = 0; i < 20; i++) s.step(); return v; },
       "an idle factory": (_, put) => put("land_factory", 0),
       "a factory at work": (s, put) => { const v = put("land_factory", 0); s.issue(0, { c: "produce", factory: v.id, def: "jotun", count: 1 }); for (let i = 0; i < 3; i++) s.step(); return v; },
       "a wreck": (s) => { const q = free(s, bx, bz); s.wrecks.set(9999, { id: 9999, def: DEFS.tank, ...q, heading: 0, metal: 5000, full: 5000 }); return { id: 9999, ...q }; },
@@ -688,7 +688,7 @@ describe("route preview", () => {
   }, 30000);
 
   test("those who help a builder go to its work, the others to the builder", () => {
-    const s = duel(), r = routes(s), q = free(s, 1500, 380), b = s.spawn("engineer", 0, q.x, q.z, 1), at = s.findPlacement("fusion", b.x + 70, b.z)!;
+    const s = duel(), r = routes(s), q = free(s, 1500, 380), b = s.spawn("engineer_2", 0, q.x, q.z, 1), at = s.findPlacement("fusion", b.x + 70, b.z)!;
     for (const p of s.players) Object.assign(p, { metal: 1e6, energy: 1e6 });
     order(s, [b], { t: "build", def: "fusion", ...at });
     for (let i = 0; i < 20; i++) s.step();
