@@ -1571,6 +1571,9 @@ describe("the script's upgrades", () => {
       expect(rich(["engineer_2", "engineer_2"], [])[1]).not.toBe("fusion"); // one is planned already
       for (const [metal, incM] of [[700, 46], [1000, 45]] as const) for (const stands of [[], ["fusion"]] as const) expect([metal, incM, rich(["engineer_2"], [...stands], metal, incM).filter((id) => id === "fusion" || id === "forge")]).toEqual([metal, incM, []]);
     });
+    test("with a very large income it does not wait for the store to fill", () => {
+      for (const [stands, want] of [[[], "fusion"], [["fusion"], "forge"]] as [DefId[], DefId][]) for (const [incM, begins] of [[91, true], [90, false]] as const) expect([want, incM, rich(["engineer_2"], stands, 100, incM).includes(want)]).toEqual([want, incM, begins]);
+    });
     test("nobody else is asked to", () => {
       for (const stands of [[], ["fusion"]] as const) { const got = rich(["engineer", "engineer"], [...stands], 1000, 80); expect([got.includes("fusion"), got.includes("forge")]).toEqual([false, false]); }
     });

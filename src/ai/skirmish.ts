@@ -28,9 +28,10 @@ export const levelIncome = (l: Level) => LEVELS[l].income;
 
 /**
  * When a Sindre starts a fusion plant, and once that stands a Forge: `income`, metal per second; `metal`, what is in store. They cost matches when begun with little in store, or with the Forge first.
+ * `flow`: metal per second that is enough whatever is in store. Who spends all it earns never has much there, and would never begin a Forge.
  * `sindre`: metal per second without wrecks that is enough to make one. Made earlier it has little to do, and wins nothing. `room`: how far from home it looks for a place, because by then the base is full.
  */
-const BIG = { sindre: 40, income: 45, metal: 700, room: 600 };
+const BIG = { sindre: 40, income: 45, metal: 700, flow: 90, room: 600 };
 /** Metal per second without what comes from wrecks, which is gone in a moment. */
 const lasting = (p: Player) => p.incM - p.wreckM;
 
@@ -100,7 +101,7 @@ export class SkirmishAI {
     const planned = (id: DefId) => ready.reduce((s, u) => s + u.orders.filter((o) => o.t === "build" && o.def === id && !o.site).length, 0);
     const danger = (at: { x: number; z: number }) => foes.some((f) => f.def.weapon && f.def.cls !== "air" && d2(f, at) < 260) || [...p.ghosts.values()].some((g) => g.def.weapon && d2(g, at) < 330);
     const upgrading = ready.filter((u) => u.def.build && u.making && DEFS[u.making.def].from);
-    const plant = ready.some((u) => u.def.id === "fusion"), rich = p.incM > BIG.income && p.metal > BIG.metal;
+    const plant = ready.some((u) => u.def.id === "fusion"), rich = p.incM > BIG.income && (p.metal > BIG.metal || p.incM > BIG.flow);
     for (const b of idle) {
       const has = (id: DefId) => n(id) + planned(id);
       const boss = b.def.id === "commander" || b.def.id === "engineer_2"; // these two take no far metal spots
