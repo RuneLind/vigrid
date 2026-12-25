@@ -42,7 +42,7 @@ export interface Projectile {
   id: number; kind: "shell" | "arty" | "missile" | "bomb"; owner: number;
   x: number; y: number; z: number; px: number; py: number; pz: number;
   sx: number; sy: number; sz: number; tx: number; ty: number; tz: number;
-  t: number; dur: number; speed: number; target: number; damage: number; splash: number; hits: "ground" | "air" | "both"; dead: boolean;
+  t: number; dur: number; speed: number; target: number; damage: number; /** what it does to anything but a building */ toUnits: number; splash: number; hits: "ground" | "air" | "both"; dead: boolean;
 }
 
 /** Things the renderer and the sound react to. Drained every frame. */
@@ -849,7 +849,7 @@ export class Sim {
     }
     this.projectiles.push({
       id: this.nextId++, kind: w.kind, owner: u.owner, x, y, z, px: x, py: y, pz: z, sx: x, sy: y, sz: z, tx, ty, tz,
-      t: 0, dur: flight, speed: w.speed, target: w.kind === "missile" ? v.id : 0, damage: w.damage, splash: w.splash, hits: w.hits, dead: false,
+      t: 0, dur: flight, speed: w.speed, target: w.kind === "missile" ? v.id : 0, damage: w.damage, toUnits: w.toUnits ?? w.damage, splash: w.splash, hits: w.hits, dead: false,
     });
   }
 
@@ -877,19 +877,19 @@ export class Sim {
       if (k >= 1) {
         p.dead = true;
         this.fx.push({ k: "boom", x: p.x, y: p.y, z: p.z, big: Math.min(2.2, 0.4 + p.damage / 210) });
-        this.splash(p.owner, p.x, p.z, Math.max(8, p.splash), p.damage, p.hits);
+        this.splash(p.owner, p.x, p.z, Math.max(8, p.splash), p.damage, p.hits, undefined, p.toUnits);
       }
     }
   }
 
   /** Area damage, full in the centre and half at the rim. Never hits your own side. */
-  private splash(owner: number, x: number, z: number, r: number, dmg: number, hits: "ground" | "air" | "both", direct?: Unit): void {
+  private splash(owner: number, x: number, z: number, r: number, dmg: number, hits: "ground" | "air" | "both", direct?: Unit, toUnits = dmg): void {
     const hit: [Unit, number][] = [];
     this.near(x, z, r + 45, (v) => {
       if (v.owner === owner || (hits !== "both" && (hits === "air") !== (v.def.cls === "air"))) return;
-      const g = dist(v.x - x, v.z - z) - v.def.radius;
-      if (v === direct) hit.push([v, dmg]);
-      else if (g <= r) hit.push([v, dmg * (1 - 0.5 * Math.max(0, g) / r)]);
+      const g = dist(v.x - x, v.z - z) - v.def.radius, full = v.def.cls === "building" ? dmg : toUnits;
+      if (v === direct) hit.push([v, full]);
+      else if (g <= r) hit.push([v, full * (1 - 0.5 * Math.max(0, g) / r)]);
     });
     for (const [v, d] of hit) this.hurt(v, d, owner);
   }
@@ -1033,7 +1033,7 @@ export class Sim {
     u.speed += Math.max(-60 * TICK, Math.min(90 * TICK, top - u.speed));
     u.x = clampW(u.x + Math.sin(u.heading) * u.speed * TICK);
     u.z = clampW(u.z + Math.cos(u.heading) * u.speed * TICK);
-    const alt = this.height(u.x, u.z) + (u.def.id === "bomber" ? 62 : 74);
+    const alt = this.height(u.x, u.z) + (u.def.weapon?.kind === "bomb" ? 62 : 74);
     u.y += Math.max(-35 * TICK, Math.min(35 * TICK, alt - u.y));
   }
 

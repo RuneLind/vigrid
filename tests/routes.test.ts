@@ -198,8 +198,8 @@ describe("route preview", () => {
     expect(Math.hypot(t.x - from.x, t.z - from.z)).toBeLessThan(1);
   });
 
-  test("what an air factory makes flies straight to its rally point", () => {
-    const s = duel(), r = routes(s), [a, b] = shores(s), f = s.spawn("air_factory", 0, a.x, a.z, 1), wet = Nav.center([...s.map.water.keys()].find((i) => s.map.water[i] && Math.hypot(Nav.center(i).x - a.x, Nav.center(i).z - a.z) > 80 && s.map.blocked[i])!);
+  test.each(["air_factory", "air_factory_2"] as const)("what an %s makes flies straight to its rally point", (level) => {
+    const s = duel(), r = routes(s), [a, b] = shores(s), f = s.spawn(level, 0, a.x, a.z, 1), wet = Nav.center([...s.map.water.keys()].find((i) => s.map.water[i] && Math.hypot(Nav.center(i).x - a.x, Nav.center(i).z - a.z) > 80 && s.map.blocked[i])!);
     for (const to of [b, wet]) {
       s.issue(0, { c: "rally", factory: f.id, ...to });
       const { legs, stops } = r.plan(0, [f], [], true);

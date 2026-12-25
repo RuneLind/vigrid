@@ -309,5 +309,5 @@ export function badges(stops: Stop[], at: (s: Stop) => { x: number; y: number } 
   return out;
 }
 
-/** An aircraft, or a factory that makes them. */
-const flies = (u: Unit): boolean => u.def.cls === "air" || (u.def.cls === "building" && !!u.def.build?.options.every((d) => DEFS[d].cls === "air"));
+/** An aircraft, or a factory that makes them. What it can be upgraded to is a building, and does not count. */
+const flies = (u: Unit): boolean => u.def.cls === "air" || (u.def.cls === "building" && !!u.def.build?.options.every((d) => DEFS[d].cls === "air" || DEFS[d].from));

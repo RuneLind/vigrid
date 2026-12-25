@@ -90,9 +90,12 @@ describe("economy and building", () => {
     expect(until(s, () => { s.players[0]!.metal = s.players[0]!.energy = 900; return scouts().length >= 5; })).toBe(true);
   });
 
-  describe("an upgraded factory", () => {
-    const up = DEFS.land_factory_2, rich = (s: Sim) => Object.assign(s.players[0]!, { metal: 900, energy: 900 });
-    const plant = (seed = 7) => { const s = duel(seed), at = s.findPlacement("land_factory", boss(s).x + 80, boss(s).z)!, f = s.spawn("land_factory", 0, at.x, at.z, 1); s.nav.setOccupied((f.cells = s["footprint"]("land_factory", at.x, at.z)!), f.id); return { s, f }; };
+  describe.each<{ from: DefId; small: DefId; large: DefId; other: DefId; added: DefId[] }>([
+    { from: "land_factory", small: "scout", large: "tank", other: "raider", added: ["heavy_tank", "sniper"] },
+    { from: "air_factory", small: "fighter", large: "bomber", other: "bomber", added: ["heavy_fighter", "heavy_bomber"] },
+  ])("an upgraded $from", ({ from, small, large, other, added }) => {
+    const one = DEFS[from], up = DEFS[one.build!.options.find((id) => DEFS[id].from)!], rich = (s: Sim) => Object.assign(s.players[0]!, { metal: 900, energy: 900 });
+    const plant = (seed = 7) => { const s = duel(seed), at = s.findPlacement(from, boss(s).x + 80, boss(s).z)!, f = s.spawn(from, 0, at.x, at.z, 1); s.nav.setOccupied((f.cells = s["footprint"](from, at.x, at.z)!), f.id); return { s, f }; };
     const ask = (s: Sim, f: Unit, def: Unit["def"]["id"], count = 1) => s.issue(0, { c: "produce", factory: f.id, def, count });
     /** Runs until the factory has nothing left to do or `ticks` have passed. What it cost, and how long the upgrade took. */
     const watch = (s: Sim, f: Unit, ticks = 1200) => {
@@ -115,7 +118,7 @@ describe("economy and building", () => {
         "on repeat": (s, f) => { s.issue(0, { c: "repeat", factory: f.id, on: true }); ask(s, f, up.id); },
         "on repeat, set while it runs": (s, f) => { ask(s, f, up.id); s.step(); s.issue(0, { c: "repeat", factory: f.id, on: true }); },
         "with Shift held": (s, f) => { ask(s, f, up.id, 5); ask(s, f, up.id, 5); },
-        "with 400 units, and tanks ahead of it": (s, f) => { for (let i = s.players[0]!.count; i < UNIT_CAP; i++) s.spawn("scout", 0, 40 + (i % 20) * 12, 40 + Math.floor(i / 20) * 12, 1); s.step(); ask(s, f, "tank", 3); ask(s, f, up.id); },
+        "with 400 units, and others ahead of it": (s, f) => { for (let i = s.players[0]!.count; i < UNIT_CAP; i++) s.spawn("scout", 0, 40 + (i % 20) * 12, 40 + Math.floor(i / 20) * 12, 1); s.step(); ask(s, f, large, 3); ask(s, f, up.id); },
       };
       const took: Record<string, number> = {};
       for (const [name, start] of Object.entries(cases)) {
@@ -123,34 +126,34 @@ describe("economy and building", () => {
         run(s, 2); boss(s).x = 1900; boss(s).z = 1900; // out of the way, he would help
         start(s, f);
         const { took: t, ...paid } = watch(s, f);
-        expect([name, paid, f.def.id, s.players[0]!.stats.built]).toEqual([name, once, "land_factory_2", 1]);
-        if (name.includes("400")) expect(f.queue).toEqual([{ def: "tank", n: 3 }]);
+        expect([name, paid, f.def.id, s.players[0]!.stats.built]).toEqual([name, once, up.id, 1]);
+        if (name.includes("400")) expect(f.queue).toEqual([{ def: large, n: 3 }]);
         took[name] = t * TICK;
       }
-      expect(Math.abs(took.alone! - up.work / DEFS.land_factory.build!.power)).toBeLessThan(0.2);
+      expect(Math.abs(took.alone! - up.work / one.build!.power)).toBeLessThan(0.2);
       expect(took["with helpers"]!).toBeLessThan(took.alone! * 0.7);
     });
 
     test("keeps its damage, its rally point and the rest of its queue, makes the old units and the new, and tells that it is done", () => {
       const { s, f } = plant(), rally = free(s, f.x + 160, f.z + 60), cells = [...f.cells!];
       s.issue(0, { c: "rally", factory: f.id, ...rally });
-      f.hp = f.def.hp / 4; ask(s, f, up.id); ask(s, f, "scout"); expect(ask(s, f, "sniper")).toContain("cannot build");
+      f.hp = f.def.hp / 4; ask(s, f, up.id); ask(s, f, small); expect(ask(s, f, added[1]!)).toContain("cannot build");
       expect(ask(s, f, up.id)).toContain("already");
       run(s, 2); boss(s).x = 1900; boss(s).z = 1900;
-      expect(until(s, () => { rich(s); return f.making?.def === "scout"; })).toBe(true);
-      expect([f.def.id, Math.round((f.hp / f.def.hp) * 100), f.rally, f.cells, f.queue]).toEqual(["land_factory_2", 25, rally, cells, []]);
-      expect(s.players[0]!.news.filter((n) => n.kind === "built").map((n) => n.def)).toEqual(["land_factory_2"]);
-      expect(s.fx.filter((e) => e.k === "done")).toEqual([{ k: "done", owner: 0, x: f.x, z: f.z, def: "land_factory_2" }]);
+      expect(until(s, () => { rich(s); return f.making?.def === small; })).toBe(true);
+      expect([f.def.id, Math.round((f.hp / f.def.hp) * 100), f.rally, f.cells, f.queue]).toEqual([up.id, 25, rally, cells, []]);
+      expect(s.players[0]!.news.filter((n) => n.kind === "built").map((n) => n.def)).toEqual([up.id]);
+      expect(s.fx.filter((e) => e.k === "done")).toEqual([{ k: "done", owner: 0, x: f.x, z: f.z, def: up.id }]);
       for (const def of f.def.build!.options) expect(ask(s, f, def)).toBeNull();
-      expect(f.def.build!.options).toEqual([...DEFS.land_factory.build!.options.slice(0, 6), "heavy_tank", "sniper"]);
+      expect(f.def.build!.options).toEqual([...one.build!.options.filter((id) => id !== up.id), ...added]);
       expect(until(s, () => { rich(s); return !f.making && !f.queue.length; })).toBe(true);
-      expect(s.units.filter((u) => u.owner === 0 && ["heavy_tank", "sniper"].includes(u.def.id)).length).toBe(2);
+      expect(s.units.filter((u) => u.owner === 0 && added.includes(u.def.id)).length).toBe(2);
     });
 
     test("makes the same unit twice as fast as before, and stores as much", () => {
       const { s, f } = plant(), p = s.players[0]!;
       run(s, 2); boss(s).x = 1900; boss(s).z = 1900;
-      const work = () => { ask(s, f, "tank"); s.step(); rich(s); const was = f.making!.progress; run(s, 10); const part = f.making!.progress - was; ask(s, f, "tank", -1); return { part, store: [p.capM, p.capE] }; }, before = work();
+      const work = () => { ask(s, f, large); s.step(); rich(s); const was = f.making!.progress; run(s, 10); const part = f.making!.progress - was; ask(s, f, large, -1); return { part, store: [p.capM, p.capE] }; }, before = work();
       ask(s, f, up.id); expect(until(s, () => { rich(s); return f.def === up; })).toBe(true);
       const after = work();
       expect(before.part).toBeGreaterThan(0); expect(after.part / before.part).toBeCloseTo(2, 6);
@@ -159,46 +162,46 @@ describe("economy and building", () => {
 
     test("goes on repeating the rest of its queue", () => {
       const { s, f } = plant(), made = (def: Unit["def"]["id"]) => s.units.filter((u) => u.def.id === def).length;
-      s.issue(0, { c: "repeat", factory: f.id, on: true }); ask(s, f, "scout"); ask(s, f, up.id); ask(s, f, "raider");
+      s.issue(0, { c: "repeat", factory: f.id, on: true }); ask(s, f, small); ask(s, f, up.id); ask(s, f, other);
       expect(until(s, () => { rich(s); return f.def === up; })).toBe(true);
-      expect([f.repeat, made("scout"), made("raider")]).toEqual([true, 1, 0]);
-      expect(until(s, () => { rich(s); return made("scout") >= 3 && made("raider") >= 3; })).toBe(true);
+      expect([f.repeat, made(small), made(other)]).toEqual([true, 1, 0]);
+      expect(until(s, () => { rich(s); return made(small) >= 3 && made(other) >= 3; })).toBe(true);
     });
 
     test("gives back what the upgrade has cost when it is called off, but a unit that is called off is lost", () => {
-      for (const def of [up.id, "tank"] as const) {
+      for (const def of [up.id, large]) {
         const { s, f } = plant(), p = s.players[0]!, d = DEFS[def];
         run(s, 2); boss(s).x = 1900; boss(s).z = 1900; ask(s, f, def); run(s, 60);
         p.metal = p.energy = 5; // so there is room for all of it
         const part = f.making!.progress, was = { m: p.metal, e: p.energy }, back = def === up.id ? part : 0;
-        expect([part > 0.05, d.energy * part < p.capE - 5]).toEqual([true, true]);
+        expect([part > 0.05, def !== up.id || d.energy * part < p.capE - 5]).toEqual([true, true]);
         s.issue(0, { c: "produce", factory: f.id, def, count: -1 });
-        expect([f.making, f.def.id]).toEqual([null, "land_factory"]);
+        expect([f.making, f.def.id]).toEqual([null, from]);
         expect(p.metal - was.m).toBeCloseTo(d.metal * back, 6); expect(p.energy - was.e).toBeCloseTo(d.energy * back, 6);
         run(s, 5); expect(f.making).toBeNull();
       }
       const { s, f } = plant(), p = s.players[0]!;
       ask(s, f, up.id); run(s, 60); p.metal = p.capM - 5; p.energy = p.capE - 5;
       ask(s, f, up.id, -1); expect([p.metal, p.energy]).toEqual([p.capM, p.capE]); // what there is no room for is lost
-      ask(s, f, "tank"); ask(s, f, up.id); s.step(); const was = p.metal;
+      ask(s, f, large); ask(s, f, up.id); s.step(); const was = p.metal;
       s.issue(0, { c: "produce", factory: f.id, def: up.id, count: -1 }); // not begun, so nothing was spent
-      expect([p.metal, f.queue, f.making?.def]).toEqual([was, [], "tank"]);
+      expect([p.metal, f.queue, f.making?.def]).toEqual([was, [], large]);
     });
 
     test("is remembered as it was last seen: at level 2 by one who watches, at level 1 by one who does not", () => {
       for (const watching of [true, false]) {
         const { s, f } = plant(), spy = s.spawn("scout", 1, f.x + 90, f.z, 1), known = () => s.players[1]!.ghosts.get(f.id)?.def.id;
-        spy.hp = 1e9; run(s, 5); expect(known()).toBe("land_factory");
+        spy.hp = 1e9; run(s, 5); expect(known()).toBe(from);
         if (!watching) { spy.dead = true; run(s, 5); }
         ask(s, f, up.id);
-        expect(until(s, () => { rich(s); return f.def.id === "land_factory_2"; })).toBe(true);
-        run(s, 5); expect(known()).toBe(watching ? "land_factory_2" : "land_factory");
-        s.spawn("scout", 1, f.x + 90, f.z, 1).hp = 1e9; run(s, 5); expect(known()).toBe("land_factory_2");
+        expect(until(s, () => { rich(s); return f.def === up; })).toBe(true);
+        run(s, 5); expect(known()).toBe(watching ? up.id : from);
+        s.spawn("scout", 1, f.x + 90, f.z, 1).hp = 1e9; run(s, 5); expect(known()).toBe(up.id);
       }
     });
 
     test("counts for all that was paid for it when it is destroyed", () => {
-      const { s, f } = plant(), both = DEFS.land_factory.metal + up.metal; f.def = up; s.step();
+      const { s, f } = plant(), both = one.metal + up.metal; f.def = up; s.step();
       s["hurt"](f, 1e6, 1);
       expect(s.players[1]!.stats.metalKilled).toBe(both);
       const w = [...s.wrecks.values()].find((v) => v.def === up)!; expect(w.full).toBeCloseTo(both * WRECK_SHARE, 6);

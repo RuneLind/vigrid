@@ -80,24 +80,46 @@ test("a builder's beams come out of its tool once it has turned to its work, and
   }
 });
 
-test("what an upgrade adds rises on the factory itself, and a unit on its floor", () => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("land_factory", b.x + 90, b.z)!, f = sim.spawn("land_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
+test.each([["land_factory", "land_factory_2", "tank"], ["air_factory", "air_factory_2", "bomber"]] as const)("what the upgrade of a %s adds rises on the factory itself, and a unit on its floor", (one, two, made) => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement(one, b.x + 90, b.z)!, f = sim.spawn(one, 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
   cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
   const seen: [string, number[], number][] = [], part = (id: string, name: string) => (name === "turret" && id !== "tank" ? null : { put: (m: Matrix4, _c: Color, p: number) => { if (id !== "commander") seen.push([`${id} ${name}`, new Vector3().setFromMatrixPosition(m).toArray(), p]); } });
   const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part }), look = () => { seen.length = 0; draw(scene, -1); return seen.map(([what, , p]) => [what, p]); };
-  f.making = { def: "land_factory_2", progress: 0.5 };
-  expect(look()).toEqual([["land_factory body", 1.5], ["land_factory_2 extra", 0.5]]); // over 1 the cranes rise, see `CRANE`
+  f.making = { def: two, progress: 0.5 };
+  expect(look()).toEqual([[`${one} body`, 1.5], [`${two} extra`, 0.5]]); // over 1 the cranes rise, see `CRANE`
   expect(seen[1]![1]).toEqual(seen[0]![1]);
-  f.making = { def: "tank", progress: 0.5 }; expect(look()[0]).toEqual(["land_factory body", 1]);
+  f.making = { def: made, progress: 0.5 }; expect(look()[0]).toEqual([`${one} body`, 1]);
   // fully lifted they hang where those of the new factory do, so nothing jumps
   const cranes = (id: DefId, up: number) => { const g = model(id).body, p = g.getAttribute("position"), move = g.getAttribute("move"), out: string[] = []; for (let i = 0; i < p.count; i++) if (g.getAttribute("info").getW(i) === CRANE) out.push([p.getX(i), p.getY(i) + up * move.getX(i), p.getZ(i), move.getY(i), move.getZ(i), move.getW(i)].map((v) => v.toFixed(3)).join()); return out; };
-  expect([cranes("land_factory", 1).length > 100, cranes("land_factory", 1)]).toEqual([true, cranes("land_factory_2", 0)]);
-  expect(cranes("land_factory_2", 1)).toEqual(cranes("land_factory_2", 0));
+  expect([cranes(one, 1).length > 100, cranes(one, 1)]).toEqual([one === "land_factory", cranes(two, 0)]);
+  expect(cranes(two, 1)).toEqual(cranes(two, 0));
   // nor does the paint: its plates are laid out by the same numbers
-  const paint = (id: DefId, part: "body" | "extra") => { const g = model(id)[part]!, { start, count } = (g.userData.lod as { start: number; count: number }[])[3]!; return [...g.index!.array.slice(start, start + count)].map((i) => g.getAttribute("info").getZ(i)); }, added = paint("land_factory_2", "extra"), whole = paint("land_factory_2", "body").slice(-added.length);
+  const paint = (id: DefId, part: "body" | "extra") => { const g = model(id)[part]!, { start, count } = (g.userData.lod as { start: number; count: number }[])[3]!; return [...g.index!.array.slice(start, start + count)].map((i) => g.getAttribute("info").getZ(i)); }, added = paint(two, "extra"), whole = paint(two, "body").slice(-added.length);
   expect([added.length > 1000, added.filter((v, i) => v !== whole[i]).length]).toEqual([true, 0]);
-  f.making = null; f.def = DEFS.land_factory_2; expect(look()).toEqual([["land_factory_2 body", 1]]);
-  f.making = { def: "tank", progress: 0.5 }; look(); expect(seen[1]![1][1]).toBeGreaterThan(seen[0]![1][1]! + 3);
+  f.making = null; f.def = DEFS[two]; expect(look()).toEqual([[`${two} body`, 1]]);
+  f.making = { def: made, progress: 0.5 }; look(); expect(seen[1]![1][1]).toBeGreaterThan(seen[0]![1][1]! + (one === "land_factory" ? 3 : 1));
+});
+
+test("an aircraft on the deck of an air factory is clear of the hangar, the houses and the cranes", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("air_factory", b.x + 90, b.z)!, f = sim.spawn("air_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), put: [DefId, Matrix4][] = [];
+  cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part: (id: DefId, name: string) => (name === "turret" ? null : { put: (m: Matrix4) => { if (id !== "commander") put.push([id, m.clone()]); } }) }), hit: string[] = [], tried: string[] = [];
+  for (const level of ["air_factory", "air_factory_2"] as const) {
+    f.def = DEFS[level];
+    const stands = pieces(model(level).body).map((c) => c.box).filter((c) => c.max.y > 5); // all that rises over the deck
+    expect(stands.length).toBeGreaterThan(10);
+    for (const id of f.def.build!.options) {
+      if (DEFS[id].from) continue;
+      put.length = 0; f.making = { def: id, progress: 0.5 }; draw(scene, -1);
+      expect(put.map(([d]) => d)).toEqual([level, id]); tried.push(id);
+      const floor = put[0]![1].clone().invert(), t = new Triangle();
+      for (const { at } of pieces(model(id).body)) {
+        for (const p of at) p.applyMatrix4(put[1]![1]).applyMatrix4(floor);
+        for (let i = 0; i < at.length; i += 3) if (stands.some((c) => c.intersectsTriangle(t.set(at[i]!, at[i + 1]!, at[i + 2]!)))) { hit.push(`${level}: ${id}`); break; }
+      }
+    }
+  }
+  expect([tried.length, [...new Set(hit)]]).toEqual([6, []]);
 });
 
 test("an extractor goes on pumping while its upgrade rises around it, and what is added stands clear of the drill", () => {
@@ -120,7 +142,7 @@ test("an extractor goes on pumping while its upgrade rises around it, and what i
   expect([far > 2, hit.length]).toEqual([true, 0]);
 });
 
-test.each([["mex", "mex_2"], ["land_factory", "land_factory_2"]] as const)("under a building the wreck of an upgraded %s lies as low as that of an ordinary one, but not for a player who does not know of the building", (one, two) => {
+test.each([["mex", "mex_2"], ["land_factory", "land_factory_2"], ["air_factory", "air_factory_2"]] as const)("under a building the wreck of an upgraded %s lies as low as that of an ordinary one, but not for a player who does not know of the building", (one, two) => {
   const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = one === "mex" ? sim.map.spots[0]! : sim.findPlacement(one, b.x + 90, b.z)!, cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), drawn: string[] = [];
   const put = (id: DefId, owner: number, done = 1) => { const u = sim.spawn(id, owner, at.x, at.z, done); sim.nav.setOccupied((u.cells = sim["footprint"](id, at.x, at.z)!), u.id); return u; };
   sim["kill"](put(two, 0), 1); sim.step(); sim.players[0]!.explored.fill(1);

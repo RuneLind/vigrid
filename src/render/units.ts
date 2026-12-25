@@ -503,4 +503,61 @@ export const units: Partial<Record<DefId, Plan>> = {
       k.lathe([[0, 0], [0.9, 0], [0.8, 0.5], [0.4, 0.8], [0, 0.85]], 0, 1.55, -2.4, DARK, MP); for (const x of [-0.24, 0.24]) k.tube(0.1, 1.8, x, 2, -3.8, IRON, SP); k.box(0.8, 0.2, 7, 0, 1.62, -1, DARK, S);
     },
   },
+
+  heavy_fighter: {
+    body: (k) => {
+      const o = (w: number, h: number, low = 0.7): [number, number][] => [[0, -h * low], [w * 0.72, -h * low * 0.8], [w, -h * 0.05], [w * 0.78, h * 0.58], [w * 0.3, h], [-w * 0.3, h], [-w * 0.78, h * 0.58], [-w, -h * 0.05], [-w * 0.72, -h * low * 0.8]];
+      k.loft([{ z: -7.4, at: o(1.3, 0.9) }, { z: -4, at: o(1.9, 1.3) }, { z: 0.4, at: o(1.8, 1.4) }, { z: 4.4, at: o(1.25, 1.2) }, { z: 8, at: o(0.75, 0.75) }, { z: 10.6, at: o(0.16, 0.18) }], 0, 0, 0, HULL).rod([0, 0, 10.4], [0, 0, 12.4], 0.08, IRON);
+      k.loft([{ z: 1.8, at: o(0.4, 0.5, 0) }, { z: 3.2, at: o(0.7, 1.25, 0) }, { z: 5.4, at: o(0.66, 1.05, 0) }, { z: 7.4, at: o(0.24, 0.3, 0) }], 0, 0.72, 0, "#122029", { skin: GLASS }).box(0.14, 0.12, 5.4, 0, 1.9, 0, DARK, { ...S, rx: 0.02 });
+      const wing = (b: Kit, x0: number, x1: number, y0: number, y1: number, f0: number, f1: number, b0: number, b1: number, t0: number, t1: number, color: string, p: Opt) => b.poly([[x0, y0 - t0, f0], [x1, y1 - t1, f1], [x1, y1 - t1, b1], [x0, y0 - t0, b0], [x0, y0 + t0, f0], [x1, y1 + t1, f1], [x1, y1 + t1, b1], [x0, y0 + t0, b0]], [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], 0, 0, 0, color, p);
+      k.both((b, s) => {
+        // the wings go back and then forwards again, so that it is not taken for a Hugin
+        wing(b, 1.4, 5.6, 0, 0, 3.6, -1.6, -5.8, -5.4, 0.3, 0.24, HULL, { bevel: 0.07 }); wing(b, 5.6, 11.2, 0, 0.5, -1.6, 2.6, -5.4, 0.5, 0.24, 0.1, HULL, { bevel: 0.05 });
+        wing(b, 6.3, 10.6, 0.24, 0.62, -1.6, 1.8, -4.3, 0.5, 0.12, 0.1, WHITE, { ...TEAM, bevel: 0.04 }); wing(b, 2.3, 5, 0.3, 0.26, 1.2, -2, -4.6, -4.6, 0.12, 0.1, WHITE, { ...TEAM, bevel: 0.04 }); wing(b, 1, 3.4, 0.5, 0.6, 6.6, 5, 4.6, 4.2, 0.12, 0.07, PALE, { bevel: 0.03, lod: 1 });
+        b.box(0.5, 0.3, 2.4, 11.2, 0.5, 1.6, DARK, M).box(0.3, 0.2, 0.6, 11.2, 0.5, 3, WHITE, shine(1.8, 1));
+        // two pairs of fins, the outer ones leaning out
+        b.slab([[2, 0.7, -3.6], [2.2, 0.7, -7.6], [3.5, 4.2, -8.8], [3.3, 4.2, -7]], [0.24, 0, 0], WHITE, { ...TEAM, bevel: 0.04 }).slab([[2.2, -0.6, -4.6], [2.2, -0.6, -6.8], [3, -2, -7.4], [3, -2, -6.4]], [0.18, 0, 0], DARK, { bevel: 0.03, lod: 1 });
+        // an engine on each side, and what it breathes through
+        b.prism([[-6.8, -1.1], [2.4, -1.2], [3.6, -0.3], [2.8, 0.55], [-6.8, 0.75]], 1.7, 2, 0, 0, DARK).box(1.25, 1.25, 0.24, 2, -0.36, 3.24, "#07090a", { ...SP, rx: 0.4 }).box(1.3, 0.16, 3, 2, 0.78, -3.4, IRON, { ...S, skin: GRILLE });
+        b.lathe([[0.72, 0], [0.96, 0], [1.06, 0.9], [0.86, 2], [0.72, 2], [0.78, 0.8]], 1.7, 0, -7.1, IRON, { rx: -Math.PI / 2, skin: PLAIN, lod: 1 }).tube(0.72, 0.3, 1.7, 0, -8.1, WHITE, shine(2.4));
+        // long missiles, one of which is enough for a Hugin
+        for (const [x, z] of [[4.2, 0.6], [6.4, -1]] as const) { b.lathe([[0, 0], [0.34, 0], [0.34, 4.2], [0.18, 5], [0, 5.2]], x, -0.95, z - 3.6, PALE, { ...FORE, skin: PLAIN, lod: 1 }).box(0.16, 0.5, 2.4, x, -0.5, z - 1.6, DARK, S).tube(0.36, 0.3, x, -0.95, z + 0.2, "#c4563a", SP); for (const r of [0.785, 2.356]) b.box(1.3, 0.06, 0.7, x, -0.95, z - 3.2, "#c4563a", { ...SP, rz: r }); }
+        if (s > 0) b.tube(0.14, 2.6, 0.95, 0.35, 7.4, IRON, SP); else b.box(0.36, 0.3, 0.8, 0.7, 0.5, 8, DARK, SP);
+      });
+      k.box(0.8, 0.26, 5, 0, 1.38, -3.4, DARK, S); vent(k, 1, 1.4, 0, 1.48, -5.4); aerial(k, 0, 1.4, -1, 1.6);
+    },
+  },
+
+  heavy_bomber: {
+    body: (k) => {
+      const o = (w: number, h: number): [number, number][] => [[0, -h * 0.8], [w * 0.75, -h * 0.7], [w, 0], [w * 0.82, h * 0.6], [w * 0.34, h], [-w * 0.34, h], [-w * 0.82, h * 0.6], [-w, 0], [-w * 0.75, -h * 0.7]];
+      // a short, fat hull in the middle, and the tail on two long booms
+      k.loft([{ z: -7.6, at: o(0.8, 0.8) }, { z: -5, at: o(2.2, 1.9) }, { z: 0, at: o(3, 2.5) }, { z: 6, at: o(2.8, 2.4) }, { z: 10, at: o(2.1, 1.8) }, { z: 12.8, at: o(0.9, 0.8) }], 0, 0.4, 0, HULL);
+      k.loft([{ z: 7, at: o(1, 0.6) }, { z: 8.2, at: o(1.5, 1.2) }, { z: 10.4, at: o(1.2, 0.9) }, { z: 12.2, at: o(0.4, 0.3) }], 0, 1.7, 0, "#122029", { skin: GLASS }).box(0.2, 0.2, 4, 0, 2.86, 8.9, DARK, { ...S, rx: 0.1 });
+      const wing = (b: Kit, x0: number, x1: number, y0: number, y1: number, f0: number, f1: number, b0: number, b1: number, t0: number, t1: number, color: string, p: Opt) => b.poly([[x0, y0 - t0, f0], [x1, y1 - t1, f1], [x1, y1 - t1, b1], [x0, y0 - t0, b0], [x0, y0 + t0, f0], [x1, y1 + t1, f1], [x1, y1 + t1, b1], [x0, y0 + t0, b0]], [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]], 0, 0, 0, color, p);
+      k.both((b) => {
+        wing(b, 2, 8, 0.7, 0.9, 6.6, 5, -3.4, -2.8, 0.75, 0.6, HULL, { bevel: 0.12 }); wing(b, 8, 18, 0.9, 1.7, 5, 1.2, -2.8, -1.4, 0.6, 0.16, HULL, { bevel: 0.1 });
+        wing(b, 9.6, 16.4, 1.5, 2, 3.4, 1, -1.4, -0.8, 0.12, 0.1, WHITE, { ...TEAM, bevel: 0.05 }); wing(b, 3.6, 6, 1.36, 1.46, 4.8, 4.2, -2, -1.8, 0.14, 0.12, WHITE, { ...TEAM, bevel: 0.05 }); b.box(8, 0.1, 0.9, 12.6, 1.42, -2, DARK, { ...S, rz: 0.08 });
+        b.box(0.5, 0.3, 1.2, 18, 1.7, 0.2, WHITE, shine(1.8, 1)); b.box(0.2, 1.3, 1.6, 2.86, 0.9, 2, WHITE, { ...TEAM, lod: 1 });
+        // the booms, and a fin on each
+        b.prism([[-13.4, 0.5], [-12, -0.1], [5.6, -0.7], [6.6, 0.4], [5.4, 1.8], [-13.4, 1.4]], 1.7, 7.8, 0, 0, DARK, { bevel: 0.2 }).box(1, 0.2, 9, 7.8, 1.72, -7.4, HULL, { ...M, rx: 0.02 });
+        b.slab([[7.8, 1.2, -9.4], [7.8, 1.2, -13.4], [8.3, 5.4, -14.4], [8.3, 5.4, -12.2]], [0.36, 0, 0], WHITE, { ...TEAM, bevel: 0.06 }).box(0.5, 0.4, 0.9, 8.3, 5.5, -13.2, "#ff5a3c", { ...SP, glow: 1.4 });
+        // three engines a side, with blades that turn
+        for (const [x, z, r] of [[5.2, 3.6, 1.35], [10.4, 2.4, 1.25], [13.9, 1.2, 1.1]] as const) {
+          b.lathe([[r * 0.62, -2.6], [r * 0.8, -2.5], [r, -0.6], [r, 1.6], [r * 0.88, 2.1], [r * 0.77, 2], [r * 0.77, 0.9]], x, -0.75, z, DARK, { ...FORE, skin: PLAIN }).tube(r * 0.6, 0.3, x, -0.75, z - 2.45, WHITE, shine(2.2)).ring(r, 0.09, x, -0.75, z + 0.6, BRASS, { ...SP, ...FORE });
+          for (let i = 0; i < 7; i++) b.at(x, -0.75, z + 1.3, (c) => c.box(r * 0.2, r * 0.7, 0.08, 0, r * 0.38, 0, STEEL, { ...SP, ry: 0.5, move: { kind: TURBINE, a: 14 } }), { rz: i * 0.898 }); b.ball(r * 0.22, x, -0.75, z + 1.4, STEEL, SP).box(0.7, 0.9, 3, x, 0.2, z - 0.8, HULL, M);
+        }
+        // doors that stand open for a bomb too large to go inside
+        b.box(0.2, 1.7, 8.6, 2.2, -1.9, 0.8, DARK, { ...M, rz: 0.45 }); piston(b, [1.6, -1, 3.6], [2.3, -2, 3.6], 0.13); piston(b, [1.6, -1, -2], [2.3, -2, -2], 0.13);
+        vent(b, 1.2, 2.6, 1.4, 2.52, -2.6, { rz: -0.3 }); b.pipe([[2.9, 1.6, -3], [5, 1.9, -3], [7.4, 1.9, -5]], 0.2, RUST, { bend: 0.8 }); lamp(b, 1.3, -0.6, 11.4, 0.34);
+      });
+      // from boom to boom
+      k.box(16, 0.4, 2.8, 0, 1.2, -11.8, HULL, { bevel: 0.1 }).box(12, 0.14, 1.4, 0, 1.46, -11.4, WHITE, { ...TEAM, bevel: 0.04 }).box(14, 0.16, 0.7, 0, 1.2, -13.4, DARK, S);
+      // the bomb
+      k.lathe([[0, 0], [0.7, 0.1], [1.25, 1.4], [1.4, 3], [1.4, 6.4], [1.05, 8], [0.4, 8.9], [0, 9]], 0, -2.3, -3.8, OLIVE, { ...FORE, skin: PLAIN }).tube(1.44, 0.5, 0, -2.3, 2, "#c4563a", MP).tube(1.44, 0.3, 0, -2.3, 0.4, AMBER, SP); for (const r of [0.785, 2.356]) k.box(3.6, 0.12, 1.7, 0, -2.3, -3.2, DARK, { ...MP, rz: r }); for (const z of [-0.6, 3]) k.box(0.5, 1, 0.7, 0, -1.2, z, IRON, S);
+      // guns that look back, and what stands on its back
+      k.lathe([[0, 0], [1.2, 0], [1.1, 0.6], [0.6, 1.1], [0, 1.2]], 0, 2.75, -1, DARK, MP); for (const x of [-0.3, 0.3]) k.tube(0.12, 2.6, x, 3.3, -3, IRON, SP); k.box(1.1, 0.3, 5, 0, 2.86, 3.6, DARK, S); hatch(k, 0.6, 0, 2.9, 5.2); aerial(k, 0.8, 2.6, 0.8, 2.4);
+      k.tube(0.5, 0.3, 0, 0.6, -7.7, WHITE, shine(1.6, 1));
+    },
+  },
 };

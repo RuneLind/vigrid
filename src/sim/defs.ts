@@ -7,9 +7,9 @@ export const COLS = WORLD / CELL; // 128
 
 export type DefId =
   | "commander" | "engineer" | "scout" | "raider" | "tank" | "artillery" | "flak" | "heavy_tank" | "sniper" | "jotun"
-  | "fighter" | "bomber"
+  | "fighter" | "bomber" | "heavy_fighter" | "heavy_bomber"
   | "mex" | "mex_2" | "solar" | "fusion" | "fabricator" | "silo" | "radar"
-  | "land_factory" | "land_factory_2" | "air_factory" | "forge"
+  | "land_factory" | "land_factory_2" | "air_factory" | "air_factory_2" | "forge"
   | "laser_tower" | "aa_tower" | "bastion";
 
 export type WeaponKind = "laser" | "shell" | "arty" | "missile" | "bomb";
@@ -19,6 +19,8 @@ export interface WeaponDef {
   range: number;
   minRange?: number;
   damage: number;
+  /** what it does to anything that is not a building, when that is another number. Only for bombs and shells: lasers and missiles do the same to all */
+  toUnits?: number;
   reload: number;
   /** projectile speed, unused for lasers */
   speed: number;
@@ -130,6 +132,16 @@ const spec: Record<DefId, Spec> = {
     cls: "air", metal: 190, energy: 4200, work: 220, hp: 640, radius: 9, height: 5, speed: 115, turn: 1.5, vision: 190,
     weapon: { kind: "bomb", range: 26, damage: 330, reload: 5.5, speed: 90, splash: 42, hits: "ground" },
   },
+  heavy_fighter: {
+    name: "Munin", role: "heavy fighter, only hits aircraft: beats fighters, loses to anti-air",
+    cls: "air", level: 2, metal: 330, energy: 7200, work: 390, hp: 1000, radius: 8, height: 5, speed: 160, turn: 2.4, vision: 240,
+    weapon: { kind: "missile", range: 165, damage: 300, reload: 2, speed: 440, splash: 0, hits: "air" },
+  },
+  heavy_bomber: {
+    name: "Fafnir", role: "slow, heavy bomber for buildings: two break a bastion in one run. Does a sixth of the damage to units and commanders, loses to fighters and anti-air",
+    cls: "air", level: 2, metal: 360, energy: 8000, work: 420, hp: 600, radius: 13, height: 7, speed: 70, turn: 1.1, vision: 190,
+    weapon: { kind: "bomb", range: 26, damage: 1800, toUnits: 300, reload: 8, speed: 90, splash: 30, hits: "ground" },
+  },
   mex: {
     name: "Extractor", role: "+3 metal/s, only on a metal spot",
     cls: "building", metal: 60, energy: 400, work: 60, hp: 750, radius: 16, height: 14, size: 2, vision: 120, makes: { metal: 3, energy: 0 },
@@ -175,7 +187,12 @@ const spec: Record<DefId, Spec> = {
   air_factory: {
     name: "Air factory", role: "builds aircraft",
     cls: "building", metal: 560, energy: 2000, work: 320, hp: 2400, radius: 38, height: 18, size: 5, vision: 150,
-    build: { power: 12, range: 0, options: ["fighter", "bomber"] }, store: { metal: 100, energy: 100 },
+    build: { power: 12, range: 0, options: ["fighter", "bomber", "air_factory_2"] }, store: { metal: 100, energy: 100 },
+  },
+  air_factory_2: {
+    name: "Level 2 air factory", role: "builds aircraft, the heavy ones too, twice as fast",
+    cls: "building", level: 2, from: "air_factory", metal: 700, energy: 6000, work: 540, hp: 4800, radius: 38, height: 18, size: 5, vision: 160,
+    build: { power: 24, range: 0, options: ["fighter", "bomber", "heavy_fighter", "heavy_bomber"] }, store: { metal: 100, energy: 100 },
   },
   forge: {
     name: "Forge", role: "builds the experimental Jotun",
