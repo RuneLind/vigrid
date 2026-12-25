@@ -16,7 +16,7 @@ async function open(players: object[], ...lines: { tick: number }[]): Promise<Ma
   const { MatchView } = await import("../src/ui/match.ts"), first = { tick: 0, e: "match", format: 1, started: "2026-12-25T10:00:00.000Z", version: "v", seed: 3, wait: false, players, types: DEFS };
   return new MatchView(tell(readLog([first, ...lines.sort((a, b) => a.tick - b.tick)].map((l) => JSON.stringify(l)).join("\n") + "\n")));
 }
-type Tab = "Turns" | "Orders" | "Units";
+type Tab = "Turns" | "Orders" | "Units" | "Economy";
 const LANES = ["Fjord lost", "Fjord refused", "Ember lost", "Ember refused"];
 /** What one does on the page, and what one sees then. */
 function hand(v: MatchView, wide = 1400) {
@@ -59,16 +59,16 @@ describe("a click on a mark in the line of time opens what its text names", () =
   test("the turn of a refused order, of the right one of two models that got their reports in the same tick", async () => {
     const h = hand(await open(MODELS, ...UNITS, ...TALK, ...FALL, end(950)));
     expect(h.point("Fjord refused", 40)).toBe("0:04 · Fjord was refused “build castle at home”: no such type, and 1 more here");
-    expect(h.click("Fjord refused", 40)).toBe("Turns: Turn 1 of Haiku 5.5, order build castle at home");
+    expect(h.click("Fjord refused", 40)).toBe("Turns: Turn 1 of Fjord (Haiku 5.5), order build castle at home");
     expect(h.now()).toBe(40); // the line of time stands at the mark, not at the report
-    h.point("Ember refused", 40); expect(h.click("Ember refused", 40)).toBe("Turns: Turn 1 of Sonnet 5.6, order build moat at home");
-    h.point("Ember refused", 140); expect(h.click("Ember refused", 140)).toBe("Turns: Turn 2 of Sonnet 5.6, order build gate at home");
-    h.point("Fjord refused", 142); expect(h.click("Fjord refused", 142)).toBe("Turns: Turn 2 of Haiku 5.5, order build wall at home");
+    h.point("Ember refused", 40); expect(h.click("Ember refused", 40)).toBe("Turns: Turn 1 of Ember (Sonnet 5.6), order build moat at home");
+    h.point("Ember refused", 140); expect(h.click("Ember refused", 140)).toBe("Turns: Turn 2 of Ember (Sonnet 5.6), order build gate at home");
+    h.point("Fjord refused", 142); expect(h.click("Fjord refused", 142)).toBe("Turns: Turn 2 of Fjord (Haiku 5.5), order build wall at home");
   });
 
-  test("the row of that order while Orders is open, and also from Units, which has no orders", async () => {
+  test("the row of that order while Orders is open, and also from Units and Economy, which have no orders", async () => {
     const h = hand(await open(MODELS, ...UNITS, ...TALK, ...FALL, end(950)));
-    for (const from of ["Orders", "Units"] as const) {
+    for (const from of ["Orders", "Units", "Economy"] as const) {
       h.to(from); h.point("Fjord refused", 40); expect(h.click("Fjord refused", 40)).toBe("Orders: 0:04 build castle at home of side 0");
       h.to(from); h.point("Ember refused", 40); expect(h.click("Ember refused", 40)).toBe("Orders: 0:04 build moat at home of side 1");
     }
@@ -76,7 +76,7 @@ describe("a click on a mark in the line of time opens what its text names", () =
 
   test("the unit that was lost, of several in a tick with the blast of a commander, whatever view is open", async () => {
     const h = hand(await open(MODELS, ...UNITS, ...TALK, ...FALL, end(950)));
-    for (const from of ["Units", "Turns", "Orders"] as const) {
+    for (const from of ["Units", "Turns", "Orders", "Economy"] as const) {
       h.to(from); expect(h.point("Ember lost", 900)).toBe("1:30 · Jarl #2 of Ember was lost to Huskarl #3 of Fjord, and 2 more here");
       expect(h.click("Ember lost", 900)).toBe("Units: Jarl #2, Jarl #2 of Ember");
       h.to(from); expect(h.point("Fjord lost", 900)).toBe("1:30 · Huskarl #4 of Fjord was lost to the blast of Jarl #2, and 1 more here");
@@ -99,7 +99,7 @@ describe("a click on a mark in the line of time opens what its text names", () =
   test("an order of a person or a script has no turn, so it opens in Orders. So does one from a turn that was cut off", async () => {
     const stop = (tick: number, side: number, more: object = {}) => ({ tick, e: "command", side, cmd: { c: "order", units: [side + 1], order: { t: "attack", target: 99 } }, refused: "no such target", ...more });
     const h = hand(await open([PERSON, MODELS[1]!], ...UNITS, report(1, 1, 10), stop(200, 0), report(1, 2, 300), stop(320, 1, { from: { turn: 2, order: 0 } }), end(400)));
-    for (const from of ["Turns", "Orders", "Units"] as const) {
+    for (const from of ["Turns", "Orders", "Units", "Economy"] as const) {
       h.to(from); h.point("Fjord refused", 200); expect(h.click("Fjord refused", 200)).toBe("Orders: 0:20 Attack #99 of side 0");
       h.to(from); h.point("Ember refused", 320); expect(h.click("Ember refused", 320)).toBe("Orders: 0:32 Attack #99 of side 1");
     }
@@ -118,7 +118,7 @@ describe("a click on a mark in the line of time opens what its text names", () =
   test("where there is no mark it goes to the moment, in the view that is open", async () => {
     const h = hand(await open(MODELS, ...UNITS, ...TALK, ...FALL, end(950)));
     expect(h.point("Fjord lost", 60)).toBe("0:06");
-    expect(h.click("Fjord lost", 60)).toBe("Turns: Turn 1 of Sonnet 5.6, order none");
+    expect(h.click("Fjord lost", 60)).toBe("Turns: Turn 1 of Ember (Sonnet 5.6), order none");
     h.to("Orders"); h.point("Fjord lost", 120); expect(h.click("Fjord lost", 120)).toBe("Orders: 0:14 build gate at home of side 1");
     h.to("Units"); h.point("Fjord lost", 500); expect(h.click("Fjord lost", 500)).toBe("Units: Huskarl #5, Huskarl #5 of Ember");
   });
@@ -137,4 +137,71 @@ test("the next turn past the edge of the list scrolls it by no more than the row
   v["turns"].go(900); expect(box.scrollTop).toBe(0);
   v.step(1); expect(box.scrollTop).toBe(30);
   v["turns"].go(4000); expect(box.scrollTop).toBe(40 * 30 - 150 + 15);
+});
+
+const HAIKU = "claude-haiku-5-5", texts = (e: unknown, what: string) => (e as El).querySelectorAll(what).map((k) => k.textContent);
+describe("the side is said in words, also when the same model plays both", () => {
+  const twins = () => open([model(HAIKU), model(HAIKU)], ...UNITS, { tick: 0, e: "brief", side: 0, text: "b" } as { tick: number }, ...TALK, ...FALL, end(950));
+  const head = (v: MatchView) => v["turns"]["page"].children[0]!.children[0]!.textContent;
+  test("in the heading of a turn and of what a model was told", async () => {
+    const v = await twins(), at = (i: number) => { v["turns"]["draw"](v["turns"]["items"][i]); return head(v); };
+    expect([0, 1, 2, 3].map(at)).toEqual(["What Fjord (Haiku 5.5) was told at the start", "What Ember (Haiku 5.5) was told at the start", "Turn 1 of Fjord (Haiku 5.5)", "Turn 1 of Ember (Haiku 5.5)"]);
+  });
+  test("on the chip in Orders", async () => {
+    const v = await twins(), chip = (n: number, place?: number) => { v["orders"].only({ turn: v.s.turns[n]!, place }); return v["orders"]["chip"].textContent; };
+    expect([chip(0), chip(1, 0)]).toEqual(["Turn 1 of Fjord (Haiku 5.5) ✕", "Turn 1 of Ember (Haiku 5.5), order 1 ✕"]);
+  });
+  test("in each row of the turns and of the losses", async () => {
+    const v = await twins(), rows = (view: "turns" | "units") => { const { box } = v[view]["rows" as "box"] as unknown as { box: HTMLElement }; (box as unknown as El).clientHeight = 400; v[view].shown(); return texts(box, ".house"); };
+    expect(rows("turns")).toEqual(["Fjord", "Ember", "Fjord", "Ember", "Fjord", "Ember"]);
+    expect(rows("units")).toEqual(["Ember", "Ember", "Fjord", "Fjord", "Ember", "Ember"]);
+  });
+});
+
+test("what a model was told at the start stands with its tokens and price in the whole match", async () => {
+  const say = (side: number, turn: number, tick: number, more: object) => [report(side, turn, tick), { tick: tick + 1, e: "answer", side, turn, text: "{}", ms: 1, inTokens: 1000, outTokens: 20, costUsd: 0.25, ...more }];
+  const v = await open([model(HAIKU), model(HAIKU)], ...say(0, 1, 10, {}), ...say(0, 2, 20, { inTokens: 500 }), ...say(1, 1, 10, { costUsd: null }), ...say(1, 2, 20, { inTokens: null, outTokens: null }), end(50));
+  const facts = (i: number) => { v["turns"]["draw"](v["turns"]["items"][i]); return texts(v["turns"]["page"], ".facts").at(-1); };
+  expect([facts(0), facts(1)]).toEqual(["In the whole match: 1,500 tokens in, 40 out, $0.50", "In the whole match: at least 1,000 tokens in, 20 out, at least $0.25"]);
+});
+
+describe("the economy", () => {
+  const FINE = { metal: 512.4, energy: 1000, metalRoom: 1000, energyRoom: 1500, metalIn: 8, energyIn: 30, metalWanted: 5, energyWanted: 20, eff: 1, fromWrecks: 0 }, DARK = { ...FINE, energy: 0, metalWanted: 21.5, energyWanted: 107, eff: 0.281, fromWrecks: 3.5 };
+  const note = (tick: number, ...sides: object[]) => ({ tick, e: "economy", sides: sides.map((e) => ({ stats: { ...none, built: tick / 10, metalMade: tick * 10 }, ...e })) });
+  const notes = (from: number, to: number, ...sides: object[]) => Array.from({ length: (to - from) / 10 + 1 }, (_, i) => note(from + i * 10, ...sides));
+  const LINES = () => [...UNITS, ...notes(10, 590, FINE, FINE), ...notes(600, 3010, DARK, { ...FINE, metal: 1000 }), ...notes(3020, 3090, FINE, FINE), end(3095, [{ ...none, metalMade: 40_000 }, { ...none, metalMade: 1234 }])];
+  const see = (v: MatchView) => { const e = v["economy"].box as unknown as El; return { whole: e.querySelectorAll(".sum").map((k) => texts(k, "p")), title: e.querySelector(".when-is")!.textContent, rows: Object.fromEntries(e.querySelectorAll("tr").slice(1).map((r) => r.children.map((c) => c.textContent)).map(([k, ...v]) => [k, v])) }; };
+
+  test("says what each side was short of, for how long and how slow it built, and what came of its metal", async () => {
+    expect(see(await open([PERSON, PERSON], ...LINES())).whole).toEqual([
+      ["Short of energy for 4:02, first at 1:00. Building ran at 28% at the slowest.", "40,000 metal gathered in all, about 850 of it from wrecks."],
+      ["Never short of metal or energy.", "1,234 metal gathered in all.", "The metal store was full for 4:02, and what did not fit was lost."]]);
+  });
+  test("has both sides next to each other at the moment one has chosen, in any of the ways to choose it", async () => {
+    const v = await open([PERSON, PERSON], ...LINES()), h = hand(v), title = () => see(v).title;
+    h.to("Units"); h.point("Fjord lost", 1200); h.click("Fjord lost", 1200); // while another view is open
+    h.to("Economy"); expect(title()).toBe("At 2:00");
+    expect(see(v).rows).toEqual({ "Metal in store": ["512 of 1,000", "1,000 of 1,000"], "Energy in store": ["0 of 1,500", "1,000 of 1,500"], "Metal per second": ["+8.0, 3.5 from wrecks", "+8.0"], "Metal wanted": ["21.5", "5.0"], "Energy per second": ["+30.0", "+30.0"], "Energy wanted": ["107", "20.0"],
+      "Building speed": ["28%, out of energy", "100%"], Built: ["120", "120"], Lost: ["0", "0"], Destroyed: ["0", "0"], "Metal gathered": ["12,000", "12,000"] });
+    h.point("Fjord lost", 30); h.click("Fjord lost", 30); expect([title(), h.now()]).toEqual(["At 0:03", 30]);
+    v.step(1); expect([title(), h.now()]).toEqual(["At 0:08", 80]); v.step(-1); v.step(-1); expect([title(), h.now()]).toEqual(["At 0:00", 0]);
+    expect(see(v).rows["Metal in store"]).toEqual(["–", "–"]);
+    const cv = v["economy"]["graphs"]["rows"][2]!.cv as unknown as El; v["economy"].draw(); // its lines run from 34 to 6 before the right edge
+    cv.onpointermove!({ clientX: 100 + 34 + 234, clientY: 9 }); expect(v["economy"]["graphs"]["rows"].map((r) => r.now.map((b) => b.textContent))).toEqual([["512", "512"], ["1000", "1000"], ["100%", "100%"]]);
+    cv.onclick!({}); expect([title(), h.now()]).toEqual(["At 5:09", 3095]); expect(see(v).rows["Metal gathered"]).toEqual(["40,000", "1,234"]);
+    v.step(1); expect(h.now()).toBe(3095);
+  });
+  test("read again: the moment stays, and what is new is there", async () => {
+    const v = await open([PERSON, PERSON], ...UNITS, ...notes(10, 100, DARK, FINE)), h = hand(v), more = await open([PERSON, PERSON], ...UNITS, ...notes(10, 200, DARK, FINE));
+    h.to("Economy"); h.point("Fjord lost", 70); h.click("Fjord lost", 70); expect(see(v).whole[0]![0]).toContain("for 0:10");
+    v.renew(more.s); expect([see(v).title, h.now(), see(v).whole[0]![0], v["economy"]["graphs"]["history"].times.at(-1)]).toEqual(["At 0:07", 70, "Short of energy for 0:20, first at 0:01. Building ran at 28% at the slowest.", 20]);
+    h.point("Fjord lost", 160); h.click("Fjord lost", 160); expect(see(v).rows.Built).toEqual(["16", "16"]);
+  });
+  test("a side whose commander has fallen, and a match that was left at once", async () => {
+    const v = await open([PERSON, PERSON], ...UNITS, ...notes(10, 900, FINE, FINE), ...FALL, ...notes(910, 940, FINE, FINE), end(950)), h = hand(v);
+    h.to("Economy"); v["go"](945); expect(see(v).title).toBe("At 1:34"); expect(see(v).rows["Metal in store"]).toEqual(["512 of 1,000", "–"]); expect(see(v).rows["Its commander"]).toEqual(["", "fell at 1:30"]);
+    v["economy"].draw(); expect(v["economy"]["graphs"]["rows"].map((r) => r.now.map((b) => b.textContent))).toEqual([["512", "–"], ["1000", "–"], ["100%", "–"]]);
+    v["go"](890); expect(see(v).rows["Its commander"]).toBeUndefined();
+    const left = await open([PERSON, PERSON], end(4)); expect(see(left).whole[0]).toEqual(["The recording has nothing of its metal and energy.", "0 metal gathered in all."]);
+  });
 });

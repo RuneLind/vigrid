@@ -250,7 +250,7 @@ describe("\"Read what is new\"", () => {
     expect(p.facts()).toContain("5:41"); expect(p.saying()).toContain("5:41");
     // the turn of an order is one of those that were read last
     (o["more"] as unknown as El).querySelector(".go")!.onclick!({});
-    expect([now["tab"], now["turns"]["page"].children[0]!.children[0]!.textContent]).toEqual(["Turns", "Turn 21 of Sonnet 5.6"]);
+    expect([now["tab"], now["turns"]["page"].children[0]!.children[0]!.textContent]).toEqual(["Turns", "Turn 21 of Ember (Sonnet 5.6)"]);
   });
 
   test("keeps the chosen turn and its order, also when its answer is what is new, and the moment in the line of time", async () => {
@@ -260,7 +260,7 @@ describe("\"Read what is new\"", () => {
     turns().open(v.s.turns.at(-1)!); const text = () => (turns()["page"] as unknown as El).querySelector(".report")!; text().scrollTop = 33; expect(turns()["page"].textContent).toContain("There is no answer.");
     await p.again(jsonl([HEAD, ...rounds(30), report!, ...rest]));
     expect([turns()["sidePick"].value, turns()["count"].textContent]).toEqual(["0", "31 turns"]);
-    expect(turns()["page"].textContent).toContain("Turn 31 of Haiku 5.5"); expect(turns()["page"].textContent).toContain("no such type"); expect(text().scrollTop).toBe(33);
+    expect(turns()["page"].textContent).toContain("Turn 31 of Fjord (Haiku 5.5)"); expect(turns()["page"].textContent).toContain("no such type"); expect(text().scrollTop).toBe(33);
     const s = p.m["view"]!.s; turns().open(s.turns[4]!, 1); p.m["view"]!["go"](530); turns().open(s.turns[4]!, 1); p.m["view"]!["time"].mark(777);
     await p.again(jsonl([HEAD, ...rounds(33)]));
     expect([p.m["view"]!["time"]["now"], (turns()["page"] as unknown as El).querySelector(".asked .on .text")?.textContent]).toEqual([777, "build castle"]);
@@ -306,6 +306,24 @@ describe("\"Read what is new\"", () => {
     await p.press("Read what is new"); p.of("/m0/log").fail(); await settle(); await settle();
     expect(p.saying()).toContain("What is new cannot be read: Failed to fetch"); expect(p.m["view"]).toBe(view);
     await p.again(jsonl([HEAD, ...rounds(4)])); expect(p.saying()).not.toMatch(/Nothing new|cannot/);
+  });
+});
+
+describe("what the models cost", () => {
+  const answer = (side: number, turn: number, costUsd: number | null) => [{ tick: turn * 10, e: "report", side, turn, text: "r" }, { tick: turn * 10, e: "answer", side, turn, text: "{}", ms: 1, inTokens: 5, outTokens: 5, costUsd }];
+  const SCRIPT = { name: "Script", who: "script", incomeMul: 1 }, cost = async (players: object[], ...lines: object[][]) => { const p = await served({}); await p.open(0, jsonl([{ ...HEAD, players }, ...lines.flat(), END])); return p.facts().split(" · ").slice(5).join(" · "); };
+  test("each of two, and both together", async () => {
+    expect(await cost(HEAD.players, answer(0, 1, 0.25), answer(1, 1, 0.5), answer(1, 2, 1))).toBe("Fjord $0.25, Ember $1.50, $1.75 together");
+  });
+  test("a model whose price is not known does not look as if it were free", async () => {
+    expect(await cost(HEAD.players, answer(0, 1, 0.25), answer(1, 1, null))).toBe("Fjord $0.25, Ember price not known, at least $0.25 together");
+    expect(await cost(HEAD.players, answer(0, 1, 0.25), answer(0, 2, null), answer(1, 2, 0.5))).toBe("Fjord at least $0.25, Ember $0.50, at least $0.75 together");
+    expect(await cost(HEAD.players, answer(0, 1, null), answer(1, 1, null))).toBe("Fjord price not known, Ember price not known");
+    expect(await cost(HEAD.players, answer(0, 1, 0.25))).toBe("Fjord $0.25, Ember no answers, $0.25 together");
+  });
+  test("one model, as it was, and none", async () => {
+    expect(await cost([HEAD.players[0]!, SCRIPT], answer(0, 1, 0.25))).toBe("$0.25"); expect(await cost([SCRIPT, HEAD.players[0]!], answer(1, 1, null))).toBe("price not known");
+    expect(await cost([HEAD.players[0]!, SCRIPT])).toBe(""); expect(await cost([SCRIPT, SCRIPT])).toBe("");
   });
 });
 

@@ -91,7 +91,7 @@ const NEEDS: Record<string, Is> = {
   orders: has({ ...turn, orders: all((v) => has({ got: oneOf("taken", "part", "refused", "too many", "unreadable"), why: maybe(text) })(v) && ((v as Fate).got === "unreadable" || each(plain)((v as Fate).order))) }),
   started: has({ ...thing, ...spot, built: num }), making: has({ factory: num, type: text, side }), finished: has({ ...thing, ...spot, factory: maybe(num) }), upgraded: has(thing), calledOff: has({ factory: num, type: text, side, built: num, metal: num, energy: num }),
   lost: has({ ...thing, ...spot, built: num, by: maybe(has(thing)), blast: oneOf(undefined, true), making }), fell: has({ ...thing, ...spot, built: num, making }), saw: has({ ...thing, ...spot, by: side }), foundGone: has({ ...thing, by: side }),
-  camera: has(spot), economy: has({ sides: all(has({ energyIn: num, stats }), 2) }), over: has({ winner }), end: has({ how: oneOf("over", "left", "limit"), winner: maybe(winner), stats: all(stats, 2) }),
+  camera: has(spot), economy: has({ sides: all(has({ energyIn: num, stats, ...Object.fromEntries(["metal", "energy", "metalRoom", "energyRoom", "metalIn", "metalWanted", "energyWanted", "eff", "fromWrecks"].map((k) => [k, maybe(num)])) }), 2) }), over: has({ winner }), end: has({ how: oneOf("over", "left", "limit"), winner: maybe(winner), stats: all(stats, 2) }),
 };
 const line = has({ tick: num, e: text });
 /** Is it a line with all that its kind must have? */

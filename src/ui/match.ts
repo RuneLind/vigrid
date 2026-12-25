@@ -1,18 +1,21 @@
 import { TEAM } from "../render/scene.ts";
 import { GAPS } from "../llm/choices.ts";
-import { HOUSE, crowd, filterOrders, filterTurns, kindOf, lastAt, leadsTo, lifeOf, lostTo, marksOf, orderKey, orderText, saidIn, turnKey, typeAt, typeName, unitName, type Asked, type Count, type Filter, type Life, type Mark, type OrderRow, type Story, type Tab, type Turn, type TurnFilter } from "../record/story.ts";
+import { HOUSE, crowd, filterOrders, filterTurns, kindOf, lastAt, leadsTo, lifeOf, lostTo, marksOf, momentOf, orderKey, orderText, saidIn, sideName, turnKey, typeAt, typeName, unitName, type Asked, type Count, type Filter, type Life, type Mark, type Means, type Moment, type OrderRow, type Side, type Story, type Tab, type Turn, type TurnFilter } from "../record/story.ts";
 import type { DefId } from "../sim/defs.ts";
 import { sectorOf } from "../llm/places.ts";
-import { Graphs } from "./graphs.ts";
+import { Graphs, type Measure } from "./graphs.ts";
 import { el, mmss } from "./hud.ts";
 import { Rows } from "./rows.ts";
 
 export const at = (tick: number) => mmss(tick / 10);
 export const price = (usd: number | null | undefined) => (typeof usd !== "number" ? "no price" : `$${usd.toFixed(usd < 0.0995 ? 4 : 2)}`);
+/** What a model has cost in the whole match, as far as that is known. */
+export const spent = (p: Side) => (p.cost === null ? (p.unpriced ? "price not known" : "no answers") : `${p.unpriced ? "at least " : ""}${price(p.cost)}`);
 const whole = (n: number) => Math.round(n).toLocaleString("en");
 const GOT: Record<Asked["got"], string> = { taken: "Taken", part: "Taken in part", refused: "Refused", "too many": "One too many", unreadable: "Could not be read" };
 const many = (n: number, one: string, more = `${one}s`) => `${whole(n)} ${n === 1 ? one : more}`;
 const span = (className: string, text: string) => el("span", { className, textContent: text, title: text });
+const house = (side: number) => span("house", HOUSE[side] ?? "");
 const button = (text: string, onclick: () => void, props: object = {}) => el("button", { type: "button", textContent: text, onclick, ...props }) as HTMLButtonElement;
 const teamed = <E extends HTMLElement>(e: E, side: number) => { e.style.setProperty("--c", TEAM[side] ?? "var(--line2)"); return e; };
 function select<V extends string>(label: string, options: [V, string][], set: (v: V) => void): HTMLSelectElement {
@@ -32,13 +35,13 @@ function inPlace(box: HTMLElement, draw: () => void): void {
   box.scrollTop = at;
 }
 
-/** One recorded match: its graphs, a line of time, and three ways to read it. */
+/** One recorded match: its graphs, a line of time, and four ways to read it. */
 export class MatchView {
   readonly box: HTMLElement;
   private tab: Tab;
   private tabs = {} as Record<Tab, HTMLButtonElement>;
   private views: Record<Tab, View>;
-  private turns: TurnsView; private orders: OrdersView; private units: UnitsView;
+  private turns: TurnsView; private orders: OrdersView; private units: UnitsView; private economy: EconomyView;
   private graphs: Graphs;
   private time: TimeLine;
 
@@ -48,7 +51,8 @@ export class MatchView {
     this.turns = new TurnsView(s, seen, (f) => { this.show("Orders"); this.orders.only(f); });
     this.orders = new OrdersView(s, seen, (t, place) => { this.show("Turns"); this.turns.open(t, place); }, (id) => this.unit(id));
     this.units = new UnitsView(s, seen, (r) => { if (r.turn) { this.show("Turns"); this.turns.open(r.turn, r.place); } else { this.show("Orders"); this.orders.open(r); } });
-    this.views = { Turns: this.turns, Orders: this.orders, Units: this.units };
+    this.economy = new EconomyView(s, () => this.time.now, go);
+    this.views = { Turns: this.turns, Orders: this.orders, Units: this.units, Economy: this.economy };
     this.graphs = new Graphs(s.graphs, s.sides.map((p, i) => `${HOUSE[i]}: ${p.called}`), plots, (sec) => go(Math.round(sec * 10)));
     const tabs = el("div", { className: "tabs", role: "tablist" }, ...(Object.keys(this.views) as Tab[]).map((t) => (this.tabs[t] = button(t, () => this.show(t), { role: "tab" }))));
     this.box = el("div", { className: "match" }, plots, this.time.box, tabs, ...Object.values(this.views).map((v) => v.box));
@@ -78,9 +82,9 @@ export class MatchView {
     if (m.loss) this.units.losses(m.loss); else if (to === "Turns") this.turns.open(m.order.turn!, m.order.place); else this.orders.open(m.order);
     this.time.mark(m.tick);
   }
-  private draw(): void { this.graphs.draw(); this.time.draw(); }
-  /** An arrow key: to the next turn or the one before. */
-  step(by: number): void { if (this.tab === "Turns") this.turns.step(by); }
+  private draw(): void { this.graphs.draw(); this.economy.draw(); this.time.draw(); }
+  /** An arrow key: to the next turn or the one before, or five seconds on or back. */
+  step(by: number): void { if (this.tab === "Turns") this.turns.step(by); else if (this.tab === "Economy") this.go(Math.min(this.s.length, Math.max(0, this.time.now + by * 50))); }
 }
 
 // ---------------------------------------------------------------- line of time
@@ -181,10 +185,10 @@ class TurnsView implements View {
   step(by: number): void { const t = this.items[(this.on ? this.items.indexOf(this.on) : -1) + by]; if (t) { this.rows.show(this.items.indexOf(t), true); this.draw(t); } }
 
   private line(t: Turn | Start): Node[] {
-    if ("start" in t) return [teamed(span("time", "Start"), t.side), span("what", "What it was told")];
+    if ("start" in t) return [teamed(span("time", "Start"), t.side), house(t.side), span("what", "What it was told")];
     const bad = t.asked.filter((a) => kindOf(a) === "refused").length, part = t.asked.filter((a) => a.got === "part").length;
     const [cls, text] = t.state === "failed" ? ["bad", "failed"] : t.state === "none" ? ["quiet", "no answer"] : t.unused ? ["quiet", "not used"] : bad ? ["bad", `${bad} refused`] : part ? ["warn", `${part} in part`] : t.done === undefined ? ["quiet", "not carried out"] : t.asked.length ? ["", many(t.asked.length, "order")] : ["quiet", "no orders"];
-    return [teamed(span("time", at(t.tick)), t.side), span("nr", t.turn === undefined ? "–" : String(t.turn)), span(`what ${cls}`, text), ...(t.fresh ? [el("span", { className: "tag", textContent: "new", title: `A new conversation: ${t.fresh}` })] : [])];
+    return [teamed(span("time", at(t.tick)), t.side), house(t.side), span("nr", t.turn === undefined ? "–" : String(t.turn)), span(`what ${cls}`, text), ...(t.fresh ? [el("span", { className: "tag", textContent: "new", title: `A new conversation: ${t.fresh}` })] : [])];
   }
 
   private draw(t: Turn | Start | undefined, place?: number): void {
@@ -194,8 +198,9 @@ class TurnsView implements View {
     const p = this.s.sides[t.side]!, i = this.items.indexOf(t), steps = el("span", { className: "steps" }, button("Previous turn", () => this.step(-1), { title: "Previous turn (left arrow)", disabled: i <= 0 }), button("Next turn", () => this.step(1), { title: "Next turn (right arrow)", disabled: i < 0 || i >= this.items.length - 1 }));
     const said = (h: Turn["heard"]) => h.map((m) => el("p", { className: "said", textContent: `Said to it at ${at(m.tick)}: “${m.text}”` })), text = (cls: string, v: string) => el("pre", { className: cls, textContent: v, tabIndex: 0 });
     if ("start" in t) {
+      const n = p.tokens, least = n?.more ? "at least " : "", tokens = !n ? "no answers" : [n.in || n.out ? `${least}${whole(n.in)} tokens in, ${whole(n.out)} out` : "tokens not known", spent(p)].join(", ");
       const gap = GAPS.find(([k]) => k === String(p.gap))?.[1] ?? (p.gap === undefined ? "" : `every ${p.gap} seconds`);
-      this.page.replaceChildren(teamed(el("header", {}, el("h3", { textContent: `What ${p.called} was told at the start` }), steps, el("p", { className: "facts", textContent: [p.effort && `Effort: ${p.effort}`, gap && `reports ${gap}`, this.s.info.wait ? "the match stood still while it was thinking" : "", p.style ? `told to play like this: “${p.style}”` : "with no orders about how to play"].filter(Boolean).join(", ") }), ...said(p.unheard)), t.side), text("report whole", p.brief ?? "The recording does not have it."));
+      this.page.replaceChildren(teamed(el("header", {}, el("h3", { textContent: `What ${sideName(this.s, t.side)} was told at the start` }), steps, el("p", { className: "facts", textContent: [p.effort && `Effort: ${p.effort}`, gap && `reports ${gap}`, this.s.info.wait ? "the match stood still while it was thinking" : "", p.style ? `told to play like this: “${p.style}”` : "with no orders about how to play"].filter(Boolean).join(", ") }), el("p", { className: "facts", textContent: `In the whole match: ${tokens}` }), ...said(p.unheard)), t.side), text("report whole", p.brief ?? "The recording does not have it."));
       return;
     }
     const name = t.turn === undefined ? "No report" : `Turn ${t.turn}`, tokens = t.inTokens === undefined && t.outTokens === undefined ? [] : [`${whole(t.inTokens ?? 0)} tokens in, ${whole(t.outTokens ?? 0)} out`, price(t.costUsd)];
@@ -204,7 +209,7 @@ class TurnsView implements View {
     const raw = t.text === undefined ? [] : told.length ? [el("details", {}, el("summary", { textContent: "The whole answer, word for word" }), text("raw", t.text))] : [text("raw", t.text)];
     const orders = t.asked.map((a, n) => this.order(t, a, n, n === place)), none = t.state === "answered" && !t.unused ? (t.done === undefined ? "The recording stops before they were carried out." : "It gave no orders.") : "Nothing was ordered.";
     this.page.replaceChildren(
-      teamed(el("header", {}, el("h3", { textContent: `${name} of ${p.called}` }), steps, el("p", { className: "facts", textContent: facts.join(" · ") }),
+      teamed(el("header", {}, el("h3", { textContent: `${name} of ${sideName(this.s, t.side)}` }), steps, el("p", { className: "facts", textContent: facts.join(" · ") }),
         ...(t.fresh ? [el("p", { className: "fresh", textContent: `A new conversation began here: ${t.fresh}. It remembers only what is in the report.` })] : []), ...said(t.heard),
         ...(t.state === "failed" ? [el("p", { className: "bad", textContent: `This turn failed: ${t.why}` })] : []), ...(t.unused ? [el("p", { className: "warn", textContent: `The answer was not used: ${t.unused}` })] : [])), t.side),
       el("div", { className: "pair" },
@@ -253,7 +258,7 @@ class OrdersView implements View {
     const { filter } = this;
     this.list = filterOrders(this.s, filter);
     this.chip.hidden = !filter.turn;
-    if (filter.turn) this.chip.textContent = `Turn ${filter.turn.turn} of ${this.s.sides[filter.turn.side]?.called}${filter.place === undefined ? "" : `, order ${filter.place + 1}`} ✕`;
+    if (filter.turn) this.chip.textContent = `Turn ${filter.turn.turn} of ${sideName(this.s, filter.turn.side)}${filter.place === undefined ? "" : `, order ${filter.place + 1}`} ✕`;
     this.chip.title = "Show the other orders too";
     this.count.textContent = many(this.list.length, "order");
     put(this.list);
@@ -335,7 +340,7 @@ class UnitsView implements View {
 
   private line({ id, side, gone, finished, started }: Life): Node[] {
     const { s } = this;
-    return [teamed(span("time", at(gone?.tick ?? finished ?? started ?? 0)), side), span("name", unitName(s, id, gone?.tick)), span(`what ${gone ? "" : "quiet"}`, !gone ? (finished === undefined && started !== undefined && s.units.get(id)!.types[0]!.type !== "commander" ? "never finished" : "stood to the end") : gone.how === "fell" ? "fell with its commander" : `lost to ${lostTo(s, gone, side)}${gone.built < 1 ? ", not finished" : ""}`)];
+    return [teamed(span("time", at(gone?.tick ?? finished ?? started ?? 0)), side), house(side), span("name", unitName(s, id, gone?.tick)), span(`what ${gone ? "" : "quiet"}`, !gone ? (finished === undefined && started !== undefined && s.units.get(id)!.types[0]!.type !== "commander" ? "never finished" : "stood to the end") : gone.how === "fell" ? "fell with its commander" : `lost to ${lostTo(s, gone, side)}${gone.built < 1 ? ", not finished" : ""}`)];
   }
   private tell(u?: Life, long = false): void {
     const { s } = this;
@@ -362,5 +367,58 @@ class UnitsView implements View {
       el("tbody", {}, ...list.map(([type, c]) => { const row = el("tr", {}, el("th", { scope: "row" }, button(typeName(s, type), () => this.ofType(side, type))), ...cells(c), el("td", { className: "to", textContent: to(c) })); row.dataset.type = `${side} ${type}`; return row; })),
       el("tfoot", {}, el("tr", {}, el("th", { scope: "row", textContent: "All" }), ...cells(sum), el("td", { className: "to", textContent: `${whole(built)} built and upgraded` }))),
     ), el("p", { className: off ? "warn" : "quiet", textContent: off ? `The end screen said ${stats.built} built, ${stats.lost} lost and ${stats.killed} destroyed, so something is missing in this recording.` : "The small numbers are metal, as much of it as was built." })), side);
+  }
+}
+
+// -------------------------------------------------------------------- economy
+
+const STORES: Measure[] = [
+  { name: "Metal in store", title: "What was there to build with. At 0 it is metal that slows the building down, and what does not fit is lost" },
+  { name: "Energy in store", title: "What was there to build with. At 0 it is energy that slows the building down" },
+  { name: "Building speed", title: "How fast all that a side builds goes on, of how fast it could if nothing ran out", say: (v) => `${Math.round(v)}%`, top: 100 },
+];
+const rate = (n: number) => (n < 100 ? n.toFixed(1) : whole(n));
+/** To two figures: that much of it is known from a number a second. */
+const rough = (n: number) => { const e = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 1); return Math.round(n / e) * e; };
+type Cells = [string, (m: Moment) => string, title?: string][];
+const COUNTS: Cells = [["Built", (m) => (m.stats ? whole(m.stats.built) : "–")], ["Lost", (m) => (m.stats ? whole(m.stats.lost) : "–")], ["Destroyed", (m) => (m.stats ? whole(m.stats.killed) : "–")], ["Metal gathered", (m) => (m.stats ? whole(m.stats.metalMade) : "–")]];
+const NOW: Cells = [
+  ["Metal in store", ({ now: e }) => (e ? `${whole(e.metal)} of ${whole(e.metalRoom)}` : "–")], ["Metal per second", ({ now: e }) => (e ? `+${rate(e.metalIn)}${e.fromWrecks ? `, ${rate(e.fromWrecks)} from wrecks` : ""}` : "–")], ["Metal wanted", ({ now: e }) => (e ? rate(e.metalWanted) : "–"), "Per second, to build all it is building at full speed"],
+  ["Energy in store", ({ now: e }) => (e ? `${whole(e.energy)} of ${whole(e.energyRoom)}` : "–")], ["Energy per second", ({ now: e }) => (e ? `+${rate(e.energyIn)}` : "–")], ["Energy wanted", ({ now: e }) => (e ? rate(e.energyWanted) : "–"), "Per second, to build all it is building at full speed"],
+  ["Building speed", ({ now: e, short }) => (e ? `${Math.round(e.eff * 100)}%${short ? `, out of ${short}` : ""}` : "–")],
+];
+/** What each side had, wanted and was short of, in the whole match and at a moment. */
+class EconomyView implements View {
+  readonly box: HTMLElement;
+  private sums = el("div", { className: "sums" }); private plots = el("div", { className: "graphs" }); private then = el("div", { className: "then", tabIndex: 0 });
+  private graphs: Graphs;
+  private tick = 0;
+
+  /** @param now the moment the line of time stands at: another view can have moved it */
+  constructor(private s: Story, private now: () => number, go: (tick: number) => void) {
+    this.graphs = new Graphs(s.economy.graphs, s.sides.map((p, i) => `${HOUSE[i]}: ${p.called}`), this.plots, (sec) => go(Math.round(sec * 10)), STORES);
+    this.box = el("section", { className: "view economy", ariaLabel: "Economy" }, el("div", { className: "all" }, this.sums, this.plots), this.then);
+    this.sum(); this.go(0);
+  }
+  shown(): void { this.go(this.now()); this.draw(); }
+  draw(): void { this.graphs.draw(); }
+  renew(s: Story): void { this.s = s; this.graphs.renew(s.economy.graphs); this.sum(); this.go(this.tick); }
+  private sum(): void {
+    const line = (textContent: string, className = "") => el("p", { textContent, className });
+    const told = ({ noted, short, made, wrecks, full }: Means) => [
+      ...short.map((o) => line(`Short of ${o.of} for ${at(o.ticks)}, first at ${at(o.first)}. Building ran at ${Math.round(o.slowest * 100)}% at the slowest.`, "warn")),
+      ...(!noted ? [line("The recording has nothing of its metal and energy.")] : short.length ? [] : [line("Never short of metal or energy.")]),
+      ...(made === undefined ? [] : [line(`${whole(made)} metal gathered in all${!wrecks ? "" : wrecks < 100 ? ", a little of it from wrecks" : `, about ${whole(rough(wrecks))} of it from wrecks`}.`)]),
+      ...(full ? [line(`The metal store was full for ${at(full)}, and what did not fit was lost.`, "warn")] : []),
+    ];
+    this.sums.replaceChildren(...this.s.economy.sides.map((e, i) => teamed(el("section", { className: "sum" }, el("h4", { textContent: `${HOUSE[i]}: ${this.s.sides[i]!.called}` }), ...told(e)), i)));
+  }
+  go(tick: number): void {
+    this.tick = tick;
+    const sides = momentOf(this.s, tick), names = sides.map((_, i) => el("th", { scope: "col", textContent: HOUSE[i] }));
+    names.forEach(teamed);
+    const row = ([name, say, title = ""]: Cells[number]) => el("tr", { title }, el("th", { scope: "row", textContent: name }), ...sides.map((m) => el("td", { textContent: say(m), className: name === "Building speed" && m.short ? "warn" : "" })));
+    const fell: Cells = sides.some((m) => m.fell !== undefined) ? [["Its commander", (m) => (m.fell === undefined ? "" : `fell at ${at(m.fell)}`)]] : [];
+    this.then.replaceChildren(el("h4", { className: "when-is", textContent: `At ${at(tick)}` }), el("table", {}, el("thead", {}, el("tr", {}, el("td"), ...names)), el("tbody", {}, ...[...fell, ...NOW].map(row)), el("tbody", { title: "From the start until then" }, ...COUNTS.map(row))));
   }
 }

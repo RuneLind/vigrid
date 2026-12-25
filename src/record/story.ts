@@ -3,6 +3,7 @@ import { modelName } from "../llm/choices.ts";
 import { sectorOf } from "../llm/places.ts";
 import type { LlmOrder } from "../llm/schema.ts";
 import type { DefId } from "../sim/defs.ts";
+import { shortOf } from "../sim/short.ts";
 import type { Command, Player } from "../sim/sim.ts";
 import type { Contestant, Economy, Fate, Line, MatchInfo, TypeInfo, readLog } from "./log.ts";
 
@@ -49,13 +50,26 @@ export interface Count {
   /** what they were lost to */ to: Map<string, { type?: DefId; blast: boolean; n: number }>;
 }
 export interface Tally { types: Map<DefId, Count>; sum: Count; /** the last numbers the match itself had */ stats?: Player["stats"] }
-export interface Side extends Contestant { called: string; brief?: string; /** said to it after its last report */ unheard: Turn["heard"]; cost: number | null }
+export interface Side extends Contestant { called: string; brief?: string; /** said to it after its last report */ unheard: Turn["heard"]; /** of the answers whose price is known. None: null */ cost: number | null; /** answers without one */ unpriced: number;
+  tokens: { in: number; out: number; /** some answers do not say */ more: boolean } | null;
+}
+/** How long a side was short of one of the two, from when, and the lowest `eff` it had then. Ticks. */
+export interface Shortage { of: "metal" | "energy"; ticks: number; first: number; slowest: number }
+/** The economy of one side over the whole match. Each line of it in the log stands for the second before, which is off by a few seconds in ten minutes. */
+export interface Means {
+  /** ticks it is known for, until its commander fell */ noted: number; /** the longest first */ short: Shortage[]; /** ticks with a full store of metal: what came in then and was not used was lost */ full: number;
+  /** all the metal it gathered */ made?: number; /** about how much of that came from wrecks */ wrecks: number; fell?: number;
+}
+/** The economy of one side as it was last written down before a moment. `now`: not after its commander fell. */
+export interface Moment { fell?: number; now?: Economy; short?: Shortage["of"]; /** until then */ stats?: Player["stats"] }
 export interface Story {
   info: MatchInfo & { started: string; types: Record<string, Partial<TypeInfo>> };
   lines: Line[]; /** it has an end, and could be read to the last line */ whole: boolean; /** in ticks */ length: number; /** none: it has no end */ how?: Of<"end">["how"]; winner?: number;
   sides: Side[]; turns: Turn[]; orders: OrderRow[]; units: Map<number, Life>;
   /** in the order they went. Those that fell with their commander are not here */ losses: Life[];
   tallies: Tally[]; graphs: { times: number[]; values: number[][][]; /** the last numbers are those of the end of the match */ ended: boolean };
+  /** `graphs`: metal in store, energy in store and building speed in per cent. NaN where there is no number */
+  economy: { sides: Means[]; notes: Of<"economy">[]; graphs: Story["graphs"] };
 }
 
 /** The two sides, as the menu names them. */
@@ -173,12 +187,52 @@ function graph(s: Pick<Story, "info">, lines: Line[], sides: number): Story["gra
   return { times, values, ended };
 }
 
+/** Has it all its numbers? The recorder writes every one, but `readLog` asks only for what the other views need. */
+const FIELDS = ["metal", "energy", "metalRoom", "energyRoom", "metalIn", "energyIn", "metalWanted", "energyWanted", "eff", "fromWrecks"] as const;
+const kept = (e: Economy | undefined): e is Economy => !!e && FIELDS.every((k) => typeof e[k] === "number");
+const shortIn = (e: Economy) => shortOf({ ...e, useM: e.metalWanted, useE: e.energyWanted });
+/** Ticks from one `economy` to the next. */
+const NOTED = 10;
+/** The economy of each side. After its commander fell the log repeats the last numbers of a side, so they do not count. */
+function means(lines: Line[], tallies: Tally[]): Story["economy"] {
+  const over = lines.find((l) => l.e === "over"), end = lines.find((l) => l.e === "end"), notes = lines.filter((l) => l.e === "economy");
+  const times: number[] = [], values: number[][][] = Array.from({ length: 3 }, () => tallies.map(() => []));
+  const sides = tallies.map(({ stats }, i): Means => ({ noted: 0, short: [], full: 0, wrecks: 0, made: stats?.metalMade, fell: over && over.winner !== i ? over.tick : undefined }));
+  const at = (l: Of<"economy">, i: number, tick = l.tick) => { const e = l.sides[i]; return kept(e) && !(tick > (sides[i]!.fell ?? Infinity)) ? e : undefined; };
+  const point = (l: Of<"economy">, tick: number) => { times.push(tick / 10); sides.forEach((_, i) => { const e = at(l, i, tick); [e?.metal, e?.energy, e && e.eff * 100].forEach((v, m) => values[m]![i]!.push(v ?? NaN)); }); };
+  for (const l of notes) {
+    point(l, l.tick);
+    sides.forEach((side, i) => {
+      const e = at(l, i), out = e && shortIn(e);
+      if (!e) return;
+      side.noted += NOTED; side.wrecks += e.fromWrecks * (NOTED / 10);
+      if (e.metal >= e.metalRoom) side.full += NOTED;
+      if (!out) return;
+      let s = side.short.find((v) => v.of === out);
+      if (!s) side.short.push((s = { of: out, ticks: 0, first: l.tick, slowest: 1 }));
+      s.ticks += NOTED; s.slowest = Math.min(s.slowest, e.eff);
+    });
+  }
+  for (const { short } of sides) short.sort((a, b) => b.ticks - a.ticks);
+  const last = notes.at(-1);
+  if (end && last && last.tick < end.tick) point(last, end.tick); // as `graph` has it: what was last written down, a second ago at most
+  return { sides, notes, graphs: { times, values, ended: !!end } };
+}
+/** Both sides at a moment. */
+export function momentOf(s: Story, tick: number): Moment[] {
+  const { notes, sides } = s.economy, last = notes[lastAt(notes, tick)], l = last && last.tick <= tick ? last : undefined, done = s.how !== undefined && tick >= s.length;
+  return sides.map((side, i) => {
+    const fell = side.fell !== undefined && tick > side.fell ? side.fell : undefined, e = l?.sides[i], now = fell === undefined && kept(e) ? e : undefined;
+    return { fell, now, short: now && shortIn(now), stats: done ? s.tallies[i]!.stats : e?.stats };
+  });
+}
+
 /** Throws when the lines are not those of a match. What is in them has been checked by `readLog`. */
 export function tell({ lines, whole }: ReturnType<typeof readLog>): Story {
   const first = lines[0];
   if (first?.e !== "match") throw new Error("this is not the log of a match");
   const info = first, end = lines.find((l) => l.e === "end"), over = lines.find((l) => l.e === "over");
-  const sides: Side[] = first.players.map((p) => ({ ...p, called: called(p), unheard: [], cost: null })), units = new Map<number, Life>(), s = { info, units };
+  const sides: Side[] = first.players.map((p) => ({ ...p, called: called(p), unheard: [], cost: null, unpriced: 0, tokens: null })), units = new Map<number, Life>(), s = { info, units };
   const turns: Turn[] = [], orders: OrderRow[] = [], losses: Life[] = [], open = new Map<string, Turn>(), turnOf = (side: number, turn: number) => open.get(`${side} ${turn}`);
   const born = (l: Thing & { tick: number }) => { let u = units.get(l.id); if (!u) units.set(l.id, (u = { id: l.id, side: l.side, types: [{ tick: l.tick, type: l.type }] })); return u; };
   // The first recordings counted only the orders that could be read when they said which one a command came from. They also knew less of each type.
@@ -200,7 +254,10 @@ export function tell({ lines, whole }: ReturnType<typeof readLog>): Story {
       if (!t) turns.push((t = { side: l.side, turn: l.turn, tick: l.tick, state: "none", asked: [], heard: [] }));
       const { text, ms, inTokens, outTokens, costUsd } = l, side = sides[l.side];
       Object.assign(t, { state: l.e === "answer" ? "answered" : "failed", back: l.tick, text, ms, inTokens, outTokens, costUsd }, l.e === "failed" && { why: l.why });
-      if (side && typeof costUsd === "number") side.cost = (side.cost ?? 0) + costUsd;
+      if (!side || (l.e === "failed" && text === undefined && inTokens == null && costUsd == null)) break; // nothing came back
+      if (typeof costUsd === "number") side.cost = (side.cost ?? 0) + costUsd; else side.unpriced++;
+      const n = (side.tokens ??= { in: 0, out: 0, more: false });
+      n.in += inTokens ?? 0; n.out += outTokens ?? 0; n.more ||= inTokens == null || outTokens == null;
       break;
     }
     case "unused": { const t = turnOf(l.side, l.turn); if (t) t.unused = l.why; break; }
@@ -241,13 +298,14 @@ export function tell({ lines, whole }: ReturnType<typeof readLog>): Story {
     if (r.got !== "part") r.took = undefined;
     r.types = [...new Set([...r.types, ...(r.target === undefined ? r.units : [...r.units, r.target]).flatMap((id) => { const u = units.get(id); return u ? [typeAt(u, r.tick)] : []; })])]; // now all units are known
   }
+  const tallies = count(s, lines, sides.length);
   return {
     info, lines, whole, sides, units, turns, orders, losses, length: end?.tick ?? lines.reduce((m, l) => Math.max(m, l.tick), 0), how: end?.how, winner: end?.winner ?? over?.winner,
-    tallies: count(s, lines, sides.length), graphs: graph(s, lines, sides.length),
+    tallies, graphs: graph(s, lines, sides.length), economy: means(lines, tallies),
   };
 }
 /** The views of the page. */
-export type Tab = "Turns" | "Orders" | "Units";
+export type Tab = "Turns" | "Orders" | "Units" | "Economy";
 /** One loss or one refused order in the line of time. Each side has a lane for either. */
 export type Mark = { tick: number; lane: number; text: string } & ({ loss: Life; order?: undefined } | { order: OrderRow; loss?: undefined });
 export const marksOf = (s: Story): Mark[] => [
@@ -259,6 +317,9 @@ export const leadsTo = ({ loss, order }: Mark, open: Tab): Tab => (loss ? "Units
 
 /** What a player is called on the page. The script names itself in short. */
 export const called = (p: Pick<Contestant, "name" | "who" | "level" | "model">): string => (p.who === "script" ? `Script AI (${p.level ?? p.name})` : p.who === "model" ? modelName(p.model ?? p.name) : p.name);
+
+/** "Fjord (Haiku 5.5)": the same model can play both sides. */
+export const sideName = (s: Pick<Story, "sides">, side: number): string => `${HOUSE[side]} (${s.sides[side]?.called})`;
 
 /** What an answer says besides its orders, as far as it can be read. */
 export function saidIn(text = ""): { plan?: string; notes?: string; say?: string } {

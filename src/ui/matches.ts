@@ -6,7 +6,7 @@ import { pack, unpack, unzip } from "../record/pack.ts";
 import type { Recorder } from "../record/recorder.ts";
 import { HOUSE, called, tell, type Story } from "../record/story.ts";
 import { el } from "./hud.ts";
-import { MatchView, at, price } from "./match.ts";
+import { MatchView, at, price, spent } from "./match.ts";
 import { Rows } from "./rows.ts";
 
 const DAY = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -17,6 +17,12 @@ type Ending = Pick<Glance, "how" | "winner" | "length">;
 function ending({ how, winner, length }: Ending, names: string[], playing = false): string {
   if (winner !== undefined) return `${(names[0] === names[1] ? HOUSE[winner] : names[winner]) ?? "Nobody"} won`;
   return how === "limit" ? "No winner: the time was up" : how ? "No winner: the match was left" : playing ? "Still being played" : `No end: cut off at ${at(length)}`;
+}
+/** What the models cost: each of two, and both together. */
+function bill(s: Story): string[] {
+  const models = s.sides.flatMap((p, i) => (p.who === "model" ? [{ p, i }] : [])), known = models.flatMap(({ p }) => p.cost ?? []), sum = price(known.reduce((a, b) => a + b, 0));
+  if (models.length < 2) return models.flatMap(({ p }) => (p.cost === null && !p.unpriced ? [] : [spent(p)]));
+  return [[...models.map(({ p, i }) => `${HOUSE[i]} ${spent(p)}`), ...(known.length ? [`${models.some(({ p }) => p.unpriced) ? "at least " : ""}${sum} together`] : [])].join(", ")];
 }
 /** The header says that this is the game's own page: see `mayRead` in server/library.ts. */
 const ask = async (path: string): Promise<Response> => { const r = await fetch(`/api/recordings${path}`, { headers: { "x-vigrid": "1" }, cache: "no-store" }); if (!r.ok) throw new Error(r.status === 404 ? "the recording is not there any more" : `the server said no (HTTP ${r.status})`, { cause: r.status }); return r; };
@@ -148,9 +154,9 @@ export class Matches {
       const s = tell(readLog(log));
       if (on && shows(s) === shows(on.s)) { this.said.textContent = `Nothing new has been written since ${at(on.s.length)}.`; return; }
       if (on) { on.renew(s); from = { ...from!, playing: true }; } // it was only paused
-      const view = on ?? new MatchView(s), names = s.sides.map((p) => p.called), costs = s.sides.flatMap((p) => p.cost ?? []);
+      const view = on ?? new MatchView(s), names = s.sides.map((p) => p.called);
       this.title.replaceChildren(...names.flatMap((p, i) => { const e = el("span", { textContent: `${HOUSE[i]}: ${p}` }); e.style.setProperty("--c", `var(--${i ? "b" : "a"})`); return i ? [" against ", e] : [e]; }));
-      this.facts.textContent = [ending(s, names, from?.playing), `map ${s.info.seed}`, `${at(s.length)} long`, when(s.info.started), `version ${s.info.version}`, ...(costs.length ? [price(costs.reduce((a, b) => a + b, 0))] : [])].join(" · ");
+      this.facts.textContent = [ending(s, names, from?.playing), `map ${s.info.seed}`, `${at(s.length)} long`, when(s.info.started), `version ${s.info.version}`, ...bill(s)].join(" · ");
       this.warn.textContent = [note, s.how ? (s.whole ? "" : "What came after the end of the match cannot be read.") : from?.playing ? `This match was still being played when it was read. Here is all of it up to ${at(s.length)}.` : `This recording has no end. Here is all there is of it, up to ${at(s.length)}.`].filter(Boolean).join(" ");
       this.said.textContent = "";
       this.again.hidden = !from || !!s.how; this.again.onclick = () => void this.open(name, read, from, save, view);

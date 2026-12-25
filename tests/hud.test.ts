@@ -58,6 +58,11 @@ test("a slow click on a factory at work is heard", async () => {
   expect(f.repeat).toBe(false);
 });
 
+test("the panel says what one is out of and how fast one builds, from 92% and down", async () => {
+  const { s } = setup(), h = await panel(s, []), p = s.players[0]!, says = (now: object) => { Object.assign(p, { metal: 700, energy: 0, useM: 20, useE: 100, eff: 0.281 }, now); h.draw(); return $("stall").hidden ? "" : $("stall").textContent; };
+  expect([says({}), says({ metal: 0, energy: 700, eff: 0.92 }), says({ eff: 0.93 })]).toEqual(["Out of energy: building at 28% speed", "Out of metal: building at 92% speed", ""]);
+});
+
 test("the panel upgrades a factory, shows how far it has come and calls it off", async () => {
   const { s, f } = setup(), h = await panel(s, [f]), up = () => h.button("Upgrade"), keys = () => h.all().filter((b) => $("build").children.includes(b)).map((b) => b.children.find((k) => k.tag === "kbd")?.textContent ?? "").slice(0, -1).join("");
   expect(keys()).toBe("QWERASD");

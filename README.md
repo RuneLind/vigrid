@@ -125,13 +125,14 @@ You can save the recording as a file yourself for as long as the server has not 
 
 ## Reading a match afterwards
 
-"Recordings" in the menu lists all recorded matches: who played, who won, how long it took and what the models cost. A match that is still being played, or was cut off, can be read as far as it goes. "Open a file" opens a `.vigrid` file, also on the public page, and "Save as a file" makes one from a recording on the server.
+"Recordings" in the menu lists all recorded matches: who played, who won, how long it took and what the models cost. An open match has the price of each model. A match that is still being played, or was cut off, can be read as far as it goes. "Open a file" opens a `.vigrid` file, also on the public page, and "Save as a file" makes one from a recording on the server.
 
-Under the four graphs is the whole match in one line, with a mark for each loss and each refused order. Click on a mark to open that very order or unit: in its turn when Turns is open, and else in Orders or Units. Click beside the marks, or on a graph, to go to that moment. Below are three views:
+Under the four graphs is the whole match in one line, with a mark for each loss and each refused order. Click on a mark to open that very order or unit: in its turn when Turns is open, and else in Orders or Units. Click beside the marks, or on a graph, to go to that moment. Below are four views:
 
-- **Turns**, for LLM players: the report beside the answer, and what became of each order in it, with why. It has the time, tokens and price of each turn, the turns that failed, and what the model was told at the start. The left and right arrow keys go to the turn before and the next.
+- **Turns**, for LLM players: the report beside the answer, and what became of each order in it, with why. It has the time, tokens and price of each turn, the turns that failed, and what the model was told at the start, with its tokens and price in the whole match. The left and right arrow keys go to the turn before and the next.
 - **Orders**: those of both sides in one list, whoever gave them, by side, by unit, and refused or not. An order from a model leads to its turn, and back.
 - **Units**: what was built, upgraded, lost and destroyed of each type, and what it was lost to. Choose a unit to read its story from first to last. What went down with its commander stands apart, as the last screen of a match does not count it as lost.
+- **Economy**: how long each side was short of metal or energy, from when, and how slowly it built then; how much metal it gathered, and how long its store was full, so that metal was lost. Graphs show what was in store and the building speed. A table has both sides at the moment you have chosen: what was in store, came in and was wanted, and what they had built, lost and destroyed until then. The left and right arrow keys go five seconds back and on. It is worked out from one number a second, so a total can be a few seconds off.
 
 Esc goes back. Only the game's own page can read recordings from the server.
 
