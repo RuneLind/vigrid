@@ -230,7 +230,7 @@ export class LlmCommander {
           if (seen.has(id)) continue;
           seen.add(id);
           const f = sim.get(id), soon = f?.owner === me && f.progress < 1 && offers(f.def).includes(def); // the sim would fill its queue
-          const e = soon ? "still being built" : send({ c: "produce", factory: id, def, count: off ? -n : n });
+          const e = soon ? "still being built" : from && off && able.some((u) => u === f && !onOrder(u, def)) ? `${def} is not on order there` : send({ c: "produce", factory: id, def, count: off ? -n : n });
           if (e) refuse(e, name); else took.push(name);
         }
         if (!refused.size) { if (any && from && took.length < n) this.problems.push(`${label(o)}: taken by only ${took.length} of ${n}: ${took.join(", ")}`); return null; }
