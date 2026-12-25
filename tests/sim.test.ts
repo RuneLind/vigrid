@@ -1645,6 +1645,26 @@ describe("the script's upgrades", () => {
       }
     });
 
+    test("only what can hurt a fusion plant or a Forge keeps it from one, and a dot on the radar does not say what it is", () => {
+      // what is there, how far away, and whether that stops it
+      const seen: [DefId, number, boolean][] = [["tank", 240, true], ["tank", 280, false], ["scout", 60, false], ["flak", 60, false], ["bomber", 60, false]];
+      const remembered: [DefId, number, boolean][] = [["bastion", 310, true], ["bastion", 350, false], ["aa_tower", 60, false]];
+      const dots: [DefId[], number, boolean][] = [[["tank"], 100, false], [["tank", "tank"], 100, false], [["engineer", "engineer", "engineer"], 100, true]];
+      const cases = [...seen.map(([id, far, stops]) => ({ how: "seen", ids: [id], far, stops })), ...remembered.map(([id, far, stops]) => ({ how: "remembered", ids: [id], far, stops })), ...dots.map(([ids, far, stops]) => ({ how: "a dot", ids, far, stops }))];
+      const all = (["a new place", "a left site"] as const).flatMap((where) => (["fusion", "forge"] as const).flatMap((id) => cases.map((c) => ({ where, id, ...c }))));
+      const line = ({ where, id, how, ids, far }: (typeof all)[number], stops: boolean) => `${id}, ${where}, ${how}: ${ids.join()} at ${far}: ${stops ? "stopped" : "goes"}`;
+      expect(all.map((c) => {
+        const { where, id, how, ids, far } = c;
+        const stands: [DefId, number, number][] = id === "forge" ? [["fusion", 200, 1]] : [], t = left(where === "a left site" ? [...stands, [id, 450, 0.4]] : stands), side = t.b.x < WORLD / 2 ? 1 : -1;
+        const at = where === "a left site" ? t.vs.at(-1)! : t.s.findPlacement(id, t.b.x, t.b.z - 500 * Math.sign(t.b.z - WORLD / 2))!, x = at.x + side * far;
+        if (where === "a new place") t.s.findPlacement = () => ({ x: at.x, z: at.z });
+        if (how === "remembered") t.p.ghosts.set(1e6, { id: 1e6, def: DEFS[ids[0]!], owner: 1, x, z: at.z });
+        else { const foes = ids.map((d) => t.s.spawn(d, 1, x, at.z, 1)); if (how === "seen") t.s.spawn("raider", 0, x, at.z, 1); t.s["updateFog"](); expect(foes.map((f) => [t.s.detects(0, f), t.s.sees(0, f)])).toEqual(foes.map(() => [true, how === "seen"])); }
+        const to = t.go()[0];
+        return line(c, to !== (where === "a left site" ? t.vs.length - 1 : id));
+      })).toEqual(all.map((c) => line(c, c.stops)));
+    });
+
     test("it stays with what was left until that is done, also when it gets poor", () => {
       const t = left([["fusion", 450, 0.1]]), u = t.sindres[0]!, site = t.vs[0]!;
       t.b.x = 1900; t.b.z = 1900; for (const v of t.us) if (v !== t.b) v.dead = true;

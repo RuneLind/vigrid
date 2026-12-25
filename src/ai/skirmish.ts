@@ -101,6 +101,8 @@ export class SkirmishAI {
     const idle = ready.filter((u) => u.def.build && u.def.cls !== "building" && (!u.orders.length || (u.orders[0]!.t === "repair" && sim.tick >= (this.helpUntil.get(u.id) ?? 0))));
     const planned = (id: DefId) => ready.reduce((s, u) => s + u.orders.filter((o) => o.t === "build" && o.def === id && !o.site).length, 0);
     const danger = (at: { x: number; z: number }) => foes.some((f) => f.def.weapon && f.def.cls !== "air" && d2(f, at) < 260) || [...p.ghosts.values()].some((g) => g.def.weapon && d2(g, at) < 330);
+    /** The same beside a fusion plant or a Forge, where only what can hurt it counts, as `danger` below has it. Aircraft are soon somewhere else, so those it can tell do not. */
+    const unsafe = (at: { x: number; z: number }) => this.danger((f, d) => d?.cls !== "air" && d2(f, at) < (d?.cls === "building" ? 330 : 260), foes, [...p.ghosts.values()]);
     const upgrading = ready.filter((u) => u.def.build && u.making && DEFS[u.making.def].from);
     const plant = ready.some((u) => u.def.id === "fusion"), rich = p.incM > BIG.income && (p.metal > BIG.metal || p.incM > BIG.flow);
     for (const b of idle) {
@@ -108,14 +110,14 @@ export class SkirmishAI {
       const boss = b.def.id === "commander" || b.def.id === "engineer_2"; // these two take no far metal spots
       const order = (id: DefId, x: number, z: number, room?: number) => {
         const at = sim.findPlacement(id, x, z, room);
-        return !!at && !(BIG_WORKS.includes(id) && danger(at)) && sim.issue(me, { c: "order", units: [b.id], order: { t: "build", def: id, x: at.x, z: at.z } }) === null;
+        return !!at && !(BIG_WORKS.includes(id) && unsafe(at)) && sim.issue(me, { c: "order", units: [b.id], order: { t: "build", def: id, x: at.x, z: at.z } }) === null;
       };
       const nearHome = (id: DefId, room?: number) => order(id, this.home.x + this.rng.range(-70, 70), this.home.z + this.rng.range(-70, 70), room);
       /** A plant or a Forge, if fewer than `most` stand or have a Sindre: one that was left goes before a new one. Left ones do not count, or one beside an enemy would keep it from beginning another. */
       const big = (id: DefId, most: number) => {
         const on = ready.flatMap((u) => u.orders.filter((o) => o.t === "build" && o.def === id)) as { x: number; z: number }[];
         if (!rich || !starts(b.def, id) || ready.filter((u) => u.def.id === id).length + on.length >= most) return false;
-        const left = mine.filter((u) => u.def.id === id && u.progress < 1 && this.sent.get(u.id) !== b.id && !on.some((o) => d2(o, u) < 2) && !danger(u)).sort((a, c) => c.progress - a.progress)[0];
+        const left = mine.filter((u) => u.def.id === id && u.progress < 1 && this.sent.get(u.id) !== b.id && !on.some((o) => d2(o, u) < 2) && !unsafe(u)).sort((a, c) => c.progress - a.progress)[0];
         if (!left) return nearHome(id, BIG.room);
         this.sent.set(left.id, b.id);
         return sim.issue(me, { c: "order", units: [b.id], order: { t: "build", def: id, x: left.x, z: left.z } }) === null;
