@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { CELL, DEFS, type DefId } from "../src/sim/defs.ts";
-import { Sim, type Unit } from "../src/sim/sim.ts";
+import { Sim, type Order, type Unit } from "../src/sim/sim.ts";
 
 const duel = (seed: number) => new Sim(seed, [{ name: "a" }, { name: "b" }]);
 const worth = (id: DefId, metal: number) => Array<DefId>(Math.round(metal / DEFS[id].metal)).fill(id);
@@ -64,6 +64,43 @@ describe("a Fafnir", () => {
       const at = spots.find((p) => nine.every(([x, z]) => s.canPlace("solar", p.x + x, p.z + z)))!, field = nine.map(([x, z]) => s.spawn("solar", 1, at.x + x, at.z + z, 1));
       expect(oneRun(s, wing(s, ["heavy_bomber"], at, 1, 300), field[0]!)).toEqual({ broke: true, drops: 1 });
       expect([seed, field.filter((u) => !u.dead).length]).toEqual([seed, 8]);
+    }
+  });
+
+  /** Two Fafnirs over a land factory with three tanks beside it: how much of each they have destroyed once both have dropped twice. */
+  const over = (seed: number, order: (at: { x: number; z: number }) => Order) => {
+    const s = duel(seed), at = open(s), v = s.spawn("land_factory", 1, at.x, at.z, 1), a = seed * 1.7;
+    const tanks = [-1, 0, 1].map((i) => s.spawn("tank", 1, at.x + Math.sin(a + i * 0.5) * 70, at.z + Math.cos(a + i * 0.5) * 70, 1)), team = wing(s, ["heavy_bomber", "heavy_bomber"], at, a, 500);
+    expect(s.issue(0, { c: "order", units: team.map((u) => u.id), order: order(at) })).toBeNull();
+    let drops = 0;
+    for (let i = 0, was = [0, 0]; i < 600 && !v.dead && drops < 4; i++) { s.step(); team.forEach((u, k) => { if (u.reload > was[k]! + 1) drops++; was[k] = u.reload; }); }
+    for (let i = 0; i < 10; i++) s.step(); // the last bomb falls
+    return { broke: v.dead, tanks: tanks.filter((u) => u.hp < u.def.hp).length };
+  };
+  test("sent at a factory with an attack-move or a patrol, two of them break it and not the tanks in front of it", () => {
+    for (const t of ["attackMove", "patrol"] as const) {
+      const ends = Array.from({ length: 10 }, (_, i) => over(i + 1, (at) => ({ t, ...at })));
+      expect([t, ends.filter((e) => e.broke).length]).toEqual([t, 10]);
+      expect([t, ends.filter((e) => e.tanks).length]).toEqual([t, 0]);
+    }
+  });
+
+  test("without an order goes for a building before a unit: as far off, a little further off, and when it comes into sight behind the unit it is after", () => {
+    /** What one that hovers has hit first, with a tank on one side of it and a solar array on the other, or behind the tank once it goes for that. */
+    const first = (seed: number, tank: number, solar: number, late = false, id: DefId = "heavy_bomber") => {
+      const s = duel(seed), at = open(s), v = s.spawn("tank", 1, at.x + tank, at.z, 1), u = s.spawn(id, 0, at.x, at.z, 1), put = (x: number) => s.spawn("solar", 1, at.x + x, at.z, 1);
+      let b = late ? undefined : put(-solar);
+      for (let i = 0; i < 300; i++) {
+        s.step();
+        if (!b && u.target === v.id) b = put(solar);
+        if (v.hp < v.def.hp || (b && b.hp < b.def.hp)) return v.hp < v.def.hp ? "tank" : "solar";
+      }
+      return "nothing";
+    };
+    for (const seed of [1, 2, 3, 4, 5]) {
+      expect([first(seed, 120, 120), first(seed, 10, 90), first(seed, 100, 180, true)]).toEqual(["solar", "solar", "solar"]);
+      expect(first(seed, 120, 900)).toBe("tank"); // no building in reach
+      expect(first(seed, 120, 120, false, "bomber")).toBe("tank"); // a Valkyrie does the same to both
     }
   });
 

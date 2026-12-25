@@ -771,10 +771,10 @@ export class Sim {
 
   // ------------------------------------------------------------------ weapons
 
-  private acquire(u: Unit, r: number): number {
+  private acquire(u: Unit, r: number, buildings = false): number {
     let best = 0, score = Infinity;
     this.near(u.x, u.z, r + 45, (v) => {
-      if (v.owner === u.owner || !canHit(u, v)) return;
+      if (v.owner === u.owner || !canHit(u, v) || (buildings && v.def.cls !== "building")) return;
       const g = gap(u, v);
       if (g > r || (u.def.weapon!.minRange && g < u.def.weapon!.minRange)) return;
       if (!this.detects(u.owner, v)) return;
@@ -789,19 +789,20 @@ export class Sim {
     u.reload -= TICK;
     if (u.overcharge > 0) u.overcharge -= TICK;
     let v = this.get(u.target);
-    const forced = o?.t === "attack" && o.target === u.target;
+    const forced = o?.t === "attack" && o.target === u.target, roams = u.def.cls !== "building" && (!o || o.t === "attackMove" || o.t === "patrol" || o.t === "guard");
+    const keep = roams ? Math.max(w.range, u.def.vision) * 1.15 : w.range;
     if (v && !forced) {
-      const roam = !o || o.t === "attackMove" || o.t === "patrol" || o.t === "guard";
-      const keep = roam && u.def.cls !== "building" ? Math.max(w.range, u.def.vision) * 1.15 : w.range;
       if (gap(u, v) > keep || !this.detects(u.owner, v) || !canHit(u, v)) { v = undefined; u.target = 0; }
     } else if (!v) u.target = 0;
     if (!forced && (this.tick + u.id) % 4 === 0) {
+      // what does less to units goes for a building in reach first, also with a unit in range
+      const wrecker = w.toUnits !== undefined && w.toUnits < w.damage;
+      if (wrecker && v?.def.cls !== "building") { const b = this.acquire(u, keep, true); if (b) { u.target = b; v = this.get(b); } }
       // something already in range beats something further out
       const inRange = v && gap(u, v) <= w.range && !(w.minRange && gap(u, v) < w.minRange);
       if (!inRange) {
-        let t = this.acquire(u, w.range);
-        const roam = !u.def.build && u.def.cls !== "building" && (!o || o.t === "attackMove" || o.t === "patrol" || o.t === "guard");
-        if (!t && !v && roam) t = this.acquire(u, Math.max(w.range, u.def.cls === "air" ? u.def.vision * 1.4 : u.def.vision));
+        let t = this.acquire(u, w.range, wrecker && v?.def.cls === "building");
+        if (!t && !v && roams && !u.def.build) t = this.acquire(u, Math.max(w.range, u.def.cls === "air" ? u.def.vision * 1.4 : u.def.vision));
         if (t) { u.target = t; v = this.get(t); }
       }
     }
