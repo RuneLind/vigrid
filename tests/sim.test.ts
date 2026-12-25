@@ -1299,6 +1299,11 @@ describe("the script's upgrades", () => {
     expect([goes((t) => { t.p.incM = 60; t.f.def = DEFS.land_factory; }), goes((t) => { t.p.incM = 60; t.s.units.find((u) => u.def.id === "fighter")!.dead = true; })]).toEqual([false, false]);
   });
 
+  test("what has to be in store for aircraft and for that upgrade grows with the silos", () => {
+    const makes = (metal: number, energy: number) => { const t = airbase(); Object.assign(t.p, { incM: 60, metal, capM: 5000, energy, capE: 9000 }); return t.flies(); };
+    expect<(DefId | null)[]>([makes(900, 4000), makes(1100, 4000), makes(1100, 3000)]).toEqual(["bomber", "air_factory_2", null]);
+  });
+
   test("it starts no upgrade of the air factory beside another upgrade, or with an enemy near", () => {
     const goes = (set: (t: ReturnType<typeof airbase>) => void) => { const t = airbase(); t.p.incM = 60; set(t); return t.flies() === "air_factory_2"; }, way = (t: ReturnType<typeof airbase>) => (t.b.z < WORLD / 2 ? 1 : -1);
     const other = (def: DefId, up: DefId) => goes((t) => { t.s.spawn(def, 0, t.b.x - 250, t.b.z, 1).making = { def: up, progress: 0.5 }; });
@@ -1321,9 +1326,10 @@ describe("the script's upgrades", () => {
     expect<(DefId | null)[]>(starts((t) => { t.g.making = { def: "air_factory_2", progress: 0.5 }; })).toEqual(["land_factory_2", null]);
   });
 
-  test("short of energy it makes no aircraft, unless it has seen enemy ones", () => {
-    const makes = (energy: number, foe?: DefId) => { const t = airbase(); t.p.energy = energy; if (foe) { t.enemy(foe); t.enemy(foe); } return t.flies(); };
+  test("short of energy it makes no aircraft but fighters against those it has seen, and does not upgrade the air factory", () => {
+    const makes = (energy: number, foe?: DefId, incM = 40) => { const t = airbase(); Object.assign(t.p, { energy, incM }); if (foe) { t.enemy(foe); t.enemy(foe); } return t.flies(); };
     expect<(DefId | null)[]>([makes(390), makes(410), makes(390, "bomber")]).toEqual([null, "bomber", "fighter"]);
+    expect<(DefId | null)[]>([makes(390, undefined, 60), makes(410, undefined, 60)]).toEqual([null, "air_factory_2"]);
   });
 
   test("an upgraded air factory goes on making aircraft: Munins, and Fafnirs up to two", () => {
@@ -1386,25 +1392,36 @@ describe("the script's upgrades", () => {
   const raid = (fafnirs: number, ...known: [DefId, number, number][]) => {
     const t = airbase(), a = Math.atan2(WORLD / 2 - t.b.x, WORLD / 2 - t.b.z), us = Array.from({ length: fafnirs }, (_, i) => t.s.spawn("heavy_bomber", 0, t.b.x + i * 30, t.b.z, 1));
     t.g.dead = true;
-    const vs = known.map(([id, far, side]) => { const v = t.s.spawn(id, 1, t.b.x + Math.sin(a) * far + Math.cos(a) * side, t.b.z + Math.cos(a) * far - Math.sin(a) * side, 1); t.p.ghosts.set(v.id, { id: v.id, def: v.def, owner: 1, x: v.x, z: v.z }); return v; });
-    t.s.tick += 10; t.ai.tick();
-    /** which of the buildings each Fafnir goes for */
-    return { ...t, us, vs, go: us.map((u) => (u.orders[0]?.t === "attack" ? vs.findIndex((v) => v.id === (u.orders[0] as { target: number }).target) : null)) };
+    const vs: Unit[] = [], know = (id: DefId, far: number, side: number) => { const v = t.s.spawn(id, 1, t.b.x + Math.sin(a) * far + Math.cos(a) * side, t.b.z + Math.cos(a) * far - Math.sin(a) * side, 1); t.p.ghosts.set(v.id, { id: v.id, def: v.def, owner: 1, x: v.x, z: v.z }); vs.push(v); };
+    for (const k of known) know(...k);
+    /** which of the buildings each Fafnir goes for after the script's next look */
+    const look = () => { t.s.tick += 10; t.ai.tick(); return us.map((u) => (u.orders[0]?.t === "attack" ? vs.findIndex((v) => v.id === (u.orders[0] as { target: number }).target) : null)); };
+    return { ...t, us, vs, know, look, go: look() };
   };
 
   test("two Fafnirs go together, for the building worth most for each bomb", () => {
     expect(raid(2, ["solar", 900, 0], ["fusion", 900, 100]).go).toEqual([1, 1]); // it takes two bombs
     expect(raid(2, ["solar", 900, 0], ["mex_2", 900, 100]).go.sort()).toEqual([0, 1]); // one each
+    expect(raid(2, ["solar", 900, 0], ["mex_2", 900, 300]).go.sort()).toEqual([0, 1]);
     expect(raid(2, ["solar", 900, 0], ["mex_2", 900, 400]).go).toEqual([1, 1]); // the other is too far from it
     expect(raid(2, ["land_factory", 900, 0], ["mex_2", 900, 400]).go).toEqual([1, 1]); // 480 metal for two bombs, 320 for one
     expect(raid(2, ["mex_2", 1400, 0], ["mex_2", 700, 0]).go).toEqual([1, 1]);
     expect([raid(1, ["fusion", 900, 0]).go, raid(2).go]).toEqual([[null], [null, null]]);
   });
 
+  test("a Fafnir waits until the second is near, and two under way keep to their target", () => {
+    const t = raid(2), [a, b] = t.us as [Unit, Unit];
+    t.know("solar", 900, 0);
+    b.x = a.x - 450; expect(t.look()).toEqual([null, null]);
+    b.orders = []; b.x = a.x - 350; expect(t.look()).toEqual([0, 0]);
+    t.know("fusion", 900, 100); expect(t.look()).toEqual([0, 0]); // worth more, but found too late
+  });
+
   test("they leave alone what a missile tower it knows of covers, and what lies behind one", () => {
     expect(raid(2, ["fusion", 1200, 0], ["mex", 900, -500], ["aa_tower", 1200, 280]).go).toEqual([1, 1]);
     expect(raid(2, ["fusion", 1200, 0], ["mex", 900, -500], ["aa_tower", 1200, 320]).go).toEqual([0, 0]);
     expect(raid(2, ["fusion", 1200, 0], ["mex", 900, -500], ["aa_tower", 700, 280]).go).toEqual([1, 1]);
+    for (const far of [-320, 1220]) expect([far, raid(2, ["fusion", 900, 0], ["mex", 900, -500], ["aa_tower", far, 0]).go]).toEqual([far, [0, 0]]); // one behind them, or well beyond the target, is not on the way
     const t = raid(2, ["fusion", 1200, 0]); // a tower nobody has seen
     t.s.spawn("aa_tower", 1, t.vs[0]!.x + 100, t.vs[0]!.z, 1); for (const u of t.us) u.orders = [];
     t.s.tick += 10; t.ai.tick();
@@ -1427,8 +1444,9 @@ describe("the script's upgrades", () => {
     expect(again([0, 1], ["fusion", 1500, 0], ["solar", 1500, 500])).toEqual(["home", "home"]);
   });
 
-  test("a Fafnir left alone flies home, and none joins an attack", () => {
+  test("a Fafnir left alone flies home, stays where it is if that is near, and none joins an attack", () => {
     const t = raid(1, ["fusion", 1200, 0]), u = t.us[0]!;
+    u.x = t.b.x - 350; t.look();
     expect(u.orders).toEqual([]);
     u.x = t.vs[0]!.x; u.z = t.vs[0]!.z; t.s.tick += 10; t.ai.tick();
     expect(u.orders[0]).toMatchObject({ t: "move", x: t.b.x, z: t.b.z });
