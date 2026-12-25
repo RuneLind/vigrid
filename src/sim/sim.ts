@@ -837,7 +837,7 @@ export class Sim {
     const x = v.x - u.x, z = v.z - u.z;
     const on = (a: number) => {
       const sin = Math.sin(a), cos = Math.cos(a), ahead = x * sin + z * cos;
-      // top speed, because it speeds up again after a turn or a drop
+      // top speed: one that circles what it guards is slower, and speeds up when it leaves
       return ahead > 0 && ahead <= u.def.speed * KEEP_BOMB && Math.abs(x * cos - z * sin) <= bombReach(u, v);
     };
     return on(u.heading) || (u.hasGoal && on(Math.atan2(u.gx - u.x, u.gz - u.z)));
