@@ -133,9 +133,9 @@ export class SkirmishAI {
       if (has("radar") < 1 && p.incM > 8 && nearHome("radar")) continue;
       if (this.planes.size && has("aa_tower") < 4 && nearHome("aa_tower")) continue;
       if (p.metal > p.capM * 0.5 && factories < 1 + Math.floor(p.incM / 17) && nearHome("land_factory")) continue;
-      // with the income for an upgrade, that comes first: with both at once the army is too small for too long. Bombers do not wait for it, so once it has seen one it does not either
+      // with the income for an upgrade, that comes first: with both at once the army is too small for too long. Bombers do not wait, so once it has seen one a small income is enough, before that upgrade and after it
       const { air, upgrade } = LEVELS[this.level];
-      if ((has("land_factory_2") ? p.incM > air : (lasting(p) > air && lasting(p) <= upgrade) || (this.bombers && p.incM > AIR.early)) && has("air_factory") < 1 && nearHome("air_factory")) continue;
+      if (((this.bombers && p.incM > AIR.early) || (has("land_factory_2") ? p.incM > air : lasting(p) > air && lasting(p) <= upgrade)) && has("air_factory") < 1 && nearHome("air_factory")) continue;
       if (p.incM > 48 && has("forge") < 1 && nearHome("forge")) continue;
       if (p.metal > p.capM * 0.8 && has("silo") < 3 && nearHome("silo")) continue;
       if (p.incM > 15 && has("bastion") < 1 + p.incM / 25 && p.metal > 400 && order("bastion", this.home.x + (WORLD / 2 - this.home.x) * 0.24, this.home.z + (WORLD / 2 - this.home.z) * 0.24)) continue;

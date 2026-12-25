@@ -1340,14 +1340,15 @@ describe("the script's upgrades", () => {
   });
 
   test("once it has seen a bomber it does not wait for the land factory's upgrade to get an air factory", () => {
-    const plans = (foe: DefId | null, incM: number) => {
-      const t = crewed(); Object.assign(t.p, { incM, metal: 300 });
+    const plans = (foe: DefId | null, incM: number, land: DefId = "land_factory") => {
+      const t = crewed(); Object.assign(t.p, { incM, metal: 300 }); t.f.def = DEFS[land];
       for (let i = 0; i < 4; i++) t.s.spawn("aa_tower", 0, t.b.x, t.b.z, 1); // those come first
       if (foe) { const z = t.b.z + 600 * (t.b.z < WORLD / 2 ? 1 : -1); t.s.spawn(foe, 1, t.b.x, z, 1); t.s.spawn("scout", 0, t.b.x, z, 1); t.s["updateFog"](); }
       t.look();
       return t.us.some((u) => u.orders.some((o) => o.t === "build" && o.def === "air_factory"));
     };
-    expect([plans("bomber", 21), plans("bomber", 20), plans("fighter", 21), plans(null, 21)]).toEqual([true, false, false, false]);
+    for (const land of ["land_factory", "land_factory_2"] as const) // nor does the upgrade, once done, make it wait for more income
+      expect([land, plans("bomber", 21, land), plans("bomber", 20, land), plans("fighter", 21, land), plans(null, 21, land)]).toEqual([land, true, false, false, false]);
   });
 
   test("three builders help with the air factory's upgrade too, and are free when it is done", () => {
