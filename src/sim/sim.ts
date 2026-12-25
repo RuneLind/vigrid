@@ -98,6 +98,10 @@ export function backOff(p: { x: number; z: number }, v: { x: number; z: number }
 }
 /** Distance to a unit counts from its body, not its centre. */
 export const gap = (u: { x: number; z: number }, v: Unit) => dist(u.x - v.x, u.z - v.z) - v.def.radius * 0.7;
+const isBuilding = (v?: Unit) => v?.def.cls === "building";
+const bombReach = (u: Unit, v: Unit) => u.def.weapon!.range + v.def.radius * 0.5;
+/** Seconds ahead in which a bomber keeps its bomb for a building. With 1.5, two on guard broke only about 40 of 120 buildings that had tanks 80 from the edge. */
+const KEEP_BOMB = 2;
 
 /** Orders a unit can hold. */
 export const MAX_ORDERS = 40;
@@ -771,10 +775,11 @@ export class Sim {
 
   // ------------------------------------------------------------------ weapons
 
-  private acquire(u: Unit, r: number, buildings = false, below = false): number {
+  /** The best target within `r`, of those that pass `only`. */
+  private acquire(u: Unit, r: number, only?: (v: Unit) => boolean): number {
     let best = 0, score = Infinity;
     this.near(u.x, u.z, r + 45, (v) => {
-      if (v.owner === u.owner || !canHit(u, v) || (buildings && v.def.cls !== "building") || (below && !this.below(u, v))) return;
+      if (v.owner === u.owner || !canHit(u, v) || (only && !only(v))) return;
       const g = gap(u, v);
       if (g > r || (u.def.weapon!.minRange && g < u.def.weapon!.minRange)) return;
       if (!this.detects(u.owner, v)) return;
@@ -797,16 +802,18 @@ export class Sim {
     // what does less to units goes for a building in reach first, also with a unit in range
     const wrecker = w.toUnits !== undefined && w.toUnits < w.damage;
     if (wrecker && w.kind === "bomb" && !forced && (!roams || o?.t === "guard")) {
-      // on the way somewhere, or on guard, it flies to no target: only what a bomb would hit now counts
-      u.target = this.acquire(u, w.range, true, true) || this.acquire(u, w.range, false, true);
+      // on the way somewhere, or on guard, it flies to no target. A building it is about to cross comes before a unit within reach: the next bomb is 8 s away
+      u.target = this.acquire(u, w.range, (b) => isBuilding(b) && this.below(u, b))
+        || this.acquire(u, w.range + u.def.speed * KEEP_BOMB, (b) => isBuilding(b) && this.crosses(u, b))
+        || this.acquire(u, w.range, (b) => this.below(u, b));
       return this.stepBomber(u, this.get(u.target));
     }
     if (!forced && (this.tick + u.id) % 4 === 0) {
-      if (wrecker && v?.def.cls !== "building") { const b = this.acquire(u, keep, true); if (b) { u.target = b; v = this.get(b); } }
+      if (wrecker && !isBuilding(v)) { const b = this.acquire(u, keep, isBuilding); if (b) { u.target = b; v = this.get(b); } }
       // something already in range beats something further out
       const inRange = v && gap(u, v) <= w.range && !(w.minRange && gap(u, v) < w.minRange);
       if (!inRange) {
-        let t = this.acquire(u, w.range, wrecker && v?.def.cls === "building");
+        let t = this.acquire(u, w.range, wrecker && isBuilding(v) ? isBuilding : undefined);
         if (!t && !v && roams && !u.def.build) t = this.acquire(u, Math.max(w.range, u.def.cls === "air" ? u.def.vision * 1.4 : u.def.vision));
         if (t) { u.target = t; v = this.get(t); }
       }
@@ -823,8 +830,18 @@ export class Sim {
     this.fire(u, v);
   }
 
-  /** Whether a bomb dropped now would hit it. */
-  private below(u: Unit, v: Unit): boolean { return dist(v.x - u.x, v.z - u.z) <= u.def.weapon!.range + v.def.radius * 0.5; }
+  /** Whether it is within a bomb's reach. The bomb falls where it is now, so what moves can get away. */
+  private below(u: Unit, v: Unit): boolean { return dist(v.x - u.x, v.z - u.z) <= bombReach(u, v); }
+  /** Whether a bomber passes over it within `KEEP_BOMB`, on its heading or on the line to where it flies: in a turn the heading misses what it will cross. */
+  private crosses(u: Unit, v: Unit): boolean {
+    const x = v.x - u.x, z = v.z - u.z;
+    const on = (a: number) => {
+      const sin = Math.sin(a), cos = Math.cos(a), ahead = x * sin + z * cos;
+      // top speed, because it speeds up again after a turn or a drop
+      return ahead > 0 && ahead <= u.def.speed * KEEP_BOMB && Math.abs(x * cos - z * sin) <= bombReach(u, v);
+    };
+    return on(u.heading) || (u.hasGoal && on(Math.atan2(u.gx - u.x, u.gz - u.z)));
+  }
   private stepBomber(u: Unit, v: Unit | undefined): void {
     u.turret = u.heading;
     if (!v || u.reload > 0 || !this.below(u, v)) return;

@@ -104,7 +104,7 @@ describe("a Fafnir", () => {
     }
   });
 
-  test("on guard bombs the units under it, whatever building is near and out of reach", () => {
+  test("on guard bombs the units under it as often with a building near as without", () => {
     /** How often two that guard a heavy tank drop a bomb while four tanks attack it. */
     const drops = (id?: DefId, far = 0) => {
       let n = 0;
@@ -124,19 +124,23 @@ describe("a Fafnir", () => {
     expect(drops("radar", 200)).toBe(alone);
   });
 
-  test("leaves what it could bomb now alone only for a target its order takes it to, and bombs a building before a unit", () => {
+  test("leaves what is within a bomb's reach alone only for a target its order takes it to, or, on the way somewhere and on guard, for a building it is about to cross, and bombs a building before a unit", () => {
     const far = 150, rim = DEFS.heavy_bomber.weapon!.range + DEFS.land_factory.radius * 0.6;
-    /** What one over a place bombs or flies to there, with a factory and a tank at these distances from it. */
-    const does = (order: string, factory: number | null, tank: number | null) => {
-      const s = duel(3), at = open(s), u = s.spawn("heavy_bomber", 0, at.x, at.z, 1), own = s.spawn(order === "guard a building" ? "solar" : "engineer", 0, at.x - 90, at.z, 1), go = { x: at.x - 400, z: at.z };
-      const b = factory === null ? null : s.spawn("land_factory", 1, at.x + factory, at.z, 1), t = tank === null ? null : s.spawn("tank", 1, at.x, at.z + tank, 1);
+    /**
+     * What one over a place bombs or flies to there, with a factory and a tank at these distances from it. The factory is to the right, `side` off the line.
+     * The bomber heads left and what it moves to or guards is on the left, unless `heads` or `goes` is 1. `also`: a second factory, that far to the right.
+     */
+    const does = (order: string, factory: number | null, tank: number | null, { id = "heavy_bomber" as DefId, side = 0, heads = -1, goes = -1, also = 0 } = {}) => {
+      const s = duel(3), at = open(s), u = s.spawn(id, 0, at.x, at.z, 1), own = s.spawn(order === "guard a building" ? "solar" : "engineer", 0, at.x + goes * 300, at.z, 1), go = { x: at.x + goes * 400, z: at.z };
+      if (also) s.spawn("land_factory", 1, at.x + also, at.z, 1);
+      const b = factory === null ? null : s.spawn("land_factory", 1, at.x + factory, at.z + side, 1), t = tank === null ? null : s.spawn("tank", 1, at.x, at.z + tank, 1);
       const orders: Record<string, Order[]> = { none: [], move: [{ t: "move", ...go }], "attack-move": [{ t: "attackMove", ...go }], patrol: [{ t: "patrol", ...go }], "guard a unit": [{ t: "guard", target: own.id }], "guard a building": [{ t: "guard", target: own.id }], "attack the factory": [{ t: "attack", target: b?.id ?? 0 }], "attack the tank": [{ t: "attack", target: t?.id ?? 0 }], "guard, then attack the factory": [{ t: "guard", target: own.id }, { t: "attack", target: b?.id ?? 0 }] };
       for (let i = 0; i < 12; i++) {
-        // held in place, so that only the order and the distances count
-        u.x = at.x; u.z = at.z; u.hp = u.def.hp; u.pass = 0;
+        // held in place and slow, so that only the order, the directions and the distances count
+        u.x = at.x; u.z = at.z; u.heading = (heads * Math.PI) / 2; u.speed = 20; u.hp = u.def.hp; u.pass = 0;
         if (b) b.hp = b.def.hp; if (t) { t.x = at.x; t.z = at.z + tank!; t.reload = 9; t.hp = t.def.hp; }
         if (i < 4) { u.reload = 9; u.orders = []; u.target = 0; } // until it sees them
-        if (i === 4) { u.reload = 0; u.orders = orders[order]!; u.hasGoal = false; }
+        if (i === 4) { u.reload = 0; u.orders = orders[order]!; u.hasGoal = false; u.gx = at.x + 400; u.gz = at.z; }
         s.step();
         if (u.reload > 5 && i >= 4) return `bombs ${Math.abs(s.projectiles.at(-1)!.tx - at.x) > 5 ? "factory" : "tank"}`;
       }
@@ -152,6 +156,34 @@ describe("a Fafnir", () => {
     expect(both.map(([b, t]) => does("attack the factory", b, t))).toEqual(goes.slice(4));
     expect(both.map(([b, t]) => does("attack the tank", b, t))).toEqual(["bombs tank", "bombs tank", "bombs tank", "to tank", "to tank"]);
     expect(both.map(([b, t]) => does("guard, then attack the factory", b, t))).toEqual(stays.slice(4));
+
+    // the tank below, and the factory two seconds of flight ahead or a little more, just within a bomb's reach of the line or just beside it
+    const keeps: [number, Parameters<typeof does>[3], string][] = [
+      [130, { heads: 1 }, ""], [130, { goes: 1 }, ""], [130, {}, "bombs tank"], [150, { heads: 1, goes: 1 }, "bombs tank"], [rim, { heads: 1 }, ""],
+      [100, { heads: 1, side: 43 }, ""], [100, { heads: 1, side: 47 }, "bombs tank"], [100, { goes: 1, side: 43 }, ""], [100, { goes: 1, side: 47 }, "bombs tank"],
+      [-20, { heads: 1, goes: 1, also: 130 }, "bombs factory"], // the one below, and not the one ahead
+    ];
+    for (const order of bound) expect([order, ...keeps.map(([b, how]) => does(order, b, 10, how))]).toEqual([order, ...keeps.map(([, , end]) => end)]);
+    for (const order of bound.slice(1)) expect([order, does(order, 130, 10, { goes: 0.1 })]).toEqual([order, "bombs tank"]); // beside what it guards it flies nowhere, and where it flew before does not count
+    // a Valkyrie does the same to both, so it bombs what is there, and a tank before a building
+    for (const order of bound) expect([order, ...[...keeps.map(([b, how]) => does(order, b, 10, { ...how, id: "bomber" })), does(order, 20, 10, { id: "bomber" })]]).toEqual([order, ...Array(11).fill("bombs tank")]);
+  });
+
+  test("on the way over a building, or on guard behind an aircraft that crosses it, two of them break it and not the tanks around it", () => {
+    for (const t of ["move", "guard"] as const) for (const [id, beside] of [["bastion", 12], ["bastion", 80], ["land_factory", 40]] as const) {
+      const broke: string[] = [], all: string[] = [];
+      for (const seed of [1, 2]) for (let i = 0; i < 6; i++) {
+        const s = duel(seed), at = open(s), a = 0.4 + (i * Math.PI) / 3, v = s.spawn(id, 1, at.x, at.z, 1), r = v.def.radius + beside, go = { x: at.x - Math.sin(a) * 300, z: at.z - Math.cos(a) * 300 };
+        for (let k = 0; k < 4; k++) s.spawn("tank", 1, at.x + Math.sin((k * Math.PI) / 2) * r, at.z + Math.cos((k * Math.PI) / 2) * r, 1);
+        const team = wing(s, ["heavy_bomber", "heavy_bomber"], at, a, 300), [lead] = wing(s, ["fighter"], at, a, 250) as [Unit];
+        lead.def = { ...lead.def, speed: 60 }; lead.speed = 0; // so that they catch up with it and one has to turn in behind it
+        s.issue(0, { c: "order", units: [lead.id], order: { t: "move", ...go } });
+        expect(s.issue(0, { c: "order", units: team.map((u) => u.id), order: t === "move" ? { t, ...go } : { t, target: lead.id } })).toBeNull();
+        for (let k = 0; k < 110; k++) { for (const u of [lead, ...team]) u.hp = u.def.hp; s.step(); s.fx.length = 0; }
+        all.push(`map ${seed}, direction ${i}`); if (v.dead) broke.push(all.at(-1)!);
+      }
+      expect([t, id, beside, broke]).toEqual([t, id, beside, all]);
+    }
   });
 
   test("two of them break a bastion in one run, also with an engineer on guard beside it, but not with four missile towers there", () => {
