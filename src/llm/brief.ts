@@ -61,7 +61,7 @@ Who: ids "#5" or "#5,#8", a squad name, "idle" (idle builders), "builders", or "
 - rally: who=factory id or "all", where. New combat units join the squad "reserve".
 - squad: move units between squads. who=source squad or ids, what=target squad name, optional count and type. {"do":"squad","who":"reserve","what":"alpha","type":"raider","count":6}
 - attack: who=squad, where. Moves there and fights everything on the way. move: goes there without stopping to fight (use it to retreat). patrol: who, where.
-- focus: who=squad, what="#id" of a visible enemy. overcharge: what="#id": your commander fires its ${OVERCHARGE.damage}-damage shot, range ${OVERCHARGE.range}, costs ${OVERCHARGE.energy} E.
+- focus: who=squad, what="#id" of an enemy in sight, or of one under KNOWN ENEMY STRUCTURES, also out of sight. It fails if that is gone. overcharge: what="#id": your commander fires its ${OVERCHARGE.damage}-damage shot, range ${OVERCHARGE.range}, costs ${OVERCHARGE.energy} E.
 - assist: who=builder, what="#id" of a building, factory or unit to help build or repair. reclaim: who=builder, where=place with wrecks (gives metal). stop: who.
 
 ADVICE

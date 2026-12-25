@@ -100,6 +100,32 @@ describe("report", () => {
   });
 });
 
+describe("the brief against the game", () => {
+  const brief = buildBrief(duel(), 0, "");
+
+  test("focus: it takes a building the side only remembers, not one that is gone, and the brief says both", () => {
+    const line = brief.split("\n").find((l) => l.startsWith("- focus: "))!.split(" overcharge: ")[0]!;
+    /** A bastion far from everybody that was seen once, and two Fafnirs told to focus it. */
+    const send = (gone: boolean) => {
+      const s = duel(), c = new LlmCommander(s, 0), at = { x: 1024, z: 1024 }, v = s.spawn("bastion", 1, at.x, at.z, 1), scout = s.spawn("scout", 0, at.x + 60, at.z, 1), team = [0, 40].map((d) => s.spawn("heavy_bomber", 0, at.x + 600, at.z + d, 1));
+      for (let i = 0; i < 10; i++) s.step();
+      scout.dead = true;
+      for (let i = 0; i < 10; i++) s.step();
+      if (gone) v.dead = true;
+      expect(s.detects(0, v)).toBe(false);
+      expect(c.report().split("\n").find((l) => l.startsWith("KNOWN ENEMY STRUCTURES "))).toContain(`bastion #${v.id} `); // also when it is gone: nobody has looked
+      c.execute(parseReply(JSON.stringify({ plan: "", orders: [{ do: "focus", who: "reserve", what: `#${v.id}` }] })));
+      const failed = [...c.failed];
+      for (let i = 0; i < 300 && !v.dead; i++) s.step();
+      return { failed, broke: v.dead && team.every((u) => !u.dead) };
+    };
+    expect(send(false)).toEqual({ failed: [], broke: true });
+    expect(line).toMatch(/KNOWN ENEMY STRUCTURES.*(not|out of|without).*(see|sight)/);
+    expect(send(true).failed).toEqual([expect.stringContaining("no such enemy in sight")]);
+    expect(line).toMatch(/(fails|refused).*gone/);
+  });
+});
+
 describe("orders", () => {
   test("a full turn: build, produce, squads, attack, and complaints about bad orders", () => {
     const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, near = (x: number, z: number) => s.findPlacement("solar", x, z)!;
