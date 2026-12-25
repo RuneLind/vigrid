@@ -1,3 +1,4 @@
+import { version } from "../server/version.ts" with { type: "macro" };
 import { SkirmishAI, levelIncome, type Level } from "./ai/skirmish.ts";
 import { Sound, type SoundPrefs } from "./audio/audio.ts";
 import { Controls } from "./input/controls.ts";
@@ -11,6 +12,7 @@ import { Scene3D, TEAM, prepare } from "./render/scene.ts";
 import { TICK } from "./sim/defs.ts";
 import { generateMap } from "./sim/map.ts";
 import { Sim } from "./sim/sim.ts";
+import { clock } from "./ui/clock.ts";
 import { keepEsc, toggleFull } from "./ui/full.ts";
 import { History } from "./ui/graphs.ts";
 import { $, Hud, drawMap, el, mmss } from "./ui/hud.ts";
@@ -19,8 +21,8 @@ type Who = "you" | "script" | "llm";
 interface Side { who: Who; level: Level; model: string; effort: string; style: string; gap: number }
 interface Setup { sides: [Side, Side]; seed: number; wait: boolean }
 
-/** The commit, put in by `bun run build`. The server knows it by itself. */
-declare const BUILD: string;
+/** The code this page was made from. Bun's development server changes a page piece by piece, and then nobody knows. */
+const VERSION = import.meta.hot ? "unknown" : version();
 const KEY = "vigrid";
 const load = <T,>(k: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(`${KEY}.${k}`) ?? "{}") }; } catch { return d; } };
 const save = (k: string, v: unknown) => localStorage.setItem(`${KEY}.${k}`, JSON.stringify(v));
@@ -29,7 +31,7 @@ const prefs = load<WheelPrefs & SoundPrefs>("prefs", { scroll: "pan", zoomSpeed:
 const sound = new Sound(prefs);
 const side = (who: Who): Side => ({ who, level: "normal", model: "claude-opus-5-6", effort: "low", style: "", gap: 5 });
 const setup: Setup = load("setup", { sides: [side("you"), side("llm")], seed: 7, wait: false } as Setup);
-let llm: { provider: string | null; models: string[]; efforts: string[]; version?: string } = { provider: null, models: [], efforts: [] };
+let llm: { provider: string | null; models: string[]; efforts: string[] } = { provider: null, models: [], efforts: [] };
 let served = true; // false on a static host such as GitHub Pages, where nothing can run an LLM
 let match: Match | null = null;
 const shelf = new Shelf(() => { for (const id of ["end-save", "menu-save"]) $(id).hidden = !shelf.offer; });
@@ -115,7 +117,7 @@ class Match {
     this.sim = new Sim(s.seed, s.sides.map((p, i) => ({ name: names[i]!, incomeMul: p.who === "script" ? levelIncome(p.level) : 1 })));
     this.history = new History(this.sim);
     this.rec = new Recorder(this.sim, {
-      version: llm.version ?? (typeof BUILD === "string" ? BUILD : "unknown"), seed: s.seed, wait: s.wait,
+      version: VERSION, seed: s.seed, wait: s.wait,
       players: s.sides.map((p, i) => ({ name: names[i]!, incomeMul: this.sim.players[i]!.incomeMul, ...(p.who === "you" ? { who: "person" } : p.who === "script" ? { who: "script", level: p.level } : { who: "model", model: p.model, effort: p.effort, gap: p.gap, style: p.style }) })),
     });
     shelf.begin(this.rec, { seed: s.seed, players: s.sides.map((p) => (p.who === "script" ? `script-${p.level}` : p.who === "llm" ? p.model : "you")) }, served);
@@ -144,7 +146,7 @@ class Match {
     const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
     this.last = now;
     const waiting = this.s.wait && this.drivers.some((d) => d.busy) && !this.sim.over;
-    const run = !this.paused && !waiting && !document.querySelector("dialog[open]#controls");
+    const { run, paused } = clock({ paused: this.paused, help: $<HTMLDialogElement>("controls").open, waiting });
     if (run) {
       this.acc += dt * this.speed;
       let n = 0;
@@ -155,7 +157,7 @@ class Match {
     const { cam } = this.scene;
     sound.frame(this.sim, this.ctl.overlay.viewer, this.ctl.eyes, { x: cam.x, z: cam.z, dist: cam.dist, wide: (cam.unitsPerPixel * cam.w) / 2 }, run && !this.sim.over);
     this.scene.render(Math.min(1, this.acc / TICK), dt, this.ctl.overlay);
-    this.rec.look({ selected: this.ctl.overlay.selected, cam, viewer: this.ctl.overlay.viewer, paused: !run && !waiting, speed: this.speed });
+    this.rec.look({ selected: this.ctl.overlay.selected, cam, viewer: this.ctl.overlay.viewer, paused, speed: this.speed });
     this.hud.update(dt, { paused: this.paused, speed: this.speed, waiting });
     if (this.sim.over && !this.ended) { this.ended = true; setTimeout(() => this === match && this.finish(), 2600); }
   }

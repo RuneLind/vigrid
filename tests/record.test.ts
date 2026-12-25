@@ -6,8 +6,9 @@ import { readDrawing } from "../src/record/drawing.ts";
 import { readLog, type Line } from "../src/record/log.ts";
 import { pack, unpack } from "../src/record/pack.ts";
 import { Recorder } from "../src/record/recorder.ts";
-import type { DefId } from "../src/sim/defs.ts";
+import { DEFS, type DefId } from "../src/sim/defs.ts";
 import { MAX_ORDERS, Sim, type Unit } from "../src/sim/sim.ts";
+import { clock } from "../src/ui/clock.ts";
 
 const text = (r: Recorder) => new TextDecoder().decode(r.log.from());
 const read = (r: Recorder) => readLog(text(r)).lines;
@@ -341,4 +342,23 @@ test("orders that are not a list are in the log as they were", () => {
   const { say } = answers();
   for (const orders of [{ do: "stop" }, "stop all", 7]) expect(say(orders).fates).toEqual([{ order: orders, got: "unreadable", why: "orders is not a list" }]);
   for (const none of [undefined, null, []]) expect(say(none).fates).toEqual([]);
+});
+
+test("a pause is what the person did, whether or not a model is thinking", () => {
+  const { rec, wait } = duel(), saw: unknown[] = [], by = { paused: false, help: false, waiting: false };
+  const frame = (now: Partial<typeof by>) => { wait(100); const { run, paused } = clock(Object.assign(by, now)); saw.push(run); rec.look({ selected: new Set(), cam: { x: 0, z: 0, dist: 1 }, viewer: 0, paused, speed: 1 }); };
+  frame({}); frame({ waiting: true });
+  frame({ paused: true }); frame({ paused: false }); // before the answer
+  frame({ paused: true }); frame({ waiting: false }); frame({ waiting: true }); frame({ paused: false });
+  frame({ help: true }); frame({ paused: true }); frame({ help: false }); frame({ paused: false, waiting: false });
+  expect(kind(read(rec), "paused").map((l) => [l.ms, l.on])).toEqual([[300, true], [400, false], [500, true], [800, false], [900, true], [1200, false]]);
+  expect(saw.map((run, i) => (run ? i + 1 : 0)).filter(Boolean)).toEqual([1, 12]);
+});
+
+test("the first line has all there is to know of every type, as it is", () => {
+  const { types } = kind(read(duel().rec), "match")[0]!;
+  expect(types).toEqual(DEFS); // also: nothing in it that JSON cannot carry
+  // what a new field has to do too: nobody lists the fields
+  const def = DEFS.tank as unknown as Record<string, unknown>;
+  try { def.novel = { deep: [1] }; expect(kind(read(duel().rec), "match")[0]!.types.tank).toMatchObject({ novel: { deep: [1] } }); } finally { delete def.novel; }
 });

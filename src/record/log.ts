@@ -6,7 +6,7 @@
  * `tick` is a tenth of a second of the match. What is ordered at a tick is ordered after that step and before the next.
  * An answer has the tick when it came: a tick per 100 ms after its report, but for pauses and other speeds in the browser.
  */
-import type { DefId } from "../sim/defs.ts";
+import type { DefId, UnitDef } from "../sim/defs.ts";
 import type { Command, From, Player } from "../sim/sim.ts";
 import type { Outcome } from "../llm/commander.ts";
 import type { TurnInfo } from "../llm/schema.ts";
@@ -17,13 +17,10 @@ export interface Contestant {
   /** strength of the script */ level?: string;
   model?: string; effort?: string; /** least number of game seconds from one report to the next */ gap?: number; /** how it was told to play */ style?: string;
 }
-/** What there is to know of a type, as it was when the match was played. */
-export interface TypeInfo {
-  name: string; cls: string; level: number; from?: DefId; metal: number; energy: number; work: number; hp: number;
-  /** edge of a building, in cells */ size: number; radius: number; height: number; speed: number; vision: number; radar: number; range?: number;
-}
+/** All there is to know of a type, as it was when the match was played: a log from before a field was added does not have it. */
+export type TypeInfo = UnitDef;
 export interface MatchInfo {
-  /** the commit the game was built from, or "unknown" */ version: string;
+  /** the commit of the code that played it, with `-dirty` when that had been changed, or "unknown" */ version: string;
   seed: number; /** does the match stand still while a model thinks? */ wait: boolean;
   players: Contestant[];
 }

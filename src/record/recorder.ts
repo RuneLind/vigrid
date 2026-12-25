@@ -1,17 +1,13 @@
 import type { Outcome } from "../llm/commander.ts";
 import type { TurnInfo, Unread } from "../llm/schema.ts";
-import { DEFS, type DefId, type UnitDef } from "../sim/defs.ts";
+import { DEFS, type UnitDef } from "../sim/defs.ts";
 import type { Happening, Sim, Unit } from "../sim/sim.ts";
 import { Trail } from "./bytes.ts";
 import { DrawingWriter, EVERY, FORMAT } from "./drawing.ts";
-import type { Fate, Line, MatchInfo, TypeInfo } from "./log.ts";
+import type { Fate, Line, MatchInfo } from "./log.ts";
 
 type Entry<L = Line> = L extends Line ? Omit<L, "tick"> : never;
 const r1 = (v: number) => Math.round(v * 10) / 10, r3 = (v: number) => Math.round(v * 1000) / 1000;
-const TYPES = Object.fromEntries(Object.values(DEFS).map((d): [DefId, TypeInfo] => [d.id, {
-  name: d.name, cls: d.cls, level: d.level, from: d.from, metal: d.metal, energy: d.energy, work: d.work, hp: d.hp,
-  size: d.size, radius: d.radius, height: d.height, speed: d.speed, vision: d.vision, radar: d.radar, range: d.weapon?.range,
-}])) as Record<DefId, TypeInfo>;
 const thing = (u: { id: number; def: UnitDef; owner: number }) => ({ id: u.id, type: u.def.id, side: u.owner });
 const at = (u: { x: number; z: number }) => ({ x: r1(u.x), z: r1(u.z) });
 const within = (f: Unit) => f.making && { making: { type: f.making.def, built: r3(f.making.progress) } };
@@ -43,7 +39,7 @@ export class Recorder {
   /** @param clock real time in ms */
   constructor(private sim: Sim, info: MatchInfo, private clock: () => number = () => performance.now()) {
     this.from = clock();
-    this.write({ e: "match", format: FORMAT, started: new Date().toISOString(), ...info, types: TYPES });
+    this.write({ e: "match", format: FORMAT, started: new Date().toISOString(), ...info, types: DEFS });
     for (const u of sim.units) this.write({ e: "started", ...thing(u), ...at(u), built: r3(u.progress) });
     this.pen = new DrawingWriter(sim, this.drawing);
     this.pen.sample();

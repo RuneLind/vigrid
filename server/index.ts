@@ -1,7 +1,6 @@
 import page from "../index.html";
 import { EFFORTS, MODELS, pickProvider, type Effort, type Model, type Session } from "./providers.ts";
 import { Recordings } from "./recordings.ts";
-import { version } from "./version.ts";
 
 const PORT = Number(process.env.PORT ?? 4747);
 const HOST = process.env.HOST ?? "127.0.0.1";
@@ -20,7 +19,6 @@ process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
 const recordings = new Recordings();
-const VERSION = version(); // now: the page is made from the code as it is at the start
 
 /** LLM turns cost money and recordings fill the disk, so another website must not be able to start them through the visitor's browser. */
 function foreign(req: Request): boolean {
@@ -43,7 +41,7 @@ const server = Bun.serve({
   development: process.argv.includes("--hot") || process.env.NODE_ENV === "development",
   routes: {
     "/": page,
-    "/api/llm": () => Response.json({ provider: provider?.name ?? null, models: MODELS, efforts: EFFORTS, version: VERSION }),
+    "/api/llm": () => Response.json({ provider: provider?.name ?? null, models: MODELS, efforts: EFFORTS }),
     "/api/llm/open": post((b) => {
       if (!provider) return Response.json({ error: "no LLM available: log in to Claude Code or set ANTHROPIC_API_KEY" }, { status: 503 });
       if (!MODELS.includes(b.model) || !EFFORTS.includes(b.effort) || typeof b.system !== "string" || b.system.length > 40_000) return Response.json({ error: "bad request" }, { status: 400 });

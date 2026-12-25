@@ -282,8 +282,4 @@ describe("over the wire", () => {
     expect(s.state).toBe("kept");
     for (const [part, t] of [["log.jsonl", rec!.log], ["drawing.bin", rec!.drawing]] as const) expect(new Uint8Array(gunzipSync(readFileSync(join(only(dir), `${part}.gz`))))).toEqual(t.from());
   });
-
-  test("the page is told which version it plays", async () => {
-    expect(((await (await real(`${base}/api/llm`)).json()) as { version: string }).version).toMatch(/^([0-9a-f]{10,}(-dirty)?|unknown)$/);
-  });
 });
