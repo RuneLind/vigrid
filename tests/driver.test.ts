@@ -19,7 +19,7 @@ async function play({ gap, wait = false }: { gap: number; wait?: boolean }, tick
     return Response.json({ reply: { plan: "", orders: [] }, ms: 1, costUsd: null });
   }) as unknown as typeof fetch;
   const d = new LlmDriver(sim, 0, { model: "m", effort: "low", style: "", gap, wait });
-  const settle = () => new Promise((ok) => setTimeout(ok, 0));
+  const settle = () => new Promise((ok) => setImmediate(ok)); // no timer: thousands of those take seconds, and far more on a busy machine
   for (let thought = 0; sim.tick < ticks; ) {
     if (d.busy && ++thought > think) { answer!(); thought = 0; await settle(); }
     if (wait && d.busy) continue; // as in main.ts: the clock stands still
@@ -62,7 +62,7 @@ describe("the pause between reports", () => {
   });
   test("a match with no pause is not cut short after 500 turns", async () => {
     expect((await play({ gap: 0 }, 1150, 0)).length).toBeGreaterThan(550);
-  }, 20_000);
+  }, 60_000);
   test("with no pause a failing model is still left alone for longer after each failure", async () => {
     const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), sent: number[] = [];
     globalThis.fetch = (async (url: string) => {

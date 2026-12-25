@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readLog } from "../src/record/log.ts";
-import { tell } from "../src/record/story.ts";
+import { lifeOf, tell } from "../src/record/story.ts";
 import { DEFS } from "../src/sim/defs.ts";
 import type { MatchView } from "../src/ui/match.ts";
 import { El } from "./page.ts";
@@ -163,6 +163,43 @@ test("what a model was told at the start stands with its tokens and price in the
   const v = await open([model(HAIKU), model(HAIKU)], ...say(0, 1, 10, {}), ...say(0, 2, 20, { inTokens: 500 }), ...say(1, 1, 10, { costUsd: null }), ...say(1, 2, 20, { inTokens: null, outTokens: null }), end(50));
   const facts = (i: number) => { v["turns"]["draw"](v["turns"]["items"][i]); return texts(v["turns"]["page"], ".facts").at(-1); };
   expect([facts(0), facts(1)]).toEqual(["In the whole match: 1,500 tokens in, 40 out, $0.50", "In the whole match: at least 1,000 tokens in, 20 out, at least $0.25"]);
+});
+
+describe("an upgrade that was lost midway is not called something in a factory", () => {
+  const gone = (id: number, type: string, making: string) => [start(id, type, 1), { ...lost(50, id, type, 1, foe), making: { type: making, built: 0.4 } }];
+  // no type is both today, so the last one could not come from a match
+  const broken = () => open([PERSON, PERSON], ...UNITS, ...gone(20, "mex", "mex_2"), ...gone(21, "mex", "mex_2"), ...gone(22, "land_factory", "land_factory_2"), ...gone(23, "land_factory", "tank"), ...gone(24, "air_factory", "mex_2"), end(100));
+  test("in the table", async () => {
+    const table = (await broken())["units"]["table"](1) as unknown as El, row = (type: string) => texts(table.querySelectorAll("tr").find((r) => r.dataset.type === `1 ${type}`), ".to")[0];
+    expect([row("mex_2"), row("land_factory_2"), row("tank")]).toEqual(["1 half made in a factory that was destroyed; 2 destroyed during the upgrade to this", "1 destroyed during the upgrade to this", "1 half made in a factory that was destroyed"]);
+  });
+  test("in the story of the building", async () => {
+    const s = (await broken()).s, last = (id: number) => lifeOf(s, id).at(-1)!.text;
+    expect([20, 22, 23].map((id) => last(id).replace(/.* in \w+, /, ""))).toEqual(["40% through the upgrade to Deep extractor", "40% through the upgrade to Level 2 land factory", "with Huskarl 40% made"]);
+  });
+});
+
+describe("what was said to a model after its last report", () => {
+  const said = (to: number, tick: number, text: string) => ({ tick, e: "said", to, text }), LINES = [said(0, 5, "hello"), report(0, 1, 10), report(1, 1, 10), report(0, 2, 100), report(1, 2, 100), said(0, 420, "too late")];
+  const fail = { tick: 430, e: "failed", side: 0, why: "no server" };
+  /** What stands as said on each page of Turns: "Start" of a side, or its turn. */
+  const pages = (v: MatchView) => Object.fromEntries(v["turns"]["items"].map((t) => { v["turns"]["draw"](t); return ["start" in t ? `Start ${t.side}` : `${t.side} ${t.turn}`, texts(v["turns"]["page"], ".said")]; }).filter(([, s]) => s!.length));
+  const models = (...more: { tick: number }[]) => open([model(HAIKU), model(HAIKU)], ...more);
+
+  test("stands with that report, and not with what it was told at the start", async () => {
+    const v = await models(...LINES, end(500));
+    expect(pages(v)).toEqual({ "0 1": ["Said to it at 0:00: “hello”"], "0 2": ["Said to it at 0:42, after its last report, so it never got it: “too late”"] });
+    expect(Object.keys(pages(await models(...LINES, fail, end(500))))).toEqual(["0 1", "0 2"]); // a failure without a report brought it nothing
+  });
+  test("in a match without an end it may still get it, and then it stands with the report that brought it", async () => {
+    const v = await models(...LINES);
+    expect(pages(v)["0 2"]).toEqual(["Said to it at 0:42. It had not got it yet when the recording stopped: “too late”"]);
+    v.renew((await models(...LINES, report(0, 3, 450))).s);
+    expect(pages(v)).toEqual({ "0 1": ["Said to it at 0:00: “hello”"], "0 3": ["Said to it at 0:42: “too late”"] });
+  });
+  test("a model that never got a report has it at the start, in the same words", async () => {
+    expect(pages(await models(said(0, 5, "hello"), report(1, 1, 10), end(500)))).toEqual({ "Start 0": ["Said to it at 0:00, but it never got a report, so it never got it: “hello”"] });
+  });
 });
 
 describe("the economy", () => {

@@ -46,7 +46,7 @@ export interface Count {
   finished: number; upgraded: number; lost: number; /** the part of `lost` that was never finished */ sites: number; fell: number;
   /** what these have destroyed of the enemy */ destroyed: number;
   metal: { finished: number; upgraded: number; lost: number; fell: number; destroyed: number };
-  calledOff: number; /** half made in a factory that was destroyed */ inFactory: number;
+  calledOff: number; /** half made in a factory that was destroyed */ inFactory: number; /** upgrades to it that ended when the building was destroyed */ upgrading: number;
   /** what they were lost to */ to: Map<string, { type?: DefId; blast: boolean; n: number }>;
 }
 export interface Tally { types: Map<DefId, Count>; sum: Count; /** the last numbers the match itself had */ stats?: Player["stats"] }
@@ -117,12 +117,15 @@ function ruling(l: Of<"command">, s: Pick<Story, "info" | "units">): Pick<OrderR
   return { got: "refused", why: self === undefined || (cmd.c === "order" && cmd.queue && cmd.units.some(could)) ? "no room for more orders" : "a unit cannot do that to itself", took: [] };
 }
 
-const none = (): Count => ({ finished: 0, upgraded: 0, lost: 0, sites: 0, fell: 0, destroyed: 0, metal: { finished: 0, upgraded: 0, lost: 0, fell: 0, destroyed: 0 }, calledOff: 0, inFactory: 0, to: new Map() });
+const none = (): Count => ({ finished: 0, upgraded: 0, lost: 0, sites: 0, fell: 0, destroyed: 0, metal: { finished: 0, upgraded: 0, lost: 0, fell: 0, destroyed: 0 }, calledOff: 0, inFactory: 0, upgrading: 0, to: new Map() });
+
+/** Was it itself becoming what it was making? The log says "making" of an upgrade too. */
+const becoming = (s: Pick<Story, "info">, l: Of<"lost" | "fell">): boolean => !!l.making && s.info.types[l.making.type]?.from === l.type;
 
 /**
  * The totals of each side. They count as `Player.stats` in the match does, so that they agree with its last screen:
  * - built: each building that was finished, each upgrade, and each unit that left a factory. The commander one starts with is not built.
- * - lost: all that was destroyed, also the commander, and a site that was never finished. Not what was still inside a factory.
+ * - lost: all that was destroyed, also the commander, and a site that was never finished. Not what was still inside a factory, nor an upgrade that was not finished.
  * - destroyed: what this side shot. What a blast took is to nobody's credit, though the log says what blew up.
  * - What went down with its commander is in none of these. The match does not count it, so it stands apart.
  * Metal is what the thing cost with all it was upgraded from, and for what is lost or destroyed only the part that was built.
@@ -137,7 +140,7 @@ function count(s: Pick<Story, "info" | "units">, lines: Line[], sides: number): 
     case "calledOff": add(l.side, l.type, (c) => c.calledOff++); break;
     case "lost": case "fell": {
       const metal = l.built * (s.units.get(l.id)?.types ?? [l]).reduce((sum, t) => sum + metalOf(s, t.type), 0);
-      if (l.making) add(l.side, l.making.type, (c) => c.inFactory++);
+      if (l.making) add(l.side, l.making.type, (c) => c[becoming(s, l) ? "upgrading" : "inFactory"]++);
       if (l.e === "fell") { add(l.side, l.type, (c) => { c.fell++; c.metal.fell += metal; }); break; }
       const { by, blast = false } = l, key = `${blast} ${by?.type}`;
       add(l.side, l.type, (c) => { c.lost++; c.metal.lost += metal; if (l.built < 1) c.sites++; const to = c.to.get(key); if (to) to.n++; else c.to.set(key, { type: by?.type, blast, n: 1 }); });
@@ -377,7 +380,7 @@ export function lifeOf(s: Story, id: number): Event[] {
     else if (l.e === "upgraded" && l.id === id) put(`Became ${name}`);
     else if (l.e === "saw" && l.id === id) put(`Seen by ${HOUSE[l.by]}${where}`);
     else if (l.e === "lost" && l.by?.id === id) put(`${l.blast ? "Its blast took" : "Destroyed"} ${name} #${l.id}${where}`, { unit: l.id });
-    if ((l.e === "lost" || l.e === "fell") && l.id === id) put(`${l.e === "fell" ? "Fell with its commander" : `Lost to ${lostTo(s, { ...l, how: "lost" }, u?.side)}`}${where}${l.built < 1 ? `, ${part(l.built)} built` : ""}${l.making ? `, with ${typeName(s, l.making.type)} ${part(l.making.built)} made` : ""}`, { unit: l.e === "lost" ? l.by?.id : undefined, bad: true });
+    if ((l.e === "lost" || l.e === "fell") && l.id === id) put(`${l.e === "fell" ? "Fell with its commander" : `Lost to ${lostTo(s, { ...l, how: "lost" }, u?.side)}`}${where}${l.built < 1 ? `, ${part(l.built)} built` : ""}${!l.making ? "" : becoming(s, l) ? `, ${part(l.making.built)} through the upgrade to ${typeName(s, l.making.type)}` : `, with ${typeName(s, l.making.type)} ${part(l.making.built)} made`}`, { unit: l.e === "lost" ? l.by?.id : undefined, bad: true });
   });
   for (const r of s.orders) if (r.cmd && r.units.includes(id)) out.push({ at: r.line, tick: r.tick, text: orderText(s, r), row: r });
   return out.sort((a, b) => a.tick - b.tick || a.at - b.at); // within a tick as the log has it: an order is given after the step, so it stands after what happened in that

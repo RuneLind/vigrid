@@ -101,8 +101,8 @@ describe("who may read", () => {
   });
   afterAll(() => p.kill());
   const OWN = { "Sec-Fetch-Site": "same-origin" }, get = (path: string, headers: Record<string, string> = OWN) => fetch(`${base}/api/recordings${path}`, { headers });
-  /** As it stands, without what `fetch` tidies in an address. */
-  const raw = (path: string) => new Promise<number>((ok, no) => { const c = connect(Number(new URL(base).port), "127.0.0.1", () => c.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nSec-Fetch-Site: same-origin\r\nConnection: close\r\n\r\n`)); c.once("data", (b) => { c.destroy(); ok(Number(/^HTTP\/1.1 (\d+)/.exec(String(b))?.[1])); }); c.on("error", no); });
+  /** As it stands, without what `fetch` tidies in an address. The answer can come in pieces, the first as short as "HTTP/1.1 ". */
+  const raw = (path: string) => new Promise<number>((ok, no) => { const c = connect(Number(new URL(base).port), "127.0.0.1", () => c.write(`GET ${path} HTTP/1.1\r\nHost: ${host}\r\nSec-Fetch-Site: same-origin\r\nConnection: close\r\n\r\n`)); let got = ""; c.on("data", (b) => { const s = /^HTTP\/1.1 (\d{3})/.exec((got += b)); if (s) { c.destroy(); ok(Number(s[1])); } }); c.on("close", () => ok(NaN)); c.on("error", no); });
 
   test("the game's own page reads the list and both files of a recording", async () => {
     const r = await get(""), { matches } = (await r.json()) as Listed;
