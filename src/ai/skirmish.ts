@@ -295,6 +295,7 @@ export class SkirmishAI {
   /**
    * Fafnirs stay out of the attacks: they hardly hurt what moves. They go together, for the building worth most for each bomb it takes, and those it does not take go for the next best close by.
    * No target lies in range of a missile tower it knows of, or behind one. One left over goes home and waits for the next.
+   * A building it remembers may be gone. The order is then refused, as it is for a player who clicks there, and they take the next best.
    */
   private raid(ready: Unit[]): void {
     const { sim, me } = this, us = ready.filter((u) => u.def.id === "heavy_bomber" && !u.orders.length), lead = us[0];
@@ -308,9 +309,10 @@ export class SkirmishAI {
         return d2(t, { x: lead.x + dx * k, z: lead.z + dz * k }) < t.def.weapon!.range;
       });
       const score = (g: Ghost) => worth(g.def) / bombs(g) - d2(g, lead) * RAID.far;
-      const list = known.filter((g) => !covered(g)).sort((a, b) => score(b) - score(a)), first = list[0];
+      const list = known.filter((g) => !covered(g)).sort((a, b) => score(b) - score(a));
+      let first: Ghost | undefined;
+      for (const g of list) if (group.length && (!first || d2(g, first) < RAID.next) && order(group.slice(0, bombs(g)), { t: "attack", target: g.id }) === null) { first ??= g; group.splice(0, bombs(g)); }
       if (first) {
-        for (const g of list) if (d2(g, first) < RAID.next && group.length) order(group.splice(0, bombs(g)), { t: "attack", target: g.id });
         if (group.length) order(group, { t: "attack", target: first.id });
         return;
       }

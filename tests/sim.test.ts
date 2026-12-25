@@ -1392,6 +1392,22 @@ describe("the script's upgrades", () => {
     expect(t.us.map((u) => u.orders[0]?.t)).toEqual(["attack", "attack"]);
   });
 
+  test("a building that has gone since costs two Fafnirs no time: together they take the next best, or fly home", () => {
+    const again = (gone: number[], ...known: [DefId, number, number][]) => {
+      const t = raid(2, ...known);
+      for (const i of gone) t.vs[i]!.dead = true;
+      t.us.forEach((u, i) => { u.orders = []; u.x = t.b.x + (WORLD / 2 - t.b.x) * 0.9 + i * 30; u.z = t.b.z + (WORLD / 2 - t.b.z) * 0.9; });
+      t.s.tick += 10; t.ai.tick();
+      expect(gone.map((i) => [t.p.ghosts.has(t.vs[i]!.id), t.s.sees(0, t.vs[i]!)])).toEqual(gone.map(() => [true, false])); // it cannot know
+      return t.us.map((u) => { const o = u.orders[0]; return o?.t === "attack" ? t.vs.findIndex((v) => v.id === o.target) : o?.t === "move" && Math.hypot(o.x - t.b.x, o.z - t.b.z) < 60 ? "home" : null; });
+    };
+    expect(again([0], ["fusion", 1500, 0], ["solar", 1500, 500])).toEqual([1, 1]);
+    expect(again([0], ["mex_2", 1500, 0], ["solar", 1500, 100], ["solar", 1500, 500])).toEqual([1, 1]); // the first of two that take one bomb each
+    expect(again([1], ["mex_2", 1500, 0], ["mex", 1500, 100], ["solar", 1500, 500])).toEqual([0, 0]); // the second
+    expect(again([1], ["mex_2", 1500, 0], ["mex", 1500, 100], ["solar", 1500, 200])).toEqual([0, 2]);
+    expect(again([0, 1], ["fusion", 1500, 0], ["solar", 1500, 500])).toEqual(["home", "home"]);
+  });
+
   test("a Fafnir left alone flies home, and none joins an attack", () => {
     const t = raid(1, ["fusion", 1200, 0]), u = t.us[0]!;
     expect(u.orders).toEqual([]);
