@@ -22,6 +22,10 @@ describe("the test battles", () => {
     expect(left.some((metal) => metal > 0)).toBe(true);
   });
 
+  test("aircraft fight until one side is gone", () => {
+    for (const pair of [["fighter", "fighter"]]) for (const seed of [5, 9]) expect([pair, fight(stage(seed).sim, pair, 2800)!.filter((metal) => !metal).length]).toEqual([pair, 1]);
+  });
+
   test("a commander that is hurt all the same stops it", () => {
     const { sim, jarls } = stage(9), step = sim.step.bind(sim);
     sim.step = () => { step(); if (sim.tick === 5) (sim as unknown as { hurt(v: Unit, dmg: number, by: number): void }).hurt(jarls[1]!, 1, 0); };

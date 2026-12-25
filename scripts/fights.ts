@@ -55,7 +55,8 @@ export function fight(s: Sim, armies: string[], metal: number): [number, number]
       u.heading = (-dir * Math.PI) / 2;
       return u.id;
     });
-    s.issue(p, { c: "order", units, order: { t: "attackMove", x: at.x - dir * 260, z: at.z } });
+    // aircraft fly past each other, and out of sight, so they go back and forth until one side is gone
+    for (const t of ["attackMove", "patrol"] as const) s.issue(p, { c: "order", units: units.filter((id) => (s.get(id)!.def.cls === "air") === (t === "patrol")), order: { t, x: at.x - dir * 260, z: at.z } });
   });
   const left = (p: number) => s.units.reduce((n, u) => n + (u.owner === p && !u.dead ? u.def.metal : 0), 0);
   while (s.tick < 1800 && left(0) && left(1)) { s.step(); s.fx.length = 0; }
