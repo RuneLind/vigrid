@@ -213,6 +213,40 @@ test("one missile of a Munin shoots down an undamaged Hugin", () => {
   }
 });
 
+test("a Forge and a level 2 land factory fall to four Fafnir bombs, a level 2 air factory to three, and a land factory, an air factory, a fusion plant and a Bastion to two", () => {
+  /** How many bombs, dropped one at a time and left to fall, it takes. */
+  const bombs = (id: DefId) => {
+    const s = duel(7), at = open(s), v = s.spawn(id, 1, at.x, at.z, 1), [f] = wing(s, ["heavy_bomber"], at, 1, 200) as [Unit];
+    s.players[0]!.ghosts.set(v.id, { id: v.id, def: v.def, owner: 1, x: v.x, z: v.z });
+    expect(s.issue(0, { c: "order", units: [f.id], order: { t: "attack", target: v.id } })).toBeNull();
+    let n = 0;
+    for (let i = 0, was = 0; i < 1500 && !v.dead; i++) { s.step(); f.hp = f.def.hp; if (f.reload > was + 1) n++; was = f.reload; }
+    return v.dead ? n : Infinity;
+  };
+  const two = ["land_factory", "air_factory", "fusion", "bastion"] as const;
+  expect((["forge", "land_factory_2", "air_factory_2", ...two] as const).map((id) => [id, bombs(id)])).toEqual([["forge", 4], ["land_factory_2", 4], ["air_factory_2", 3], ...two.map((id) => [id, 2])]);
+});
+
+test("Hugins with half as much metal more beat Munins", () => {
+  /** Whether the Hugins win on a map, coming from the left or from the right, with nothing else there. */
+  const win = (seed: number, metal: number, hugins: 0 | 1) => {
+    const s = duel(seed), left = (p: number) => s.units.some((u) => u.owner === p && !u.dead);
+    s.units = []; s.byId.clear();
+    for (const p of [0, 1] as const) {
+      const ids = p === hugins ? worth("fighter", metal * 1.5) : worth("heavy_fighter", metal), dir = p ? 1 : -1, row = Math.ceil(ids.length / 3);
+      const team = ids.map((id, i) => { const u = s.spawn(id, p, 1024 + dir * (290 + Math.floor(i / row) * 24), 1024 + ((i % row) - (row - 1) / 2) * 22, 1); u.heading = (-dir * Math.PI) / 2; return u.id; });
+      s.issue(p, { c: "order", units: team, order: { t: "patrol", x: 1024 - dir * 260, z: 1024 } }); // back and forth until one side is gone
+    }
+    while (s.tick < 1800 && left(0) && left(1)) { s.step(); s.fx.length = 0; }
+    return left(hugins) && !left(1 - hugins);
+  };
+  for (const metal of [1980, 3300]) {
+    let won = 0;
+    for (let seed = 1; seed <= 10; seed++) for (const hugins of [0, 1] as const) won += +win(seed, metal, hugins);
+    expect([metal, won, won >= 18]).toEqual([metal, won, true]); // of 20
+  }
+}, 30_000);
+
 test("what drops bombs flies below what shoots, at both levels", () => {
   const s = duel(7), at = open(s), all = (["bomber", "heavy_bomber", "fighter", "heavy_fighter"] as const).map((id, i) => s.spawn(id, 0, at.x + i * 60, at.z, 1));
   for (let i = 0; i < 60; i++) s.step();

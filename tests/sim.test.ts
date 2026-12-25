@@ -1376,6 +1376,20 @@ describe("the script's upgrades", () => {
       expect([land, plans("bomber", 21, land), plans("bomber", 20, land), plans("fighter", 21, land), plans(null, 21, land)]).toEqual([land, true, false, false, false]);
   });
 
+  test("once it has seen a bomber, metal from a wreck counts towards the income for an air factory, before the land factory's upgrade and after it", () => {
+    const flies = (wreck: boolean, bomber: boolean, land: DefId) => {
+      const t = reclaiming("normal", 5, wreck ? "engineer" : null); // 17 that lasts, 29.5 with the wreck
+      for (let i = 0; i < 8; i++) t.s.spawn("solar", 0, t.b.x, t.b.z, 1);
+      for (const id of ["radar", "aa_tower", "aa_tower", "aa_tower", "aa_tower"] as const) t.s.spawn(id, 0, t.b.x, t.b.z, 1);
+      if (bomber) { const z = t.b.z + 600 * (t.b.z < WORLD / 2 ? 1 : -1); t.s.spawn("bomber", 1, t.b.x, z, 1); t.s.spawn("scout", 0, t.b.x, z, 1); t.s["updateFog"](); }
+      t.f.def = DEFS[land];
+      Object.assign(t.p, { metal: 300, energy: 900, incE: 500 });
+      t.ai.tick();
+      return t.s.units.some((u) => u.owner === 0 && u.orders.some((o) => o.t === "build" && o.def === "air_factory"));
+    };
+    for (const land of ["land_factory", "land_factory_2"] as const) expect([land, flies(false, true, land), flies(true, true, land), flies(true, false, land)]).toEqual([land, false, true, false]);
+  });
+
   test("three builders help with the air factory's upgrade too, and are free when it is done", () => {
     for (const spots of [0, 8]) { // with nothing else to do, and with metal spots to go to
       const t = crewed("normal", spots), g = t.s.spawn("air_factory", 0, t.b.x - 120, t.b.z, 1), most: number[] = [];
