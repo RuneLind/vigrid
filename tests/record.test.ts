@@ -249,6 +249,8 @@ function answers() {
   };
   return { ...d, c, b, n, say, one: (o: object) => say([o]).got[0], e: at("engineer", 20), e2: at("engineer", 40), t: at("tank", 60), t2: at("tank", 80), scout: at("scout", 100), foe: at("tank", 120, 1) };
 }
+/** The remark on items of the text that the game found nobody for, and the one on whom it picked itself. */
+const nobody = (...items: string[]) => `matched nobody: ${items.map((i) => `"${i}"`).join(", ")}`, picked = (...us: Unit[]) => `the game picked ${us.map((u) => `#${u.id}`).join(", ")}`;
 const full = (u: Unit) => { u.orders = Array.from({ length: MAX_ORDERS }, () => ({ t: "move" as const, x: 1, z: 1 })); };
 
 test("a command says which order in the answer it came from, whatever else is in there", () => {
@@ -276,9 +278,11 @@ describe("taken, in part, or refused", () => {
     expect(one({ do: "squad", who: both, what: "alpha" })).toEqual(["part", `not taken by ${n(e)}: not a fighting unit`]);
     expect(one({ do: "squad", who: `${n(t)},${n(scout)}`, what: "alpha", type: "tank" })).toEqual(["part", `not taken by ${n(scout)}: not a tank`]);
     expect(one({ do: "squad", who: `${n(t)},${n(t2)}`, what: "alpha", count: 1 })).toEqual(["part", `not taken by ${n(t2)}: only 1 taken`]);
-    expect(one({ do: "overcharge", who: `${n(b)},${n(t)}`, what: n(foe) })).toEqual(["part", `not taken by ${n(t)}: not the commander`]);
+    expect(one({ do: "overcharge", who: `${n(b)},${n(t)}`, what: n(foe) })).toEqual(["taken", picked(b)]);
     expect(one({ do: "focus", who: both, what: n(foe) })).toEqual(["part", `not taken by ${n(e)}: cannot do that`]);
-    for (const o of [{ do: "build", who: n(e), what: "solar", where: "home" }, { do: "assist", who: "builders", what: n(b) }, { do: "squad", who: "alpha", what: "beta" }, { do: "squad", what: "alpha", type: "tank", count: 1 }, { do: "overcharge", what: n(foe) }, { do: "overcharge", who: "commander", what: n(foe) }, { do: "focus", who: "army", what: n(foe) }, { do: "stop", who: `${n(e)} and ${n(t)}` }]) expect([o, one(o)]).toEqual([o, ["taken"]]);
+    for (const o of [{ do: "build", who: n(e), what: "solar", where: "home" }, { do: "assist", who: "builders", what: n(b) }, { do: "squad", who: "alpha", what: "beta" }, { do: "overcharge", who: "commander", what: n(foe) }, { do: "focus", who: "army", what: n(foe) }]) expect([o, one(o)]).toEqual([o, ["taken"]]);
+    expect(one({ do: "squad", what: "alpha", type: "tank", count: 1 })).toEqual(["taken", picked(t2)]); // the other is in a squad
+    expect(one({ do: "overcharge", what: n(foe) })).toEqual(["taken", picked(b)]);
   });
 
   test("a squad of a type that is not there, or of more than there are", () => {
@@ -323,8 +327,7 @@ describe("taken, in part, or refused", () => {
     expect(one({ do: "rally", who: `${n(f)},${n(t)}`, where: "home" })).toEqual(["part", `not taken by ${n(t)}: not your factory`]);
     expect(one({ do: "rally", who: "all", where: "home" })).toEqual(["taken"]);
     expect(one({ do: "stop", who: `${n(t)},${n(f)}` })).toEqual(["part", `not taken by ${n(f)}: cannot do that`]);
-    for (const who of [undefined, n(f), two, `land_factory ${n(f)}`, "land factory"]) expect([who, one({ ...make, who })]).toEqual([who, ["taken"]]);
-    expect(one({ ...make, who: "all" })).toEqual(["part", `not taken by ${n(f2)}: only 1 picked`]);
+    for (const [who, why] of [[undefined, picked(f)], [n(f)], [two], [`land_factory ${n(f)}`, nobody("land_factory")], ["land factory", `${nobody("land", "factory")}; ${picked(f)}`], ["all", `${nobody("all")}; ${picked(f)}`]]) expect([who, one({ ...make, who })]).toEqual([who, ["taken", ...(why ? [why] : [])]]);
     expect(one({ ...make, who: n(f), count: 60 })).toEqual(["part", `${n(f)} only 50 of 60`]);
     f.queue = [{ def: "tank", n: 95 }];
     expect(one({ ...make, who: two, count: 10 })).toEqual(["part", `${n(f)} only 4 of 10`]);
@@ -334,9 +337,9 @@ describe("taken, in part, or refused", () => {
     expect(one({ do: "cancel", what: "tank", who: two })).toEqual(["part", `not taken by ${n(f)}: has no tank on order`]);
     expect(one({ do: "cancel", what: "tank", who: n(f2), count: 5 })).toEqual(["part", `${n(f2)} only 1 of 5`]);
     const up = { do: "produce", what: "land_factory_2" };
-    expect(one({ ...up, who: "all" })).toEqual(["part", `not taken by ${n(f)}: only 1 picked`]);
-    expect(one({ ...up, who: "all", count: 60 })).toEqual(["part", `only 1 of 60; not taken by ${n(f2)}: has land_factory_2 on order already`]);
-    expect(one({ ...up, do: "cancel", who: "factories", count: 2 })).toEqual(["taken"]);
+    expect(one({ ...up, who: "all" })).toEqual(["taken", `${nobody("all")}; ${picked(f2)}`]);
+    expect(one({ ...up, who: "all", count: 60 })).toEqual(["part", `only 1 of 60; ${nobody("all")}; ${picked(f)}`]);
+    expect(one({ ...up, do: "cancel", who: "factories", count: 2 })).toEqual(["taken", `${nobody("factories")}; ${picked(f2, f)}`]);
     expect(one({ do: "produce", what: "land_factory_2", who: n(f), count: 3 })).toEqual(["taken"]);
     expect(one({ do: "cancel", what: "land_factory_2", who: two })).toEqual(["part", `not taken by ${n(f2)}: land_factory_2 is not on order there`]);
     expect(one({ do: "produce", what: "land_factory_2", who: n(f) })).toEqual(["taken"]);
@@ -350,39 +353,42 @@ describe("taken, in part, or refused", () => {
     expect(one({ ...up, do: "cancel", who: n(m) })).toEqual(["taken"]);
     expect(one({ ...up, who: "extractors" })).toEqual(["part", `not taken by ${n(a)}: has mex_2 on order already`]);
     expect(one({ ...up, do: "cancel", who: n(m) })).toEqual(["taken"]);
-    expect(one({ ...up, who: `${n(m)} mex with mex_2 on order, m99` })).toEqual(["part", "not taken by m99: no extractor of yours has that name"]);
+    expect(one({ ...up, who: `${n(m)} mex with mex_2 on order, M99` })).toEqual(["part", "not taken by M99: no extractor of yours has that name"]);
     expect(one({ ...up, do: "cancel", who: n(m) })).toEqual(["taken"]);
     expect(one({ ...up, do: "cancel", who: "all" })).toEqual(["taken"]);
   });
 });
 
 describe("whom the text in `who` names, and what the verdict makes of it", () => {
-  /** x: who can do it, "its": the word for its kind. Of side 0 there is also a squad alpha, a half-built land factory, an extractor at m1 and an air factory. */
-  const WHO: [string, (x: string, its: string, d: ReturnType<typeof field>) => string][] = [
-    ["its id", (x) => x], ["its kind and id", (x, its) => `${its} ${x}`], ["its kind", (_, its) => its], ["the and its kind", (_, its) => `the ${its}`], ["all of its kind", (_x, _i, d) => d.many],
-    ["a word", () => "gamma"], ["a word and its id", (x) => `gamma, ${x}`],
+  /**
+   * x: who can do it, "its": the word for its kind. Of side 0 there is also a squad alpha, a half-built land factory, an extractor
+   * at m1 and an air factory. Third in each row: the items the game finds nobody for, when it carries out the order all the same.
+   */
+  const WHO: [string, (x: string, its: string, d: ReturnType<typeof field>) => string, ((its: string[], kind: string) => string[])?][] = [
+    ["its id", (x) => x], ["its kind and id", (x, its) => `${its} ${x}`, (its) => its], ["its kind", (_, its) => its, (its) => its], ["the and its kind", (_, its) => `the ${its}`, (its) => ["the", ...its]], ["all of its kind", (_x, _i, d) => d.many, () => ["factories"]],
+    ["a word", () => "gamma", () => ["gamma"]], ["a word and its id", (x) => `gamma, ${x}`, () => ["gamma"]],
     ["a foreign id", (x, _, d) => `${x}, ${d.n(d.foe)}`], ["a dead id", (x, _, d) => `${x}, #${d.dead}`], ["a half-built one", (x, _, d) => `${x}, ${d.n(d.half)}`],
-    ["a squad", () => "alpha"], ["its id and a squad", (x) => `${x}, alpha`],
-    ["all", () => "all"], ["both, its kind and id", (x, its) => `both ${its} ${x}`], ["both", () => "both"],
-    ["its id at a sector", (x) => `${x} at M1`], ["its id at a spot", (x) => `${x} at m1`], ["a group and its id", (x) => `commander, ${x}`], ["its id and a spot", (x) => `${x}, m1`],
+    ["a squad", () => "alpha", (_, k) => (k === "overcharge" ? [] : ["alpha"])], ["its id and a squad", (x) => `${x}, alpha`, (_, k) => (k === "overcharge" ? [] : ["alpha"])],
+    ["all", () => "all", (_, k) => (k === "overcharge" ? [] : ["all"])], ["both, its kind and id", (x, its) => `both ${its} ${x}`, (its) => ["both", ...its]], ["both", () => "both", () => ["both"]],
+    ["its id at a sector", (x) => `${x} at M1`, () => ["at", "M1"]], ["its id at a spot", (x) => `${x} at m1`, () => ["at", "m1"]], ["a group and its id", (x) => `commander, ${x}`, () => ["commander"]], ["its id and a spot", (x) => `${x}, m1`, () => ["m1"]],
   ];
   /** t: taken, w: taken with a remark, p: part, r: refused */
   const SAYS: Record<string, string> = {
     //          i k,i k the all w w,i for dead half s i,s all both both at at g,i spot
-    build:      "t t r r t r w p p p r p r t r t t p p",
-    assist:     "t t r r t r w p p p r p r t r t t p p",
-    reclaim:    "t t r r t r w p p p r p r t r t t p p",
-    move:       "t t r r t r w p p p t t t t r t t p p",
-    attack:     "t t r r t r w p p p t t t t r t t p p",
-    patrol:     "t t r r t r w p p p t t t t r t t p p",
-    focus:      "t t r r t r w p p p t t t t r t t p p",
-    stop:       "t t r r t r w p p p t t t t r t t p p",
-    squad:      "t t r r t r w p p p t t t t r t t p p",
-    overcharge: "t t t t t w w p p p p p p t t t t t p",
-    produce:    "t t t t t w w p p p p p t t t t t p p",
-    cancel:     "t t t t t w w p p p p p t t t t t p p",
-    repeat:     "t t r r r r w p p p r p r t r t t p p",
-    rally:      "t t r r t r w p p p r p t t r t t p p",
+    build:      "t w r r t r w p p p r p r w r w w w w",
+    assist:     "t w r r t r w p p p r p r w r w w w w",
+    reclaim:    "t w r r t r w p p p r p r w r w w w w",
+    move:       "t w r r t r w p p p t t t w r w w w w",
+    attack:     "t w r r t r w p p p t t t w r w w w w",
+    patrol:     "t w r r t r w p p p t t t w r w w w w",
+    focus:      "t w r r t r w p p p t t t w r w w w w",
+    stop:       "t w r r t r w p p p t t t w r w w w w",
+    squad:      "t w r r t r w p p p t t t w r w w w w",
+    overcharge: "t w t w t w w w w w w w w w w w w w w",
+    produce:    "t w w w w w w p p p w w w w w w w w w",
+    cancel:     "t w w w w w w p p p w w w w w w w w w",
+    repeat:     "t w r r r r w p p p r p r w r w w w w",
+    rally:      "t w r r t r w p p p r p t w r w w w w",
   };
   const field = (kind: string) => {
     const d = answers(), { s, n, b, e, t, t2, foe } = d, m1 = s.map.spots.find((m) => m.id === "m1")!, f = put(d, "land_factory", 0, 1000, 1024), half = s.spawn("land_factory", 0, 1200, 1024, 0.4), gone = put(d, "tank", 0, 1100, 900);
@@ -402,56 +408,83 @@ describe("whom the text in `who` names, and what the verdict makes of it", () =>
   for (const [kind, says] of Object.entries(SAYS)) test(kind, () => {
     const got = WHO.map(([name, who]) => {
       const d = field(kind), text = who(d.n(d.x), d.its, d), [v, why] = d.one({ ...d.o, who: text });
-      return [name, v === "taken" ? (why ? "w" : "t") : v![0], v === "taken" && !why ? "" : `${text}: ${why}`];
+      return [name, v === "taken" ? (why ? "w" : "t") : v![0], v === "taken" && !why ? "" : `${text}: ${why}`, text, why, d.n(d.x)] as const;
     });
     if (process.env.TABLE) console.log(got.map(([a, v, w]) => `${kind} | ${a} | ${v} | ${w}`).join("\n"));
     const want = says.split(" ");
     expect(got.filter(([, v], i) => v !== want[i]).map(([a, v, w]) => `${a}: ${v}, not ${want[got.findIndex((g) => g[0] === a)]}. ${w}`)).toEqual([]);
-    for (const [name, v, w] of got) if (v === "w") expect([name, w]).toEqual([name, expect.stringMatching(/: did not understand "gamma"$/)]);
+    for (const [i, [name, v, , text, why, x]] of got.entries()) if (v === "w") {
+      const left = WHO[i]![2]?.(field(kind).its.split(" "), kind) ?? [], own = kind === "overcharge" ? !/alpha/.test(text) && text.includes(x) && !/#.*#/.test(text) : !["produce", "cancel"].includes(kind) || text.includes(x);
+      expect([name, why]).toEqual([name, [...(left.length ? [nobody(...left)] : []), ...(own ? [] : [`the game picked ${x}`])].join("; ")]);
+    }
   });
 
   test("words that a model puts around an id, a kind or a squad", () => {
-    const { n, one, b, e, e2, t, t2, c, f } = Object.assign(field("move")), what = "solar", where = "home", make = { do: "produce", what: "tank" };
-    for (const o of [
-      { do: "build", who: `engineers ${n(e)}`, what, where }, { do: "build", who: `both engineers: ${n(e)}, ${n(e2)}`, what, where }, { do: "move", who: `all: ${n(t)}, ${n(t2)} and ${n(e)}`, where },
-      { do: "move", who: `COMMANDER ${n(b)}`, where }, { do: "move", who: "the alpha squad", where }, { ...make, who: "a land factory" }, { ...make, who: "first factory" }, { ...make, who: `${n(f)} at C3` }, { ...make, who: `all of ${n(f)}` },
-    ]) expect([o, one(o)]).toEqual([o, ["taken"]]);
-    expect(one({ do: "build", who: `army and ${n(e)}`, what, where })[0]).toBe("part");
-    expect(one({ do: "move", who: "commander and alpha", where })).toEqual(["part", `not taken by ${n(b)}: did not get the order`]);
-    expect(one({ do: "move", who: `${n(t)};${n(t2)}, ${n(e)}`, where })).toEqual(["part", `not taken by ${n(t)}, ${n(t2)}: did not get the order`]);
-    expect(one({ ...make, who: "idle land factory" })).toEqual(["taken", 'did not understand "idle"']);
+    const { n, one, b, e, e2, t, t2, c, f, foe } = field("move"), what = "solar", where = "home", make = { do: "produce", what: "tank" };
+    for (const [o, why] of [
+      [{ do: "build", who: `both engineers: ${n(e)}, ${n(e2)}`, what, where }, nobody("both", "engineers:")], [{ do: "stop", who: `${n(e)} and ${n(t)} and ${n(t2)}` }, nobody("and")],
+      [{ do: "move", who: `COMMANDER ${n(b)}`, where }, nobody("COMMANDER")], [{ do: "move", who: "the alpha squad", where }, nobody("the", "squad")], [{ do: "move", who: "commander and alpha", where }, nobody("commander", "and")],
+      [{ do: "build", who: `army and ${n(e)}`, what, where }, nobody("army", "and")], [{ do: "move", who: `${n(t)};${n(t2)}, ${n(e)}`, where }, nobody(`${n(t)};${n(t2)}`)],
+      [{ ...make, who: "idle land factory" }, `${nobody("idle", "land", "factory")}; ${picked(f)}`], [{ ...make, who: `all of ${n(f)};` }, nobody("all", "of")], [{ do: "overcharge", who: `the ${n(b)}`, what: n(foe) }, nobody("the")],
+    ] as const) expect([o, one(o)]).toEqual([o, ["taken", why]]);
     c.squads.set("hit-and-run", new Set([t.id]));
     expect(one({ do: "move", who: "hit-and-run", where })).toEqual(["taken"]);
   });
 
+  test("a squad that is empty or gone, a squad with the name of a group, a range, punctuation and capital letters", () => {
+    const { n, one, say, t, t2, e, scout, foe, dead, c } = field("move"), move = { do: "move", where: "home" };
+    c.squads.set("empty", new Set()); c.squads.set("gone", new Set([dead])); c.squads.set("engineers", new Set([scout.id]));
+    for (const [who, ...left] of [
+      [`${n(t)}, Empty, GONE`, "Empty", "GONE"], [`Alpha, ${n(t)}`], ["ALPHA"], ["Army"], ["reserve"], [`army, ${n(t)}`, "army"], ["army, alpha", "army"], ["all of alpha", "all", "of"], [`engineers, ${n(t)}`],
+      [`${n(t)}, 9-12`, "9-12"], [`${n(t)} ${n(t2)}-${n(e)}`, `${n(t2)}-${n(e)}`], [`${n(t)} & (${n(t2)}) / M7`, "&", `(${n(t2)})`, "/", "M7"], [`gamma, ${n(t)}, gamma`, "gamma"],
+    ] as [string, ...string[]][]) expect([who, one({ ...move, who })]).toEqual([who, ["taken", ...(left.length ? [nobody(...left)] : [])]]);
+    expect(one({ ...move, who: "Empty" })).toEqual(["refused", 'nobody matches "Empty"']);
+    expect(one({ do: "build", what: "solar", where: "home", who: "engineers" })).toEqual(["taken"]); // the group, when it is the whole text
+    expect(one({ do: "build", what: "solar", where: "home", who: `engineers, ${n(e)}` })).toEqual(["part", `not taken by ${n(scout)}: not a builder`]); // else the squad
+    expect(one({ ...move, who: `Alpha, ${n(foe)}, nobody` })).toEqual(["part", `not taken by ${n(foe)}: no such unit on this side; ${nobody("nobody")}`]);
+    expect(say([{ do: "squad", who: "Alpha", what: "beta" }, { ...move, who: `Alpha, ${n(t)}` }, { ...move, who: "Alpha, Beta" }, { ...move, who: "Alpha" }]).got).toEqual([["taken"], ["taken", nobody("Alpha")], ["taken", nobody("Alpha")], ["refused", 'nobody matches "Alpha"']]);
+  });
+
+  test("whom the game picks when the text says nothing, or something else", () => {
+    const { n, one, b, t, t2, scout, f, foe } = field("move"), over = { do: "overcharge", what: n(foe) };
+    expect(one({ do: "rally", where: "home" })[1]).toMatch(new RegExp(`^${picked(f)}, #\\d+$`)); // the air factory is the other
+    expect(one({ do: "rally", who: "Factories", where: "home" })).toEqual(["taken"]);
+    expect(one({ do: "squad", what: "delta" })[1]).toBe(picked(t, scout)); // the reserve: the other tank is in a squad
+    expect(one({ do: "squad", what: "delta", who: n(t2) })).toEqual(["taken"]);
+    expect(one({ ...over, who: n(b) })).toEqual(["taken"]);
+    for (const who of [`${n(b)}, #997`, n(t), "army", ""]) expect([who, one({ ...over, who })]).toEqual([who, ["taken", picked(b)]]);
+    f.queue = [{ def: "tank", n: 99 }];
+    expect(one({ do: "produce", what: "tank", who: "Land Factory" })).toEqual(["refused", `not taken by ${n(f)}: has no room for more tank; ${nobody("Land", "Factory")}; ${picked(f)}`]);
+    expect(one({ do: "produce", what: "tank", who: "factories 997-998" })).toEqual(["refused", "refused by #997, #998: not your factory"]); // here the game reads two ids
+  });
+
   test("why somebody who was named did not do it", () => {
-    const { n, one, t, t2, e, foe, half, dead } = field("move"), move = { do: "move", where: "home" }, none = "no such unit on this side";
+    const { n, one, t, foe, half, dead } = field("move"), move = { do: "move", where: "home" }, none = "no such unit on this side";
     expect(one({ ...move, who: `${n(t)}, ${n(foe)}, #${dead}, #997, ${n(half)}` })).toEqual(["part", `not taken by ${n(foe)}, #${dead}, #997: ${none}; not taken by ${n(half)}: still being built`]);
-    expect(one({ ...move, who: `${n(t)}, m2` })).toEqual(["part", "not taken by m2: no extractor of this side there"]);
-    expect(one({ ...move, who: `${n(t)}, m99` })).toEqual(["part", "not taken by m99: no extractor of this side there"]);
-    expect(one({ ...move, who: `${n(t)}, ${n(t2)}/${n(e)}` })).toEqual(["part", `not taken by ${n(t2)}, ${n(e)}: did not get the order`]);
-    expect(one({ ...move, who: `${n(t)}, m1` })[1]).toMatch(/^not taken by #\d+: did not get the order$/);
+    for (const spot of ["m1", "m2", "m99"]) expect(one({ ...move, who: `${n(t)}, ${spot}` })).toEqual(["taken", nobody(spot)]); // only an upgrade reads spots
   });
 
   test("factories: two of a kind, and a kind that cannot make it", () => {
     const d = answers(), { n, one } = d, f = put(d, "land_factory", 0, 1000, 1024), make = { do: "produce", what: "tank" };
-    put(d, "air_factory", 0, 1100, 1024); const up = put(d, "land_factory_2", 0, 1200, 1024);
-    for (const who of ["air_factory", "land_factory_2"]) expect([who, one({ ...make, who })]).toEqual([who, ["taken", `did not understand "${who}"`]]);
-    expect(one({ ...make, who: "both land factories" })).toEqual(["part", `not taken by ${n(up)}: only 1 picked`]);
-    expect(one({ do: "produce", what: "land_factory_2", who: "a land factory" })).toEqual(["taken"]);
-    expect(one({ do: "cancel", what: "land_factory_2", who: "all" })).toEqual(["taken"]);
+    put(d, "air_factory", 0, 1100, 1024); put(d, "land_factory_2", 0, 1200, 1024);
+    for (const who of ["air_factory", "land_factory_2"]) expect([who, one({ ...make, who })]).toEqual([who, ["taken", `${nobody(who)}; ${picked(f)}`]]);
+    const kind = `${nobody("a", "land", "factory")}; ${picked(f)}`;
+    expect(one({ ...make, who: "both land factories" })).toEqual(["taken", `${nobody("both", "land", "factories")}; ${picked(f)}`]);
+    expect(one({ do: "produce", what: "land_factory_2", who: "a land factory" })).toEqual(["taken", kind]);
+    expect(one({ do: "cancel", what: "land_factory_2", who: "all" })).toEqual(["taken", `${nobody("all")}; ${picked(f)}`]);
     f.queue = [{ def: "tank", n: 1 }];
-    expect(one({ do: "cancel", what: "tank", who: "a land factory" })).toEqual(["taken"]);
-    expect(one({ do: "cancel", what: "tank", who: "a land factory" })).toEqual(["refused", `not taken by ${n(f)}: has no tank on order`]);
-    expect(one({ ...make, who: "extractors" })).toEqual(["taken", 'did not understand "extractors"']);
+    expect(one({ do: "cancel", what: "tank", who: "a land factory" })).toEqual(["taken", kind]);
+    expect(one({ do: "cancel", what: "tank", who: "a land factory" })).toEqual(["refused", `not taken by ${n(f)}: has no tank on order; ${kind}`]);
+    expect(one({ ...make, who: "extractors" })).toEqual(["taken", `${nobody("extractors")}; ${picked(f)}`]);
     expect(f.queue.some((q) => q.def === "land_factory_2")).toBe(false);
   });
 
-  test("a squad order picks from a squad, so only a name of which nobody was picked is left out", () => {
+  test("a squad order picks from a squad, so only an id can be left out", () => {
     const { n, one, t, t2, scout, c } = answers(), squad = { do: "squad", what: "delta" };
     const again = () => { c.squads.clear(); c.squads.set("alpha", new Set([t.id, t2.id])); c.squads.set("beta", new Set([scout.id])); };
     again(); expect(one({ ...squad, who: "alpha", count: 1 })).toEqual(["taken"]);
-    again(); expect(one({ ...squad, who: "alpha, beta", type: "tank" })).toEqual(["part", `not taken by ${n(scout)}: not a tank`]);
+    again(); expect(one({ ...squad, who: "alpha, beta", type: "tank" })).toEqual(["taken"]);
+    again(); expect(one({ ...squad, who: `alpha, ${n(scout)}`, type: "tank" })).toEqual(["part", `not taken by ${n(scout)}: not a tank`]);
     again(); expect(one({ ...squad, who: `alpha, ${n(t2)}`, count: 1 })).toEqual(["part", `not taken by ${n(t2)}: only 1 taken`]);
   });
 
