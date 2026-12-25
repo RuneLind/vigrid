@@ -1,9 +1,9 @@
 import * as THREE from "three";
-import { CELL, DEFS, TICK, WORLD, wasOnce, type DefId, type UnitDef } from "../sim/defs.ts";
+import { CELL, DEFS, LAUNCH, TICK, WORLD, wasOnce, type DefId, type UnitDef } from "../sim/defs.ts";
 import { Nav } from "../sim/nav.ts";
 import { angleDiff, type Order, type Sim, type Unit, type Wreck } from "../sim/sim.ts";
 import { Bands } from "./bands.ts";
-import { StrategicCamera, FOV } from "./camera.ts";
+import { StrategicCamera, FOV, smoothstep } from "./camera.ts";
 import { Cover } from "./cover.ts";
 import { Beams, Particles, Shade } from "./fx.ts";
 import { showFight } from "./fight.ts";
@@ -14,7 +14,7 @@ import { ICON_BLIP, ICON_SPOT, ICON_WRECK, Sprites, iconIndex, iconSize } from "
 import type { Level } from "./kit.ts";
 import type { Part } from "./legs.ts";
 import { WRECKED, unitMaterial } from "./material.ts";
-import { model, seam, shape, solid, type PartName } from "./models.ts";
+import { berth, model, seam, shape, solid, type PartName } from "./models.ts";
 import { KINDS, growth } from "./plants.ts";
 import { Routes, type Plan } from "./routes.ts";
 import { building, explored, inSight, lookers, partInSight } from "./sight.ts";
@@ -36,6 +36,8 @@ const SEEN = [170, 400, 560], CAST = [0, 150, 400], WALLS = 740;
 const BUDGET = 1e6;
 /** How many seconds a turret flies that a blast has thrown off. */
 const TOSS = 1.15;
+/** How far in front of the middle of a factory stands what it makes, and for how many seconds an aircraft is drawn on its way from there to where the game has it. */
+const BAY = 6, LEAVE = 1;
 const UP = new THREE.Vector3(0, 1, 0), ONE = new THREE.Vector3(1, 1, 1);
 
 /** What the player interface wants drawn on top of the world this frame. */
@@ -295,7 +297,8 @@ export class Scene3D {
     for (const u of sim.units) {
       if (u.dead) continue;
       const seen = ov.viewer < 0 || sim.sees(ov.viewer, u);
-      const x = lerp(u.px, u.x, alpha), z = lerp(u.pz, u.z, alpha), y = lerp(u.py, u.y, alpha);
+      const x = lerp(u.px, u.x, alpha), out = u.left ? smoothstep(0, 1, ((sim.tick + alpha - u.left.tick) * TICK) / LEAVE) : 1;
+      const z = lerp(u.pz, u.z, alpha) + BAY * (1 - out), y = lerp(u.py, u.y, alpha) - (out < 1 ? (LAUNCH - berth(u.def.id)) * (1 - out) : 0);
       if (!inView(x, z)) continue;
       const col = teamColor[u.owner]!;
       if (!seen) {
@@ -304,7 +307,7 @@ export class Scene3D {
       }
       if (u.def.cls === "building") this.terrain.wear(u.id, u.x, u.z, u.def.size * CELL / 2);
       const sel = ov.selected.has(u.id);
-      if (near) this.drawUnit(u, x, y, z, alpha, col);
+      if (near) this.drawUnit(u, x, y, z, alpha, col, out);
       if (strat > 0.02) this.icons.put(x, y + u.def.height * 0.5, z, col, iconIndex(u.def.id), iconSize(u.def.id), strat, sel ? 1 : 0);
       if (sel || ov.hover === u.id) {
         if (strat < 0.7) this.rings.put(x, y, z, u.def.radius * (u.def.cls === "building" ? 1.25 : 1.35) + 1, sel ? (u.owner === ov.viewer || ov.viewer < 0 ? HP[2]! : HP[0]!) : GREY);
@@ -364,8 +367,9 @@ export class Scene3D {
     return 0;
   }
 
-  private drawUnit(u: Unit, x: number, y: number, z: number, alpha: number, col: THREE.Color): void {
-    const h = lerpA(u.pheading, u.heading, alpha), o = this.o, sim = this.sim, d = u.def, md0 = model(d.id), { legs } = md0;
+  /** @param out how far an aircraft has come from the deck it was made on, from 0 to 1. There it faced the ramp */
+  private drawUnit(u: Unit, x: number, y: number, z: number, alpha: number, col: THREE.Color, out: number): void {
+    const h = lerpA(u.pheading, u.heading, alpha) - (u.left ? u.left.way * (1 - out) : 0), o = this.o, sim = this.sim, d = u.def, md0 = model(d.id), { legs } = md0;
     o.scale.setScalar(1); o.position.set(x, y, z);
     this.tool = null;
     if (legs) {
@@ -373,7 +377,7 @@ export class Scene3D {
       o.rotation.set(s.tip * 0.07, h, 0, "YXZ"); o.position.set(x + Math.cos(h) * s.side, y + s.up, z - Math.sin(h) * s.side);
     } else if (d.cls === "ground" && this.cam.dist < 700) {
       o.quaternion.copy(this.lie(x, z, d.radius, h));
-    } else if (d.cls === "air") o.rotation.set(0, h, -Math.max(-0.7, Math.min(0.7, lerpA(0, u.heading - u.pheading, 1) * 3.2)), "YXZ");
+    } else if (d.cls === "air") o.rotation.set(0, h, -Math.max(-0.7, Math.min(0.7, lerpA(0, u.heading - u.pheading, 1) * 3.2)) * out, "YXZ");
     else o.rotation.set(0, d.cls === "building" ? 0 : h, 0);
     o.updateMatrix();
     const flash = Math.max(0, 1 - (sim.tick + alpha - u.lastHit) / 1.6), p = u.progress >= 1 ? 1 : u.progress, up = u.making && DEFS[u.making.def].from ? u.making.progress : 0;
@@ -391,11 +395,11 @@ export class Scene3D {
       if (tool && u.job) this.tool = this.tip.set(...tool).applyMatrix4(this.m2);
     }
     if (u.making && d.cls === "building") {
-      const md = DEFS[u.making.def], pr = Math.min(0.999, u.making.progress);
+      const md = DEFS[u.making.def], pr = Math.min(0.999, u.making.progress), floor = berth(md.id);
       // what an upgrade adds rises on the factory itself. Anything else stands on its floor
       if (md.from) this.part(md.id, "extra")!.put(o.matrix, col, pr, flash, 0, solid(md.id, "extra", pr), y);
-      else { o.position.set(x, y + 5, z + 6); o.rotation.set(0, 0, 0); o.updateMatrix(); this.part(md.id, "body")!.put(o.matrix, col, pr, 0, 0, solid(md.id, "body", pr)); }
-      if (model(md.id).legs) this.drawLegs(null, md, o.matrix, alpha, y + 5, col, pr, 0);
+      else { o.position.set(x, y + floor, z + BAY); o.rotation.set(0, 0, 0); o.updateMatrix(); this.part(md.id, "body")!.put(o.matrix, col, pr, 0, 0, solid(md.id, "body", pr)); }
+      if (model(md.id).legs) this.drawLegs(null, md, o.matrix, alpha, y + floor, col, pr, 0);
       const mt = this.part(md.id, "turret");
       if (mt) { this.m2.makeTranslation(0, model(md.id).ty ?? 0, 0).premultiply(o.matrix); mt.put(this.m2, col, pr, 0, 0, solid(md.id, "turret", pr)); }
       if (building(this.sim, u) && this.cam.dist < 700) for (const s of [-1, 1]) {

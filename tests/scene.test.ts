@@ -122,6 +122,44 @@ test("an aircraft on the deck of an air factory is clear of the hangar, the hous
   expect([tried.length, [...new Set(hit)]]).toEqual([6, []]);
 });
 
+test("an aircraft stands on the deck of its air factory while it is made", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("air_factory", b.x + 90, b.z)!, f = sim.spawn("air_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), put: [DefId, Matrix4][] = [];
+  cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part: (id: DefId, name: string) => (name === "turret" ? null : { put: (m: Matrix4) => { if (id !== "commander") put.push([id, m.clone()]); } }) }), over: [string, string][] = [];
+  for (const level of ["air_factory", "air_factory_2"] as const) {
+    f.def = DEFS[level];
+    const deck = Math.max(...pieces(model(level).body).map((c) => c.box).filter((c) => c.max.y < 6 && c.min.x < 15 && c.max.x > -15 && c.min.z < 20 && c.max.z > -10).map((c) => c.max.y)); // with what is painted on it
+    expect([deck > 4, deck < 4.5]).toEqual([true, true]);
+    for (const id of f.def.build!.options) {
+      if (DEFS[id].from) continue;
+      put.length = 0; f.making = { def: id, progress: 0.5 }; draw(scene, -1);
+      const low = Math.min(...pieces(model(id).body).flatMap((c) => c.at).map((p) => p.applyMatrix4(put[1]![1]).y)) - put[0]![1].elements[13]! - deck;
+      over.push([`${level}: ${id}`, low < 0 ? `${low.toFixed(2)}, in the deck` : low > 0.5 ? `${low.toFixed(2)}, in the air` : "on the deck"]);
+    }
+  }
+  expect(over).toEqual([["air_factory", "fighter"], ["air_factory", "bomber"], ...["fighter", "bomber", "heavy_fighter", "heavy_bomber"].map((id) => ["air_factory_2", id])].map(([l, id]) => [`${l}: ${id}`, "on the deck"]));
+  // what a land factory makes stands where it always has
+  f.def = DEFS.land_factory; put.length = 0; f.making = { def: "raider", progress: 0.5 }; draw(scene, -1);
+  expect(new Vector3().setFromMatrixPosition(put[1]![1]).sub(new Vector3().setFromMatrixPosition(put[0]![1])).toArray().map((v) => +v.toFixed(3))).toEqual([0, 5, 6]);
+});
+
+test.each(["fighter", "bomber", "heavy_fighter", "heavy_bomber"] as const)("a %s takes off from where it stood, without a jump, and is soon where the game has it", (id) => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("air_factory_2", b.x + 90, b.z)!, f = sim.spawn("air_factory_2", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
+  cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200); f.rally = { x: f.x + 20, z: f.z - 400 }; // so it has to turn round
+  let seen: Matrix4 | null = null;
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part: (d: DefId, name: string) => (name === "turret" ? null : { put: (m: Matrix4) => { if (d === id) seen = m.clone(); } }) });
+  const look = (alpha: number) => { scene.render(alpha, 0.02, { viewer: -1, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, plans: false, next: [] }); return { p: new Vector3().setFromMatrixPosition(seen!), q: new Quaternion().setFromRotationMatrix(seen!) }; };
+  f.making = { def: id, progress: 0.999 }; let last = look(1), far = 0, turn = 0; const nose = (l: typeof last) => new Vector3(0, 0, 1).applyQuaternion(l.q);
+  f.making.progress = 1; sim.step(); const u = sim.units.find((v) => v.def.id === id)!, off = look(0); expect([off.p.distanceTo(last.p) < 0.01, off.q.angleTo(last.q) < 0.01]).toEqual([true, true]);
+  for (let i = 0; i < 15; i++) {
+    for (const alpha of [0, 0.2, 0.4, 0.6, 0.8]) { const now = look(alpha); far = Math.max(far, now.p.distanceTo(last.p)); turn = Math.max(turn, nose(now).angleTo(nose(last))); last = now; }
+    sim.step();
+  }
+  // a fiftieth of a second between two looks. The fastest flies 3.2 in that time
+  expect([far < 4 ? "smooth" : `jumps ${far.toFixed(1)}`, turn < 0.2 ? "smooth" : `turns ${turn.toFixed(2)} at once`]).toEqual(["smooth", "smooth"]);
+  const { p } = look(1); expect([p.x - u.x, p.y - u.y, p.z - u.z].map((v) => Math.abs(v) < 0.001)).toEqual([true, true, true]);
+});
+
 test("an extractor goes on pumping while its upgrade rises around it, and what is added stands clear of the drill", () => {
   const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = [...sim.map.spots].sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))[0]!, f = sim.spawn("mex", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
   cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
