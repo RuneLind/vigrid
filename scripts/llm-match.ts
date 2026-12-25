@@ -28,7 +28,7 @@ if (!provider) throw new Error("no LLM available");
 
 const sim = new Sim(seed, sides.map((s) => ({ name: s, incomeMul: isModel(s) ? 1 : levelIncome(s as Level) })));
 const rec = new Recorder(sim, { version: version(), seed, wait: false, players: sides.map((s) => (isModel(s) ? { name: s, who: "model", incomeMul: 1, model: s, effort, gap: gap / 10, style: "" } : { name: s, who: "script", incomeMul: levelIncome(s as Level), level: s })) });
-const disk = new ToFolder(rec, Folder.make(seed, sides));
+const disk = new ToFolder(rec, Folder.make(seed, sides), (why) => console.log(`cannot save the recording: ${why}. The match goes on, and I keep trying`));
 const stats = sides.map(() => ({ turns: 0, ms: 0, fails: 0, orders: 0, rejected: 0, out: 0, cost: 0 }));
 const script = sides.map((s, i) => (isModel(s) ? null : new SkirmishAI(sim, i, s as Level)));
 const llm = sides.map((s, i) => {
@@ -38,7 +38,11 @@ const llm = sides.map((s, i) => {
   return { c, session: provider.open({ model: s, effort, system }), readyAt: 0, next: 0, apply: null as (() => void) | null };
 });
 
-while (!sim.over && sim.tick < limit) {
+/** The match stops here. All there is of it is saved. */
+const stop = () => { for (const l of llm) l?.session.close(); rec.close(); disk.save(); };
+for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) process.on(signal, () => { stop(); console.log(disk.verdict()); process.exit(code); });
+
+try { while (!sim.over && sim.tick < limit) {
   await Promise.all(llm.map(async (l, i) => {
     if (!l || sim.tick < l.readyAt) return;
     if (l.apply) { l.apply(); l.apply = null; return; } // the next report must show what these orders did
@@ -48,25 +52,24 @@ while (!sim.over && sim.tick < limit) {
     rec.report(i, turn, report);
     try {
       const r = await l.session.turn(report);
-      rec.answer(i, turn, r);
       st.turns++; st.ms += r.ms; st.out += r.outTokens; st.cost += r.costUsd ?? 0;
       const answered = sim.tick + Math.round(r.ms / 100);
+      rec.answer(i, turn, r, answered);
       l.next = Math.max(answered, sim.tick + gap);
       l.readyAt = answered;
       l.apply = () => { const ok = l.c.execute(r.reply, r.unread); rec.orders(i, turn, l.c.outcomes, r.unread); if (verbose && l.c.failed.length) console.log(`    REJECTED ${l.c.failed.join(" | ")}`); st.orders += r.reply.orders.length; st.rejected += r.reply.orders.length - ok.length; if (verbose) console.log(`${(sim.time / 60).toFixed(1)}m ${sides[i]} ${r.ms}ms | ${r.reply.plan}\n    ${ok.join(" | ")}${r.reply.say ? `\n    says: ${r.reply.say}` : ""}`); };
-    } catch (e) { st.fails++; rec.failed(i, turn, String(e), (e as { turn?: Partial<TurnInfo> }).turn); l.c.fail(String(e)); l.readyAt = sim.tick + 30; if (verbose || st.fails < 4) console.log("turn failed:", String(e).slice(0, 200)); if (st.fails > 12) throw e; }
+    } catch (e) { st.fails++; l.c.fail(String(e)); l.readyAt = sim.tick + 30; rec.failed(i, turn, String(e), (e as { turn?: Partial<TurnInfo> }).turn, st.fails > 12 ? sim.tick : l.readyAt); if (verbose || st.fails < 4) console.log("turn failed:", String(e).slice(0, 200)); if (st.fails > 12) throw e; }
   }));
   for (const s of script) s?.tick();
   sim.step();
   rec.note();
   sim.fx.length = 0;
-  if (sim.tick % 50 === 0) disk.save();
+  if (sim.tick % 50 === 0) { disk.save(); await Bun.sleep(0); } // the pause lets Ctrl-C in when no model plays
   if (sim.tick % 1200 === 0) console.log(`${sim.tick / 600} min  ` + sim.players.map((p) => `${p.name}: +${p.incM.toFixed(0)}M +${p.incE.toFixed(0)}E ${p.count} units, killed ${p.stats.killed}, lost ${p.stats.lost}`).join("  |  "));
-}
-for (const l of llm) l?.session.close();
-rec.end(sim.over ? "over" : "limit");
-disk.save();
+} } catch (e) { stop(); console.log(disk.verdict()); throw e; }
+rec.end("limit");
+stop();
 console.log(sim.over ? `WINNER ${sides[sim.over.winner] ?? "nobody"} after ${(sim.time / 60).toFixed(1)} min` : `no winner after ${(sim.time / 60).toFixed(1)} min`);
 stats.forEach((s, i) => { if (llm[i]) console.log(`${sides[i]}: ${s.turns} turns, ${(s.ms / Math.max(1, s.turns) / 1000).toFixed(1)} s each, ${Math.round(s.out / Math.max(1, s.turns))} tokens out, ${s.orders} orders (${s.rejected} rejected), ${s.fails} failed turns, $${s.cost.toFixed(2)}`); });
-console.log(`recorded in ${disk.folder.path}`);
+console.log(disk.verdict());
 process.exit(0);

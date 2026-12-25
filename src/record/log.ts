@@ -1,8 +1,10 @@
 /**
  * log.jsonl: what happened in a match, one JSON object per line, in the order it happened. The first line is the
- * match itself, and `end` tells who won. After `end` come only answers that a model was still thinking about.
+ * match itself, and `end` tells who won. After `end` come only answers that a model was still thinking about, and their
+ * tick can be later than the match got to.
  *
  * `tick` is a tenth of a second of the match. What is ordered at a tick is ordered after that step and before the next.
+ * An answer has the tick when it came: a tick per 100 ms after its report, but for pauses and other speeds in the browser.
  */
 import type { DefId } from "../sim/defs.ts";
 import type { Command, From, Player } from "../sim/sim.ts";

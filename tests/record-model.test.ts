@@ -122,6 +122,25 @@ describe("a model's side of the log", () => {
     expect(rec.done).toBe(true);
   });
 
+  test("answers known ahead of their tick are written in the order they come, also those the match never gets to", () => {
+    const info: TurnInfo = { text: "x", ms: 1, inTokens: 1, outTokens: 1, costUsd: 0 };
+    for (const ended of [false, true]) {
+      const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: [] }), step = () => { sim.step(); rec.note(); };
+      const mine = (): unknown[][] => read(rec).flatMap((l) => (["answer", "failed", "unused", "end"].includes(l.e) ? [[l.tick, l.e, (l as { side?: number }).side]] : []));
+      rec.report(0, 1, "r"); rec.report(1, 1, "r");
+      rec.failed(0, 1, "no", {}, 3); rec.answer(1, 1, info, 2);
+      step(); expect(mine()).toEqual([]);
+      step(); step(); expect(mine()).toEqual([[2, "answer", 1], [3, "failed", 0]]);
+      rec.orders(1, 1, [], []);
+      rec.report(0, 2, "r"); rec.report(1, 2, "r"); rec.answer(1, 2, info, 9);
+      if (ended) { rec.end("limit"); expect(mine().slice(2)).toEqual([[3, "end", undefined], [9, "answer", 1], [9, "unused", 1]]); expect(rec.done).toBe(false); }
+      rec.close();
+      const none = [3, "failed", 0], late = [[9, "answer", 1], [9, "unused", 1]];
+      expect(mine().slice(2)).toEqual([[3, "end", undefined], ...(ended ? [...late, none] : [none, ...late])]);
+      expect(rec.done).toBe(true);
+    }
+  });
+
   test("a session that the server had closed, and what is said to a model", async () => {
     const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: [] });
     let n = 0;

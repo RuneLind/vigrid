@@ -35,6 +35,8 @@ export class Recorder {
   /** the report each model is thinking about, and the answer it has given that is not carried out yet, by side */
   private asked = new Map<number, number>();
   private open = new Map<number, number>();
+  /** what models have answered before the match has come to the tick it takes effect at, in order of tick */
+  private due: { tick: number; write: () => void }[] = [];
   private decided = false;
   private view: { selected: Set<number>; x: number; z: number; dist: number; viewer: number; paused: boolean; speed: number; at: number } | undefined;
 
@@ -51,7 +53,14 @@ export class Recorder {
   /** Nothing more will come: the match has ended and no model is still thinking. */
   get done(): boolean { return this.ended && !this.asked.size; }
   private get ms(): number { return Math.round(this.clock() - this.from); }
-  private write(l: Entry): void { this.log.add(this.text.encode(`${JSON.stringify({ tick: this.sim.tick, ...l })}\n`)); }
+  private write(l: Entry, tick = this.sim.tick): void { this.log.add(this.text.encode(`${JSON.stringify({ tick, ...l })}\n`)); }
+  /** Writes a line or more when the match comes to `tick`. After the end it comes no further, so then at once. */
+  private when(tick: number, write: () => void): void {
+    this.due.push({ tick, write });
+    this.due.sort((a, b) => a.tick - b.tick);
+    this.arrive();
+  }
+  private arrive(): void { while (this.due.length && (this.ended || this.due[0]!.tick <= this.sim.tick)) this.due.shift()!.write(); }
 
   // -------------------------------------------------------------------- match
 
@@ -85,10 +94,11 @@ export class Recorder {
       metalWanted: r1(p.useM), energyWanted: r1(p.useE), eff: r3(p.eff), fromWrecks: r1(p.wreckM), stats: this.stats(p.id),
     })) });
     if (sim.over && !this.decided) { this.decided = true; this.write({ e: "over", winner: sim.over.winner }); }
+    this.arrive();
   }
   private stats(side: number) { const { built, lost, killed, metalMade, metalKilled } = this.sim.players[side]!.stats; return { built, lost, killed, metalMade: r1(metalMade), metalKilled: r1(metalKilled) }; }
 
-  /** The match is over, or somebody left it. What a model is still thinking about can be added yet. */
+  /** The match is over, or somebody left it. What a model is still thinking about can be added yet. A match with a winner is "over", whatever `how` says: whoever leaves then only skips the last screen. */
   end(how: Extract<Line, { e: "end" }>["how"]): void {
     const { sim } = this;
     if (this.ended) return;
@@ -96,15 +106,18 @@ export class Recorder {
     if (sim.tick % EVERY) this.pen.sample();
     for (const [side, turn] of this.open) this.write({ e: "unused", side, turn, why: "the match ended first" });
     this.open.clear();
-    this.write({ e: "end", ms: this.ms, how, ...(sim.over && { winner: sim.over.winner }), stats: sim.players.map((p) => this.stats(p.id)) });
+    this.write({ e: "end", ms: this.ms, how: sim.over ? "over" : how, ...(sim.over && { winner: sim.over.winner }), stats: sim.players.map((p) => this.stats(p.id)) });
     this.ended = true;
     sim.watch = null;
+    this.arrive();
   }
   /** Nobody waits for the models any more. */
   close(): void {
-    this.end("left");
-    for (const [side, turn] of this.asked) this.write({ e: "failed", side, turn, why: "the match was closed before it answered" });
+    const { tick } = this.sim;
+    this.due.unshift(...[...this.asked].map(([side, turn]) => ({ tick, write: () => this.write({ e: "failed", side, turn, why: "the match was closed before it answered" }) })));
     this.asked.clear();
+    this.end("left");
+    this.arrive(); // when it had ended before
   }
 
   // ------------------------------------------------------------------- models
@@ -112,20 +125,25 @@ export class Recorder {
   /** What a model starts with. It is the same for the whole match, also in a new conversation. */
   brief(side: number, text: string): void { if (!this.briefed.has(side)) { this.briefed.add(side); this.write({ e: "brief", side, text }); } }
   report(side: number, turn: number, text: string): void { this.asked.set(side, turn); this.write({ e: "report", side, turn, text }); }
-  conversation(side: number, turn: number, why: string): void { this.write({ e: "conversation", side, turn, why }); }
-  answer(side: number, turn: number, { text, ms, inTokens, outTokens, costUsd, fresh }: TurnInfo): void {
+  conversation(side: number, turn: number, why: string, tick?: number): void { this.write({ e: "conversation", side, turn, why }, tick); }
+  /** @param tick when it came, if the match has yet to get there: the script lets the match stand still while a model thinks, and counts the time afterwards */
+  answer(side: number, turn: number, { text, ms, inTokens, outTokens, costUsd, fresh }: TurnInfo, tick = this.sim.tick): void {
     if (this.asked.get(side) !== turn) return; // closed
     this.asked.delete(side);
-    if (fresh) this.conversation(side, turn, fresh);
-    this.write({ e: "answer", side, turn, text, ms, inTokens, outTokens, costUsd });
-    if (this.ended) this.write({ e: "unused", side, turn, why: "the match ended first" }); else this.open.set(side, turn);
+    this.when(tick, () => {
+      if (fresh) this.conversation(side, turn, fresh, tick);
+      this.write({ e: "answer", side, turn, text, ms, inTokens, outTokens, costUsd }, tick);
+      if (this.ended) this.write({ e: "unused", side, turn, why: "the match ended first" }, tick); else this.open.set(side, turn);
+    });
   }
-  /** @param turn none when it did not even get a report */
-  failed(side: number, turn: number | undefined, why: string, { fresh, ...info }: Partial<TurnInfo> = {}): void {
+  /** @param turn none when it did not even get a report. tick: as for an answer */
+  failed(side: number, turn: number | undefined, why: string, { fresh, ...info }: Partial<TurnInfo> = {}, tick = this.sim.tick): void {
     if (turn === undefined ? this.ended : this.asked.get(side) !== turn) return;
     this.asked.delete(side);
-    if (fresh && turn !== undefined) this.conversation(side, turn, fresh);
-    this.write({ e: "failed", side, turn, why, ...info });
+    this.when(tick, () => {
+      if (fresh && turn !== undefined) this.conversation(side, turn, fresh, tick);
+      this.write({ e: "failed", side, turn, why, ...info }, tick);
+    });
   }
   /** An answer has been carried out. `unread`: the orders in it that could not be read, the same as `execute` got. */
   orders(side: number, turn: number, outcomes: Outcome[], unread: Unread[]): void {

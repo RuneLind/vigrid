@@ -80,6 +80,16 @@ describe("a recorded match", () => {
     expect(read(rec).at(-1)).toMatchObject({ e: "end", how: "left" });
     expect(read(rec).at(-1)).not.toHaveProperty("winner");
   });
+
+  test("one that is left after it was decided is over, also when nobody won", () => {
+    for (const [dead, winner] of [[[1], 0], [[0, 1], -1]] as const) {
+      const { s, rec, step } = duel();
+      step(3);
+      for (const p of dead) s["hurt"](s.commander(p)!, 1e9, 1 - p);
+      step(3); rec.close();
+      expect(read(rec).at(-1)).toMatchObject({ e: "end", how: "over", winner });
+    }
+  });
 });
 
 describe("what is lost", () => {

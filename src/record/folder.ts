@@ -1,7 +1,8 @@
 /** Recordings on disk: a folder for each match. For the server and the scripts, not for the page. */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
+import type { Trail } from "./bytes.ts";
 import type { Recorder } from "./recorder.ts";
 
 export const RECORDINGS = process.env.RECORDINGS || join(import.meta.dir, "../../recordings");
@@ -53,18 +54,55 @@ export class Folder {
   }
 
   add(part: 0 | 1, b: Uint8Array): void { if (b.length) { appendFileSync(join(this.path, PARTS[part]), b); this.size[part] += b.length; } }
+  /** Brings a part up to `all` there is of it. A file that is gone is written anew from the start, and half a piece from a full disk is written over. */
+  keep(part: 0 | 1, all: Trail): void {
+    const f = join(this.path, PARTS[part]);
+    if (!existsSync(f)) this.size[part] = 0;
+    mkdirSync(this.path, { recursive: true });
+    const fd = openSync(f, existsSync(f) ? "r+" : "w"); // not to append: that would begin a deleted file in the middle
+    try {
+      this.size[part] = Math.min(this.size[part], fstatSync(fd).size);
+      ftruncateSync(fd, this.size[part]);
+      const b = all.from(this.size[part]);
+      for (let i = 0, n; i < b.length; i += n, this.size[part] += n) if (!(n = writeSync(fd, b, i, b.length - i, this.size[part]))) throw new Error("the disk takes no more");
+    } finally { closeSync(fd); }
+  }
   /** The match has ended: both parts are gzipped. Until then they can be read as they are. */
   finish(): void {
-    for (const p of PARTS) { const f = join(this.path, p); if (existsSync(f)) { writeFileSync(`${f}.gz`, gzipSync(readFileSync(f))); rmSync(f); } }
+    for (const p of PARTS) {
+      const f = join(this.path, p), half = `${f}.gz.part`;
+      if (!existsSync(f)) continue;
+      try { writeFileSync(half, gzipSync(readFileSync(f))); renameSync(half, `${f}.gz`); } catch (e) { rmSync(half, { force: true }); throw e; } // a .gz is always a whole one
+      rmSync(f);
+    }
     this.done = true;
   }
 }
 
-/** Keeps a recording in a folder. Call `save` now and then, and once more when the match has ended. */
+/**
+ * Keeps a recording in a folder. Call `save` now and then, and once more when the match has ended. It never throws, as
+ * no match may stop for its recording: `trouble` is told of the first failure, and each save tries all that is missing.
+ */
 export class ToFolder {
-  constructor(private rec: Recorder, readonly folder: Folder) {}
+  /** why the last save failed */
+  private why = "";
+  private told = false;
+  constructor(private rec: Recorder, readonly folder: Folder, private trouble: (why: string) => void = () => {}) {}
+
   save(): void {
-    ([this.rec.log, this.rec.drawing] as const).forEach((t, i) => this.folder.add(i as 0 | 1, t.from(this.folder.size[i as 0 | 1])));
-    if (this.rec.done) this.folder.finish();
+    const { rec, folder } = this;
+    if (folder.done) return;
+    this.why = "";
+    const go = (f: () => void) => { try { f(); } catch (e) { this.why ||= e instanceof Error ? e.message : String(e); } };
+    [rec.log, rec.drawing].forEach((t, i) => go(() => folder.keep(i as 0 | 1, t))); // one can fail and the other not
+    if (rec.done && !this.why) go(() => folder.finish());
+    if (this.why && !this.told) { this.told = true; this.trouble(this.why); }
+  }
+  /** After the last save: where the recording is, and whether it is whole. */
+  verdict(): string {
+    const { rec, folder: { path, size, done } } = this;
+    if (done) return `recorded in ${path}`;
+    if (rec.done && size[0] === rec.log.size && size[1] === rec.drawing.size) return `recorded in ${path}, but not gzipped: ${this.why}`;
+    return `THE RECORDING IS NOT WHOLE. ${existsSync(path) ? `What there is of it is in ${path}` : "Nothing of it is on the disk"}: ${this.why}`;
   }
 }
