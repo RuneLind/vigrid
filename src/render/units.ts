@@ -398,6 +398,51 @@ export const units: Partial<Record<DefId, Plan>> = {
     },
   },
 
+  engineer_2: {
+    ty: 6.6,
+    body: (k) => {
+      k.track = [5.6, 3];
+      k.both((b, s) => {
+        belt(b, 5.6, 3, [[-6.7, 2.4, 1.15], [6.5, 2.5, 1.05], [4.9, 1.29, 0.95], [-4.9, 1.29, 0.95]]);
+        for (let i = 0; i < 5; i++) wheel(b, 5.6, 1.29, -4.8 + i * 2.4, 0.95, 2.4); sprocket(b, 5.6, 2.4, -6.7, 1.15, 2.4); wheel(b, 5.6, 2.5, 6.5, 1.05, 2.3);
+        b.box(3.3, 0.38, 14.2, 5.65, 4.15, -0.2, OCHRE).box(3.3, 0.34, 1.9, 5.65, 3.7, 7.6, OCHRE, { rx: 0.5, lod: 1 }); danger(b, 0.3, 1, 13, 7.25, 3.65, -0.2);
+        // on the guards: legs that keep it still when it lifts, and what it brings along
+        b.box(2.5, 1.3, 5.4, 5.7, 4.95, -3.7, WHITE, { ...TEAM, bevel: 0.18 }).box(0.3, 0.7, 4.4, 7, 4.95, -3.7, IRON, { ...M, skin: GRILLE });
+        b.at(7.5, 4.6, 1.3, (c) => { c.box(0.8, 3.2, 1.2, 0, -0.9, 0, DARK, { bevel: 0.14, lod: 1 }).box(1.5, 0.4, 2, 0.1, -2.5, 0, IRON, { ...S, skin: TREAD }); }, { rz: 0.12 });
+        if (s > 0) crate(b, 2.1, 1.4, 2.4, 5.6, 4.3, 3.4, OLIVE, 0.06); else for (const z of [2.7, 4.3]) drum(b, 5.6, 4.3, z, 0.72, 1.9, RUST);
+        lamp(b, 3.7, 5.2, 7.2, 0.45); bolts(b, [[7, 4.4, 5.4], [7, 4.4, 6.4], [7, 4.4, 0]], 0.16);
+        // the blade in front, with a wing on each side
+        b.box(0.8, 0.9, 4.4, 3.4, 2.5, 8.4, DARK, { ...M, rx: 0.12 }); piston(b, [2.2, 4.1, 6.8], [2.2, 2.5, 9.9], 0.34);
+        b.box(0.5, 3.6, 2.6, 7.3, 2, 10.9, OCHRE, { ry: 0.45, bevel: 0.14 }); for (const x of [1.4, 4.2]) b.box(0.32, 3.3, 0.7, x, 2.4, 9.8, DARK, S);
+        // the furnace on its back, with a chimney on each side
+        b.lathe([[0, 0], [0.8, 0], [0.8, 1.2], [0.6, 1.5], [0.6, 3.4], [0.82, 3.6], [0.82, 4.2], [0.56, 4.2], [0.5, 3], [0, 3]], 2.5, 5.6, -7, RUST, { skin: PLAIN, lod: 1, rx: -0.16 }).ring(0.7, 0.1, 2.5, 7.4, -7.3, STEEL, { ...SP, rx: -0.16 });
+        b.box(1.5, 0.75, 0.3, 1.1, 4.5, -8.2, "#ff8a3c", { skin: PLAIN, lod: 1, glow: 1.3, bevel: 0.06 }); for (let i = 0; i < 3; i++) b.box(0.12, 0.85, 0.2, 0.6 + i * 0.5, 4.5, -8.35, IRON, SP);
+        b.pipe([[3, 4.6, -5], [3.7, 5.4, -4.4], [3.4, 5.5, -1.6], [2.7, 4.9, -0.8]], 0.24, IRON, { lod: 1 });
+      });
+      k.lathe([[3.2, -7], [3.6, -7], [3.6, 7], [3.2, 7], [3.2, -7]], 0, 2.35, 13.4, OCHRE, { rz: Math.PI / 2, arc: [Math.PI - 0.7, Math.PI + 0.72], lod: 0, seg: 28 });
+      danger(k, 14, 0.9, 0.42, 0, 0.62, 10.8, { rx: -0.7 }); k.box(14, 0.44, 0.6, 0, 4.4, 10.6, OCHRE, { ...M, rx: 0.66 });
+      k.box(7.8, 2, 14, 0, 3, -0.4, IRON).prism([[-7.6, 4], [6.9, 4], [7.3, 4.8], [6.7, 5.4], [-7.4, 5.5]], 7.4, 0, 0, 0, OCHRE, { bevel: 0.2 }).box(6, 2.4, 3.4, 0, 6, -6.2, DARK, { taper: 0.84, bevel: 0.2 }); vent(k, 3, 2.2, 0, 7.25, -6.2);
+      // the cab, low in front of the arms
+      k.prism([[3, 5.3], [7, 5.3], [6.5, 6.7], [5.2, 8.1], [3, 8.2]], 5, 0, 0, 0, OCHRE, { lean: [-0.08, 0], bevel: 0.18 }).box(4.4, 0.36, 2.2, 0, 8.32, 4, WHITE, { ...TEAM, bevel: 0.12 });
+      pane(k, 3.7, 1.6, 0, 7.45, 5.97, { rx: -0.7 }); k.both((b) => pane(b, 1.5, 1.3, 2.3, 6.8, 4.2, { ry: Math.PI / 2 }));
+      k.both((b) => b.lathe([[0, 0], [0.42, 0], [0.42, 0.26], [0.34, 0.66], [0, 0.76]], 1.7, 8.45, 3.4, AMBER, { ...SP, glow: 1.5 }));
+    },
+    turret: (k) => {
+      k.lathe([[0, -1.3], [3.1, -1.3], [3.1, -0.7], [2.6, -0.4], [2.6, 0.3], [0, 0.3]], 0, 0, -1.4, DARK, { skin: PLAIN });
+      k.box(5.4, 1.5, 3.4, 0, 0.9, -1.8, OCHRE, { bevel: 0.2, taper: [0.94, 0.9] }).box(5.8, 1.9, 1.3, 0, 1.3, -3.9, IRON, { bevel: 0.24 }).box(4.4, 0.8, 0.24, 0, 1.4, -4.62, WHITE, { ...TEAM, lod: 1, bevel: 0.06 });
+      // two arms, one on each side of the cab, that meet in front of it
+      k.both((b) => {
+        b.axle(1, 1.5, 2.7, 1.4, -0.9, IRON, { skin: PLAIN, lod: 1 }).box(0.8, 1.7, 6.6, 2.7, 3.3, 1.5, OCHRE, { rx: -0.66, taper: [1, 0.86], bevel: 0.14 }).box(0.24, 0.9, 3.6, 3.2, 3.2, 1.4, WHITE, { ...TEAM, rx: -0.66, bevel: 0.06 });
+        b.axle(0.95, 1.4, 2.7, 5.3, 4.1, IRON, { skin: PLAIN, lod: 1 }).axle(0.5, 1.9, 2.7, 5.3, 4.1, STEEL, SP); piston(b, [2.7, 0.7, 0.9], [2.7, 4.2, 3.9], 0.36);
+        b.box(0.7, 1.35, 6.4, 1.95, 4.75, 6.9, OCHRE, { rx: 0.19, ry: -0.22, taper: 0.82, bevel: 0.12 }); piston(b, [2.4, 6.1, 4.3], [1.5, 5, 8.8], 0.26);
+        b.cable([2.2, 2.2, -1.6], [2.2, 6.2, 3.8], -0.9, 0.17).cable([2.2, 6.2, 3.8], [1, 5.1, 9], -0.4, 0.17);
+      });
+      k.axle(0.85, 4.8, 0, 5.3, 4.1, IRON, { skin: PLAIN }).box(3, 1.7, 1.6, 0, 4.15, 9.4, DARK, { bevel: 0.2 }).box(2.4, 0.34, 1.3, 0, 5.1, 9.3, WHITE, { ...TEAM, bevel: 0.08 });
+      emitter(k, 0, 4.1, 12, 1.35);
+      aerial(k, 2.2, 1.9, -3, 5);
+    },
+  },
+
   jotun: {
     ty: 32,
     body: (k) => {

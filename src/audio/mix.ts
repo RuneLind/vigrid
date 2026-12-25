@@ -1,4 +1,4 @@
-import { DEFS, type WeaponKind } from "../sim/defs.ts";
+import { DEFS, isEngineer, type WeaponKind } from "../sim/defs.ts";
 import type { Fx, News, Sim } from "../sim/sim.ts";
 import { building, inSight } from "../render/sight.ts";
 
@@ -106,7 +106,7 @@ export function alertFor(n: Pick<News, "kind" | "def">): SoundId | null {
   if (n.kind === "built") return d.size >= BIG ? "built" : null;
   if (n.kind !== "attacked" && n.kind !== "lost") return null;
   if (d.id === "commander") return null; // see underFire; losing him ends the match, which has its own sound
-  return d.cls === "building" || d.id === "engineer" ? "warning" : null;
+  return d.cls === "building" || isEngineer(d) ? "warning" : null;
 }
 /** Has the player's commander been hit since that tick? The match news tells only when an attack begins. */
 export const underFire = (sim: Sim, me: number, tick: number): boolean => (sim.commander(me)?.lastHit ?? -1) > tick;
