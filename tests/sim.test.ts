@@ -1302,6 +1302,20 @@ describe("the script's upgrades", () => {
     expect([foe("tank", 380), foe("tank", 420), foe("scout", 380)]).toEqual([false, true, true]);
   });
 
+  test("a land factory and the air factory never start their upgrades in the same look", () => {
+    const starts = (set: (t: ReturnType<typeof airbase>) => void = () => {}) => {
+      const t = airbase(), at = t.s.findPlacement("land_factory", t.b.x, t.b.z - 120)!, h = t.s.spawn("land_factory", 0, at.x, at.z, 1);
+      for (let i = 0; i < 7; i++) t.put("tank", 0, i * 15 - 50);
+      t.p.incM = 60; set(t);
+      const air = t.flies(); return [h.queue[0]?.def ?? null, air];
+    };
+    expect<(DefId | null)[]>(starts()).toEqual(["land_factory_2", "bomber"]);
+    // where the land factory makes something else first, the air factory need not wait, and the land factory waits for no one
+    expect<(DefId | null)[]>(starts((t) => { t.s.units.find((u) => u.def.id === "engineer")!.dead = true; })).toEqual(["engineer", "air_factory_2"]);
+    expect<(DefId | null)[]>(starts((t) => { t.enemy("fighter"); t.enemy("fighter"); })).toEqual(["flak", "air_factory_2"]);
+    expect<(DefId | null)[]>(starts((t) => { t.g.making = { def: "air_factory_2", progress: 0.5 }; })).toEqual(["land_factory_2", null]);
+  });
+
   test("short of energy it makes no aircraft, unless it has seen enemy ones", () => {
     const makes = (energy: number, foe?: DefId) => { const t = airbase(); t.p.energy = energy; if (foe) { t.enemy(foe); t.enemy(foe); } return t.flies(); };
     expect<(DefId | null)[]>([makes(390), makes(410), makes(390, "bomber")]).toEqual([null, "bomber", "fighter"]);

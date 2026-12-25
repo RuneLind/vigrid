@@ -193,7 +193,7 @@ export class SkirmishAI {
     return land.find((u) => u.def.id === "land_factory" && !u.making && !u.queue.length);
   }
 
-  /** The air factory is upgraded after a land factory and never beside one, with nobody near, and out of what is in store: paid for out of the income alone it costs the army too much. */
+  /** The air factory is upgraded after a land factory and never starts beside one, with nobody near, and out of what is in store: paid for out of the income alone it costs the army too much. */
   private lift(ready: Unit[], foes: Unit[]): Unit | undefined {
     const p = this.sim.players[this.me]!;
     if (lasting(p) <= AIR.income || p.metal < p.capM * AIR.metal || ready.some((u) => onOrder(u, "land_factory_2") || onOrder(u, "air_factory_2"))) return;
@@ -215,8 +215,11 @@ export class SkirmishAI {
 
   private produce(ready: Unit[], n: (id: DefId) => number, foes: Unit[]): void {
     const { sim, me } = this, p = sim.players[me]!;
-    const next = this.upgrade(ready, foes), lift = this.lift(ready, foes);
     const airThreat = foes.filter((f) => f.def.cls === "air").length, planes = foes.filter((f) => f.def.cls === "air" && sim.sees(me, f)).length;
+    const eng = Math.min(LEVELS[this.level].engineers, 4 + Math.floor(n("mex") / 3)), few = n("engineer") < Math.min(eng, 4), short = (air: number) => air > 1 && n("flak") < air;
+    // a factory is busy with its upgrade for a long time, so what cannot wait comes first: a few builders, and Skjolds against the aircraft in sight
+    const next = this.upgrade(ready, foes), first: DefId = few ? "engineer" : short(planes) ? "flak" : "land_factory_2";
+    const lift = next && first === "land_factory_2" ? undefined : this.lift(ready, foes); // not in the same look either
     for (const f of ready) {
       if (f.def.cls !== "building" || !f.def.build || f.queue.length || f.making) continue;
       const make = (def: DefId, count = 1) => sim.issue(me, { c: "produce", factory: f.id, def, count });
@@ -231,9 +234,7 @@ export class SkirmishAI {
         if (this.rng.next() < AIR.spare) { make(fighter); continue; }
         make(heavy && n("heavy_bomber") < RAID.size && this.rng.next() < 0.5 ? "heavy_bomber" : "bomber"); continue;
       }
-      const eng = Math.min(LEVELS[this.level].engineers, 4 + Math.floor(n("mex") / 3)), few = n("engineer") < Math.min(eng, 4), short = (air: number) => air > 1 && n("flak") < air;
-      // a factory is busy with its upgrade for a long time, so what cannot wait comes first: a few builders, and Skjolds against the aircraft in sight
-      if (f === next) { make(few ? "engineer" : short(planes) ? "flak" : "land_factory_2"); continue; }
+      if (f === next) { make(first); continue; }
       if (few || (n("engineer") < eng && this.rng.next() < 0.5)) { make("engineer"); continue; }
       if (n("scout") < 1 && this.rng.next() < 0.5) { make("scout"); continue; }
       if (short(airThreat)) { make("flak"); continue; }
