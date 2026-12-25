@@ -115,6 +115,18 @@ describe("a recording on disk", () => {
     expect(disk.verdict()).toBe(`recorded in ${disk.folder.path}`);
   });
 
+  test("one part cannot be saved and the other can: a whole log with a cut drawing is not called whole, nor the other way round", () => {
+    for (const [bad, good, size] of [["drawing.bin", "log.jsonl", "log"], ["log.jsonl", "drawing.bin", "drawing"]] as const) {
+      const { dir, rec, disk, step } = start(), at = (p: string) => join(disk.folder.path, p);
+      step(5); disk.save(); step(7);
+      rmSync(at(bad)); mkdirSync(at(bad)); rec.close(); disk.save(); // nothing can be written there
+      expect(statSync(at(good)).size).toBe(rec[size].size);
+      expect(disk.verdict()).toStartWith(`THE RECORDING IS NOT WHOLE. What there is of it is in ${disk.folder.path}`);
+      rmSync(at(bad), { recursive: true }); disk.save();
+      whole(dir);
+    }
+  });
+
   test("one that was all written and then lost is not called whole", () => {
     const { dir, rec, disk, step } = start();
     step(12); mkdirSync(join(disk.folder.path, "log.jsonl.gz")); rec.close(); disk.save();

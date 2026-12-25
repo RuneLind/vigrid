@@ -20,7 +20,7 @@ export interface Contestant {
 /** All there is to know of a type, as it was when the match was played: a log from before a field was added does not have it. */
 export type TypeInfo = UnitDef;
 export interface MatchInfo {
-  /** the commit of the code that played it, with `-dirty` when that had been changed, or "unknown" */ version: string;
+  /** the commit of the code that played it, with `-dirty` when a file of it had been changed or was not in git, or "unknown". Packages are not looked at */ version: string;
   seed: number; /** does the match stand still while a model thinks? */ wait: boolean;
   players: Contestant[];
 }

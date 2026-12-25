@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -9,6 +9,7 @@ import { Trail } from "../src/record/bytes.ts";
 import { Folder, ToFolder } from "../src/record/folder.ts";
 import type { Recorder } from "../src/record/recorder.ts";
 import { Sender } from "../src/record/sender.ts";
+import { Shelf } from "../src/record/shelf.ts";
 
 const under = mkdtempSync(join(tmpdir(), "vigrid-test-")), real = globalThis.fetch;
 afterAll(() => rmSync(under, { recursive: true }));
@@ -47,7 +48,7 @@ describe("the server", () => {
   const q = (key: string, log: unknown, drawing: unknown, length: unknown, last = "", { seed = 7 as unknown, players = ["A", "B"] } = {}) => new URLSearchParams([...Object.entries({ key, seed, log, drawing, length, last }).map(([k, v]) => [k, String(v)]), ...players.map((p) => ["player", p])]);
 
   test("no name can lead out of its folder", () => {
-    const dir = place(), to = new Recordings(dir), start = (n: number, players: string[]) => expect(to.add(q(String(n).repeat(32), 0, 0, 0, "", { players }), bytes("")).status).toBe(200);
+    const dir = place(), to = new Recordings(dir), start = (n: number, players: string[]) => expect(to.add(q(String(n).repeat(32), 0, 0, 1, "", { players }), bytes("x")).status).toBe(200);
     start(1, ["../../../etc/passwd", "/tmp/x\0y"]); start(2, ["..", ""]); start(3, ["a".repeat(100), "æ/å\\"]); start(4, ["..", ""]);
     const made = readdirSync(dir).map((f) => f.replace(/^[\d-]+_[\d-]+_/, "")).sort();
     expect(made).toEqual(["map7_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa_vs_nobody", "map7_etc-passwd_vs_tmp-x-y", "map7_nobody_vs_nobody", "map7_nobody_vs_nobody_2"].sort());
@@ -68,6 +69,34 @@ describe("the server", () => {
     for (let i = 0; i < 2; i++) expect(await add(5, 3, 0, "", "1")).toEqual([200, { has: [5, 3], done: true }]);
     expect(await add(5, 3, 1, "f")).toEqual([200, { has: [5, 3], done: true }]); // it has ended
     expect([kept(dir, "log.jsonl"), kept(dir, "drawing.bin"), readdirSync(dir).length]).toEqual(["abcde", "XYZ", 1]);
+  });
+
+  test("a last request with nothing in it makes no folder, and finishes a match that is known", async () => {
+    const dir = place(), to = new Recordings(dir), empty = (key: string, at: number) => to.add(q(key, at, 0, 0, "1"), bytes("")), r = empty(A, 0);
+    expect([r.status, await r.json(), existsSync(dir)]).toEqual([409, { has: [0, 0], done: false }, false]);
+    for (const [key, at] of [[A, 3], [B, 0]] as const) { // the page of B never got its answer
+      to.add(q(key, 0, 0, 3), bytes("abc"));
+      expect(await empty(key, at).json()).toEqual({ has: [3, 0], done: true });
+    }
+    expect(readdirSync(dir).map((f) => readdirSync(join(dir, f)).sort())).toEqual(Array(2).fill([".key", "drawing.bin.gz", "log.jsonl.gz"]));
+  });
+
+  test("a folder without a key does not hide the ones before it", () => {
+    const dir = place(), made = Folder.make(7, ["a", "b"], dir, new Date(2026, 0, 1), A);
+    Folder.make(7, ["a", "b"], dir, new Date(2026, 0, 2)); // from the script
+    writeFileSync(join(dir, "2026-notes.txt"), "");
+    expect(Folder.find(A, dir)?.path).toBe(made.path);
+    expect(Folder.find(B, dir)).toBeUndefined();
+  });
+
+  test("a folder that was deleted is made again by the next request that begins at the start", async () => {
+    const dir = place(), to = new Recordings(dir);
+    to.add(q(A, 0, 0, 3), bytes("abc")); rmSync(only(dir), { recursive: true });
+    expect(await to.add(q(A, 3, 0, 1), bytes("d")).json()).toEqual({ has: [0, 0], done: false });
+    expect(existsSync(dir) && readdirSync(dir)).toEqual([]);
+    to.add(q(A, 0, 0, 3), bytes("abc")); rmSync(only(dir), { recursive: true });
+    expect(await to.add(q(A, 0, 0, 4), bytes("abcd")).json()).toEqual({ has: [4, 0], done: false });
+    expect(existsSync(join(only(dir), ".key"))).toBe(true);
   });
 
   test("two matches never get into each other's folder", () => {
@@ -115,6 +144,25 @@ describe("the page", () => {
     r.done = true; await s.flush(); await s.flush();
     expect([s.state, settled]).toEqual(["kept", 1]);
     expect([kept(dir, "log.jsonl") === `${long}end`, kept(dir, "drawing.bin")]).toEqual([true, "123456"]);
+  });
+
+  test("says that a piece is the last one only when it is, also with more than one waiting when the match ends", async () => {
+    const dir = place(), to = new Recordings(dir), { r, rec, add } = growing(), last: boolean[] = [], long = "x".repeat(1_500_000);
+    globalThis.fetch = (async (url: string, init: RequestInit) => { last.push(url.includes("last=1")); return serve(to, url, init); }) as unknown as typeof fetch;
+    add(long, long); r.done = true;
+    const s = new Sender(rec, { seed: 7, players: ["A", "B"] });
+    await settle(); await s.flush();
+    expect([s.state, last]).toEqual(["kept", [false, false, true]]);
+    expect([kept(dir, "log.jsonl") === long, kept(dir, "drawing.bin") === long]).toEqual([true, true]);
+  });
+
+  test("gives up on a server that has more than there is", async () => {
+    const dir = place(), to = new Recordings(dir), { r, rec, add } = growing();
+    globalThis.fetch = (async (url: string, init: RequestInit) => serve(to, url, init)) as unknown as typeof fetch;
+    add("one ", "ab"); const s = new Sender(rec, { seed: 7, players: ["A", "B"] });
+    await settle(); appendFileSync(join(only(dir), "log.jsonl"), "somebody wrote this");
+    add("two ", "cd"); await s.flush(); r.done = true; await s.flush();
+    expect(s.state).toBe("refused"); // or it would wait for good
   });
 
   test("gives up on a server that refuses at once, and in the end on one that is gone or gets no further", async () => {
@@ -209,6 +257,29 @@ describe("whatever goes wrong, the server ends up with all of it, once", () => {
     expect(whole(w)).toEqual(["kept", 1, "one two ", "abcd"]);
   });
 
+  const PARTS = ["log.jsonl", "drawing.bin"], cut = (f: string) => truncateSync(f, 1);
+  for (const [what, spoil, parts] of [["the log is deleted", rmSync, [0]], ["the drawing is deleted", rmSync, [1]], ["both files are deleted", rmSync, [0, 1]], ["the log is cut", cut, [0]], ["the drawing is cut", cut, [1]]] as const) for (const when of ["in the match", "before the last piece", "when all is sent"]) test(`${what} ${when}, and the server runs on`, async () => {
+    const w = await pair(), hit = () => { for (const p of parts) (spoil as (f: string) => void)(join(only(w.dir), PARTS[p]!)); };
+    w.add("one ", "ab"); await w.s.flush(); w.add("two ", "cd"); await w.s.flush();
+    if (when === "in the match") { hit(); w.add("three ", "ef"); await w.s.flush(); }
+    if (when !== "when all is sent") w.add("four ", "gh");
+    if (when !== "in the match") hit();
+    w.r.done = true;
+    for (let i = 0; i < 3; i++) await w.s.flush();
+    expect(whole(w)).toEqual(["kept", 1, when === "in the match" ? "one two three four " : when === "when all is sent" ? "one two " : "one two four ", when === "in the match" ? "abcdefgh" : when === "when all is sent" ? "abcd" : "abcdgh"]);
+  });
+
+  test("one part is gone after the other was gzipped", async () => {
+    for (const p of [0, 1] as const) for (const anew of [false, true]) {
+      const w = await pair(), long = "x".repeat(1_500_000), [log, drawing] = p ? ["one ", long] : [long, "ab"];
+      w.add(log, drawing); await w.s.flush();
+      writeFileSync(join(only(w.dir), `${PARTS[1 - p]}.gz`), gzipSync("old")); for (const f of PARTS) rmSync(join(only(w.dir), f));
+      if (anew) w.anew();
+      w.r.done = true; for (let i = 0; i < 4; i++) await w.s.flush();
+      expect(whole(w)).toEqual(["kept", 1, log, drawing]);
+    }
+  });
+
   test("a match that had to make room for others goes on", async () => {
     const w = await pair();
     w.add("one ", "ab"); await w.s.flush(); w.to["open"].clear();
@@ -258,6 +329,43 @@ describe("whatever goes wrong, the server ends up with all of it, once", () => {
     const s = new Sender(rec, { seed: 7, players: ["A", "B"] });
     s.leave(); await settle();
     expect(whole({ dir, s }).slice(1)).toEqual([1, "one ", "ab"]);
+  });
+});
+
+test("a page that closes leaves no empty folder of an older match that the server never heard of", async () => {
+  const dir = place(), to = new Recordings(dir), shelf = new Shelf(() => {}), a = growing(), b = growing(), late: number[] = [];
+  let down = true;
+  globalThis.fetch = (async (url: string, init: RequestInit) => { if (down) throw new Error("nobody there"); if (init.keepalive) late.push((init.body as Uint8Array).length); return serve(to, url, init); }) as unknown as typeof fetch;
+  a.add("one ", "ab"); shelf.begin(a.rec, { seed: 1, players: ["A", "B"] }, true); a.r.done = true; shelf.ended(); await settle();
+  b.add("two ", "d".repeat(100_000)); shelf.begin(b.rec, { seed: 2, players: ["A", "B"] }, true); await settle();
+  down = false; shelf.leave(); await settle();
+  expect(late).toEqual([60_000, 0]);
+  expect(readdirSync(dir).map((f) => f.replace(/^.*_map/, "map"))).toEqual(["map2_a_vs_b"]);
+});
+
+describe("a folder is finished", () => {
+  const start = () => { const f = Folder.make(7, ["a", "b"], place()); f.add(0, bytes("log")); f.add(1, bytes("drawing")); return f; };
+
+  test("only when both parts are there, and as long as they were", () => {
+    for (const p of ["log.jsonl", "drawing.bin"]) for (const spoil of [rmSync, (f: string) => truncateSync(f, 2)]) {
+      const f = start();
+      spoil(join(f.path, p));
+      expect(() => f.finish()).toThrow();
+      expect([f.done, existsSync(join(f.path, `${p}.gz`))]).toEqual([false, false]);
+    }
+  });
+
+  test("and one that stops while it gzips leaves no .gz that looks whole", () => {
+    const dir = place(), key = "a".repeat(32), f = Folder.make(7, ["a", "b"], dir, new Date(), key), noise = crypto.getRandomValues(new Uint8Array(60_000));
+    f.add(0, noise); f.add(1, bytes("drawing"));
+    // a process that may write no file longer than 8 KB
+    const code = `import { Folder } from ${JSON.stringify(join(import.meta.dir, "../src/record/folder.ts"))}; Folder.find("${key}", ${JSON.stringify(dir)}).finish();`;
+    const p = Bun.spawnSync(["sh", "-c", 'ulimit -f 16; exec "$0" -e "$1"', process.execPath, code], { stdout: "pipe", stderr: "pipe" });
+    expect(p.success).toBe(false);
+    expect(readdirSync(f.path)).toContain("log.jsonl");
+    expect(readdirSync(f.path)).not.toContain("log.jsonl.gz");
+    Folder.find(key, dir)!.finish();
+    expect(new Uint8Array(gunzipSync(readFileSync(join(f.path, "log.jsonl.gz"))))).toEqual(noise);
   });
 });
 

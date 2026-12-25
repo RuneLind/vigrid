@@ -91,6 +91,22 @@ test("the public page's build has the version, also in a shallow clone", () => {
   expect(built()).toBe(`${head}-dirty`);
 }, 60_000);
 
+test("a file that git does not know, in what the game is made from, is a change", () => {
+  const { dir, head } = repo("unknown-file"), ask = () => sh(dir, "bun", "-e", 'console.log((await import("./server/version.ts")).version())');
+  const add = (f: string) => { mkdirSync(join(dir, f, ".."), { recursive: true }); writeFileSync(join(dir, f), ""); };
+  for (const f of ["note.txt", "recordings/a/log.jsonl", "dist/index.html", "docs/a.md", "tests/a.test.ts", "src/.DS_Store", "src/sim/.DS_Store", "server/.a.ts.swp", "src/a.ts~", "src/Thumbs.db", "src/.idea/a.xml"]) add(f);
+  expect(ask()).toBe(head);
+  for (const f of ["src/new.ts", "src/new/a.glsl", "src/ignored.log", "server/new.ts", "scripts/new.ts", "bun.lock", "tsconfig.json", "bunfig.toml"]) {
+    add(f); expect([f, ask()]).toEqual([f, `${head}-dirty`]);
+    rmSync(join(dir, f)); expect([f, ask()]).toEqual([f, head]);
+  }
+  // the commit imports a file that was never added, so it cannot even be built
+  add("src/audio/extra.ts"); appendFileSync(join(dir, "src/audio/audio.ts"), '\nimport "./extra.ts";\n');
+  const broken = commit(dir);
+  sh(dir, "bun", "run", "build");
+  expect(baked(readFileSync(join(dir, "dist", readdirSync(join(dir, "dist")).find((f) => f.endsWith(".js"))!), "utf8"))).toBe(`${broken}-dirty`);
+}, 60_000);
+
 test("a game that is not in git does not take the version of a repository around it", () => {
   const outer = join(under, "outer"), dir = copy("outer/game"), ask = () => sh(dir, "bun", "-e", 'console.log((await import("./server/version.ts")).version())');
   expect(ask()).toBe("unknown");

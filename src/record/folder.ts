@@ -24,12 +24,13 @@ export class Folder {
   /** Goes on with what is in a folder. */
   private constructor(readonly path: string) {
     const [raw, zipped] = ["", ".gz"].map((e) => PARTS.map((p) => existsSync(join(path, p + e)))) as [boolean[], boolean[]];
+    // a part goes away only when it is gzipped, so whoever was here before was about to finish, unless the other part is gone: then all is written anew
+    const ending = raw.some((r) => !r) && raw.every((r, i) => r || zipped[i]);
     PARTS.forEach((p, i) => {
       if (raw[i]) this.size[i] = statSync(join(path, p)).size;
-      else if (zipped[i]) this.size[i] = readFileSync(join(path, `${p}.gz`)).readUInt32LE(statSync(join(path, `${p}.gz`)).size - 4); // gzip ends with the length of what is in it
+      else if (ending) this.size[i] = readFileSync(join(path, `${p}.gz`)).readUInt32LE(statSync(join(path, `${p}.gz`)).size - 4); // gzip ends with the length of what is in it
     });
-    // a part goes away only when it is gzipped, so whoever was here before was about to finish
-    if (raw.some((r, i) => !r && zipped[i])) this.finish();
+    if (ending) this.finish();
   }
   /** A new one. Its name is made here, and of a name from outside only letters, digits, dots and dashes are left. */
   static make(seed: number, players: string[], under = RECORDINGS, now = new Date(), key = ""): Folder {
@@ -46,14 +47,15 @@ export class Folder {
       } catch (e) { rmSync(path, { recursive: true }); throw e; } // or a full disk gets an empty folder for each try
     }
   }
-  /** The one that was made for this key. */
-  static find(key: string, under = RECORDINGS): Folder | undefined {
-    const names = existsSync(under) ? readdirSync(under).sort().reverse().slice(0, LOOK) : [];
-    const name = names.find((n) => { try { return readFileSync(join(under, n, KEY), "utf8") === key; } catch { return false; } });
-    return name === undefined ? undefined : new Folder(join(under, name));
+  /** The one that was made for this key, as it is on the disk now. @param last where it was the last time */
+  static find(key: string, under = RECORDINGS, last?: string): Folder | undefined {
+    const is = (path: string) => { try { return readFileSync(join(path, KEY), "utf8") === key; } catch { return false; } };
+    const path = last && is(last) ? last : existsSync(under) ? readdirSync(under).sort().reverse().slice(0, LOOK).map((n) => join(under, n)).find(is) : undefined;
+    return path === undefined ? undefined : new Folder(path);
   }
 
-  add(part: 0 | 1, b: Uint8Array): void { if (b.length) { appendFileSync(join(this.path, PARTS[part]), b); this.size[part] += b.length; } }
+  /** Also with nothing to add there is a file afterwards. */
+  add(part: 0 | 1, b: Uint8Array): void { appendFileSync(join(this.path, PARTS[part]), b); this.size[part] += b.length; }
   /** Brings a part up to `all` there is of it. A file that is gone is written anew from the start, and half a piece from a full disk is written over. */
   keep(part: 0 | 1, all: Trail): void {
     const f = join(this.path, PARTS[part]);
@@ -67,12 +69,14 @@ export class Folder {
       for (let i = 0, n; i < b.length; i += n, this.size[part] += n) if (!(n = writeSync(fd, b, i, b.length - i, this.size[part]))) throw new Error("the disk takes no more");
     } finally { closeSync(fd); }
   }
-  /** The match has ended: both parts are gzipped. Until then they can be read as they are. */
+  /** The match has ended: both parts are gzipped. Until then they can be read as they are. Throws when one is not all there. */
   finish(): void {
-    for (const p of PARTS) {
+    for (const [i, p] of PARTS.entries()) {
       const f = join(this.path, p), half = `${f}.gz.part`;
-      if (!existsSync(f)) continue;
-      try { writeFileSync(half, gzipSync(readFileSync(f))); renameSync(half, `${f}.gz`); } catch (e) { rmSync(half, { force: true }); throw e; } // a .gz is always a whole one
+      if (!existsSync(f) && existsSync(`${f}.gz`)) continue;
+      const b = readFileSync(f);
+      if (b.length < this.size[i]!) throw new Error(`${p} was cut`);
+      try { writeFileSync(half, gzipSync(b)); renameSync(half, `${f}.gz`); } catch (e) { rmSync(half, { force: true }); throw e; } // a .gz is always a whole one
       rmSync(f);
     }
     this.done = true;

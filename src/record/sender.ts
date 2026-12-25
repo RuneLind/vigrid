@@ -83,6 +83,7 @@ export class Sender {
     // 409: it has less than we thought, and says how much. Any other 4xx: asking again would not help
     if (!r.ok && r.status !== 409) throw Object.assign(new Error(`HTTP ${r.status}`), { refused: r.status < 500 });
     const { has: [a, b], done } = (await r.json()) as Answer, { rec } = this;
+    if (a > rec.log.size || b > rec.drawing.size) throw Object.assign(new Error("somebody else wrote to it"), { refused: true }); // it would wait for good
     this.has = [a, b];
     if (done) this.settle(rec.done && a === rec.log.size && b === rec.drawing.size ? "kept" : "refused");
   }

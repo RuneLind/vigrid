@@ -87,6 +87,11 @@ describe("a recorded match", () => {
     expect(rec.done).toBe(true);
   });
 
+  test("the economy is there once for every second, and never in between", () => {
+    const { rec } = play(20, 1500, true);
+    expect(kind(read(rec!), "economy").map((l) => l.tick)).toEqual(Array.from({ length: 150 }, (_, i) => 10 * (i + 1)));
+  }, 60_000);
+
   test("one that is left says so", () => {
     const { rec, step } = duel();
     step(3); rec.close(); rec.close();
@@ -212,6 +217,24 @@ test("the list of shots may be emptied at any time, and each is written once", (
     if (empty) s.fx.length = 0;
   }
   expect([...readDrawing(rec.drawing.from())].flatMap((d) => (d.k === "events" ? d.fx.map((f) => (f.k === "boom" ? f.x : 0)) : []))).toEqual([100, 101, 200, 300, 400, 401, 402, 600, 601]);
+});
+
+test("a missile ends where its target has flown, and not where that was when it was fired", () => {
+  const d = duel(), v = put(d, "bomber", 1, 1100, 1024), aim = () => [v.x, v.y + v.def.height * 0.4, v.z];
+  put(d, "flak", 0, 1024, 1024);
+  d.s.issue(1, { c: "order", units: [v.id], order: { t: "move", x: 1100, z: 1600 } });
+  const { s, rec } = d, seen: { fired: number[]; landed: number[] }[] = [];
+  for (let i = 0; i < 100 && seen.length < 2; i++) {
+    const before = s.projectiles.length;
+    d.step();
+    if (s.projectiles.length > before) seen.push({ fired: aim(), landed: [] });
+    if (s.projectiles.length < before) seen.at(-1)!.landed = aim();
+  }
+  const [shot] = [...readDrawing(rec.drawing.from())].flatMap((e) => (e.k === "events" ? e.shots : [])), { fired, landed } = seen[0]!;
+  const off = (a: number[]) => Math.hypot(...a.map((n, i) => n - shot!.to[i]!));
+  expect(shot).toMatchObject({ kind: "missile", target: v.id, landed: true });
+  expect(off(landed)).toBeLessThan(5);
+  expect(off(fired)).toBeGreaterThan(10);
 });
 
 test("what became of each order of a model, in its place", () => {
