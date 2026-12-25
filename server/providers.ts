@@ -19,13 +19,13 @@ export interface Provider { name: string; open(o: { model: Model; effort: Effort
 /** Start over after this many turns. The model's own notes, repeated in every report, carry the thread. */
 const TURNS_PER_CONVERSATION = 14;
 const TIMEOUT_MS = 90_000;
-const OLD = `the last one had ${TURNS_PER_CONVERSATION} turns`;
+const OLD = `the last one had ${TURNS_PER_CONVERSATION} turns`, FAILED = "the turn before failed";
 
 /** All that the model read, also what it had read before. */
 interface Usage { input_tokens?: number | null; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null; output_tokens?: number }
 const tokensIn = (u?: Usage) => (u?.input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0);
-/** The same error, with what is known of the turn. */
-const failed = (e: unknown, turn: Partial<TurnInfo>) => (e instanceof Error ? Object.assign(e, { turn }) : e);
+/** The same error, with what is known of the turn, besides what it had already. */
+const failed = (e: unknown, turn: Partial<TurnInfo>) => (e instanceof Error ? Object.assign(e, { turn: { ...(e as { turn?: Partial<TurnInfo> }).turn, ...turn } }) : e);
 
 // ------------------------------------------------------------ Claude Code CLI
 
@@ -69,9 +69,10 @@ class CliProcess {
       if (!line) continue;
       const e = JSON.parse(line) as { type: string; is_error?: boolean; result?: string; total_cost_usd?: number; usage?: Usage };
       if (e.type !== "result") continue;
-      if (e.is_error) throw new Error(e.result || "claude reported an error");
       const total = e.total_cost_usd ?? this.cost, spent = Math.max(0, total - this.cost); // reported as a running total
       this.cost = total;
+      // it is paid for all the same
+      if (e.is_error) throw failed(new Error(e.result || "claude reported an error"), { ...(e.usage && { inTokens: tokensIn(e.usage), outTokens: e.usage.output_tokens ?? 0 }), ...(e.total_cost_usd !== undefined && { costUsd: spent }) });
       return { text: e.result ?? "", inTokens: tokensIn(e.usage), outTokens: e.usage?.output_tokens ?? 0, costUsd: spent };
     }
   }
@@ -95,7 +96,7 @@ export const cliProvider: Provider = {
           return { reply: parseReply(r.text, unread), unread, ...r, ms: ms(), fresh: why };
         } catch (e) {
           // a broken or late process cannot be trusted to line up answers again
-          if (!(e instanceof SyntaxError) && !closed) { now.kill(); now = spare ?? new CliProcess(o); spare = null; fresh = "the turn before failed"; }
+          if (!(e instanceof SyntaxError) && !closed) { now.kill(); now = spare ?? new CliProcess(o); spare = null; fresh = FAILED; }
           throw failed(e, { ...r, ms: ms(), fresh: why });
         }
       },
@@ -114,8 +115,12 @@ export function apiProvider(client = new Anthropic()): Provider {
       const abort = new AbortController();
       return {
         async turn(report) {
-          let fresh: string | undefined, r: Anthropic.Message | undefined;
-          if (turns++ >= TURNS_PER_CONVERSATION) { messages = []; turns = 1; fresh = OLD; }
+          let r: Anthropic.Message | undefined, fresh = turns && !messages.length ? FAILED : undefined; // only a turn that went well is kept
+          if (turns++ >= TURNS_PER_CONVERSATION) {
+            const held = messages.length / 2, lost = TURNS_PER_CONVERSATION - held;
+            if (held) fresh = lost ? `the last one had ${held} turn${held > 1 ? "s" : ""}, and ${lost} failed` : OLD;
+            messages = []; turns = 1;
+          }
           const t0 = performance.now(), next: Anthropic.MessageParam[] = [...messages, { role: "user", content: report }];
           const info = () => ({ ms: Math.round(performance.now() - t0), costUsd: null, fresh, ...(r && { text: r.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join(""), inTokens: tokensIn(r.usage), outTokens: r.usage.output_tokens }) });
           const ask = { model: o.model, max_tokens: 16000, system: o.system, cache_control: { type: "ephemeral" as const }, output_config: { effort: o.effort, format: zodOutputFormat(ReplySchema) }, messages: next };

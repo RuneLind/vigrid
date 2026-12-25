@@ -75,7 +75,11 @@ export class LlmDriver {
         this.rec?.brief(this.side, system);
         this.id = (await api<{ id: string }>("open", { model: this.cfg.model, effort: this.cfg.effort, system })).id;
       }
-      if (this.closed) return void api("close", { id: this.id }).catch(() => {});
+      if (this.closed || this.sim.over) { // while it opened: there is nothing left to ask about
+        void api("close", { id: this.id }).catch(() => {});
+        this.id = null;
+        return;
+      }
       this.report = this.brain.report();
       turn = this.brain.turn;
       if (fresh) this.rec?.conversation(this.side, turn, "the server had closed the last one");

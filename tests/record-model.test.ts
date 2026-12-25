@@ -15,17 +15,18 @@ const real = globalThis.fetch, kind = <E extends Line["e"]>(lines: Line[], e: E)
 afterEach(() => { globalThis.fetch = real; });
 const read = (r: Recorder) => readLog(new TextDecoder().decode(r.log.from())).lines;
 
-// a stand-in for the claude command that gives the answers in a folder, one after the other
+// a stand-in for the claude command that gives the answers in a folder, one after the other. "!text" is an error it reports, and "!!text" one that it knows nothing more of
 const dir = mkdtempSync(join(tmpdir(), "vigrid-test-")), was = process.env.PATH;
 beforeAll(() => {
   writeFileSync(join(dir, "claude"), `#!${process.execPath}
 const fs = require("fs"), d = ${JSON.stringify(dir)};
-let buf = "";
+let buf = "", turns = 0;
 process.stdin.on("data", (b) => { buf += b; for (let i; (i = buf.indexOf("\\n")) >= 0; buf = buf.slice(i + 1)) {
   const n = fs.readdirSync(d).filter((f) => f.startsWith("asked")).length;
   fs.writeFileSync(d + "/asked" + n, JSON.parse(buf.slice(0, i)).message.content);
   let text = '{"plan":"","orders":[]}'; try { text = fs.readFileSync(d + "/answer" + n, "utf8"); } catch {}
-  console.log(JSON.stringify({ type: "result", result: text, total_cost_usd: (n + 1) / 100, usage: { input_tokens: 2, cache_read_input_tokens: 300, cache_creation_input_tokens: 10, output_tokens: 40 } }));
+  if (text.startsWith("!!")) return console.log(JSON.stringify({ type: "result", is_error: true, result: text.slice(2) }));
+  console.log(JSON.stringify({ type: "result", is_error: text[0] === "!", result: text.replace(/^!/, ""), total_cost_usd: ++turns / 100, usage: { input_tokens: 2, cache_read_input_tokens: 300, cache_creation_input_tokens: 10, output_tokens: 40 } }));
 } });
 `);
   chmodSync(join(dir, "claude"), 0o755);
@@ -77,6 +78,13 @@ describe("a model's side of the log", () => {
     expect(kind(lines, "command").filter((l) => l.from!.turn === 1).map((l) => l.from!.order)).toEqual(Array.from({ length: 24 }, (_, i) => i + 1)); // the first is the one it could not read
   }, 30_000);
 
+  test("a turn that claude reports as an error has its tokens and its price, as far as they are known", async () => {
+    const { rec } = await match([orders(1), "!Overloaded", orders(1), "!!Not logged in"]), lines = read(rec!), [paid, bare] = kind(lines, "failed");
+    expect(paid).toEqual({ tick: expect.any(Number), e: "failed", side: 0, turn: 2, why: "Overloaded", inTokens: 312, outTokens: 40, costUsd: 0.01, ms: expect.any(Number) });
+    expect(bare).toEqual({ tick: expect.any(Number), e: "failed", side: 0, turn: 4, why: "Not logged in", ms: expect.any(Number) });
+    expect(kind(lines, "answer").map((l) => [l.turn, l.costUsd])).toEqual([[1, 0.01], [3, 0.01]]);
+  }, 30_000);
+
   test("each new conversation, with the reason", async () => {
     const { rec } = await match([...Array(3).fill(orders(1)), "no", ...Array(16).fill(orders(1))]);
     expect(kind(read(rec!), "conversation").map((l) => [l.turn, l.why])).toEqual([[5, "the turn before failed"], [19, "the last one had 14 turns"]]);
@@ -111,6 +119,33 @@ describe("a model's side of the log", () => {
     expect(d.turns).toBe(1);
     expect(read(rec).slice(-3)).toMatchObject([{ e: "end", how: "over" }, { e: "answer", turn: 1, text: "late" }, { e: "unused", turn: 1 }]);
     d.close();
+  });
+
+  for (const [when, stop] of [
+    ["is decided", () => {}],
+    ["has its last line", (_, rec) => rec.end("over")],
+    ["is left", (d, rec) => { rec.close(); d.close(); }],
+  ] as [string, (d: LlmDriver, rec: Recorder) => void][]) test(`no report is made when the conversation opens after the match ${when}, and it is closed`, async () => {
+    const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: [] }), asked: string[] = [];
+    let open!: () => void;
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      const what = url.split("/").at(-1)!;
+      asked.push(what === "open" ? what : `${what} ${JSON.parse(String(init.body)).id}`);
+      if (what === "open") await new Promise<void>((ok) => { open = ok; });
+      return Response.json(what === "open" ? { id: "x" } : { reply: { plan: "", orders: [] }, unread: [], text: "", ms: 1, inTokens: 0, outTokens: 0, costUsd: null });
+    }) as unknown as typeof fetch;
+    const d = new LlmDriver(sim, 0, { model: "m", effort: "low", style: "", gap: 1, wait: false }, rec), settle = () => new Promise((ok) => setTimeout(ok, 1));
+    while (!open) { d.tick(); sim.step(); rec.note(); await settle(); }
+    if (when !== "is left") { sim["hurt"](sim.commander(1)!, 1e9, 0); sim.step(); rec.note(); }
+    stop(d, rec);
+    const before = read(rec);
+    open(); await settle();
+    for (let i = 0; i < 26; i++) { d.tick(); sim.step(); rec.note(); await settle(); }
+    rec.end("over"); if (when !== "is left") d.close(); await settle();
+    expect(asked).toEqual(["open", "close x"]);
+    expect(kind(read(rec), "report")).toEqual([]);
+    expect(read(rec).slice(before.length).filter((l) => l.e !== "economy" && l.e !== "end")).toEqual([]);
+    expect([d.report, d.busy, rec.done]).toEqual(["", false, true]);
   });
 
   test("one that comes between the last step and the end is noted too, and one that never comes", () => {
@@ -187,4 +222,36 @@ test("with an API key: the text of an answer that cannot be read, and the same w
     stop_reason = "end_turn";
     expect(await turn()).toMatchObject({ reply: { plan: "stand", orders: [] }, unread: [], text, inTokens: 15 });
   } finally { s.close(); void stub.stop(true); }
+});
+
+describe("with an API key, a line at each turn that starts with nothing, and only there", () => {
+  /** Of each turn: how many messages the model was sent, and why it began a new conversation. */
+  const play = async (turns: ("ok" | "down" | "unreadable")[]) => {
+    const sent: number[] = [], sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: [] });
+    const stub = Bun.serve({ port: 0, async fetch(req) {
+      sent.push(((await req.json()) as { messages: unknown[] }).messages.length);
+      const how = turns[sent.length - 1];
+      return how === "down" ? Response.json({ type: "error", error: { type: "api_error", message: "down" } }, { status: 500 })
+        : Response.json({ id: "m", type: "message", role: "assistant", model: "x", stop_reason: "end_turn", stop_sequence: null, content: [{ type: "text", text: how === "ok" ? '{"plan":"","orders":[]}' : "no" }], usage: { input_tokens: 1, output_tokens: 1 } });
+    } });
+    const s = apiProvider(new Anthropic({ apiKey: "test", baseURL: stub.url.href, maxRetries: 0 })).open({ model: "claude-haiku-5-5", effort: "low", system: "" });
+    try {
+      for (let turn = 1; turn <= turns.length; turn++) {
+        rec.report(0, turn, "");
+        await s.turn("r").then((r) => rec.answer(0, turn, r), (e) => rec.failed(0, turn, String(e), e.turn));
+      }
+    } finally { s.close(); void stub.stop(true); }
+    return { sent, fresh: kind(read(rec), "conversation").map((l) => [l.turn, l.why]) };
+  };
+  const ok = (n: number) => Array(n).fill("ok"), failed = "the turn before failed", odd = (n: number) => Array.from({ length: n }, (_, i) => 2 * i + 1);
+
+  test("when the first turn of the new one fails", async () => {
+    expect(await play([...ok(14), "down", "unreadable", ...ok(2)])).toEqual({ sent: [...odd(14), 1, 1, 1, 3], fresh: [[15, "the last one had 14 turns"], [16, failed], [17, failed]] });
+  });
+  test("when turns have failed, which the conversation never held", async () => {
+    expect(await play(["down", ...ok(3), "unreadable", ...ok(10)])).toEqual({ sent: [1, 1, 3, 5, 7, ...odd(13).slice(3, 12), 1], fresh: [[2, failed], [15, "the last one had 12 turns, and 2 failed"]] });
+  });
+  test("when none of the first 14 went well", async () => {
+    expect(await play([...Array(14).fill("down"), ...ok(2)])).toEqual({ sent: [...Array(15).fill(1), 3], fresh: Array.from({ length: 14 }, (_, i) => [i + 2, failed]) });
+  });
 });

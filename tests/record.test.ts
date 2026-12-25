@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { check, play } from "../scripts/check-recording.ts";
+import { check, ownOrders, play } from "../scripts/check-recording.ts";
 import { LlmCommander } from "../src/llm/commander.ts";
 import { parseReply, type Unread } from "../src/llm/schema.ts";
 import { readDrawing } from "../src/record/drawing.ts";
@@ -32,6 +32,18 @@ describe("a recorded match", () => {
     const r = check(seed);
     expect(r.faults).toEqual([]);
     expect(r.samples).toBeGreaterThan(700);
+  }, 60_000);
+
+  test("the same with orders that no script gives: several kinds in a factory, called off, on repeat, and long rows of orders of every kind", () => {
+    const seen = { queue: 0, orders: new Set<string>(), refused: 0 };
+    const also = (sim: Sim) => {
+      seen.refused += ownOrders(sim);
+      if (sim.tick % 5 === 0) for (const u of sim.units) { seen.queue = Math.max(seen.queue, u.queue.length); for (const o of u.orders) seen.orders.add(o.t); }
+    };
+    expect(check(20, 3000, undefined, also).faults).toEqual([]);
+    expect(seen.queue).toBeGreaterThan(2);
+    expect(seen.refused).toBeGreaterThan(5);
+    expect([...seen.orders].sort()).toEqual(["attack", "attackMove", "build", "guard", "move", "patrol", "reclaim", "repair"]);
   }, 60_000);
 
   test("a recording that lacks one order or one building is found out", () => {
