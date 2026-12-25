@@ -1524,11 +1524,11 @@ describe("the script's upgrades", () => {
   });
 
   describe("with a Sindre", () => {
-    const two = (level: Level = "normal", brokks = 6) => { const t = base(7, level, brokks); t.f.def = DEFS.land_factory_2; t.put("scout"); return t; };
+    const two = (level: Level = "normal", brokks = 6) => { const t = base(7, level, brokks); t.f.def = DEFS.land_factory_2; t.put("scout"); t.p.incM = 41; return t; };
     test("one is made in the level 2 factory, before the rest of the army but after the Brokks and an Ull that is needed", () => {
       for (const level of ["easy", "normal", "hard"] as const) expect([level, two(level).asks()]).toEqual([level, "engineer_2"]);
       const poor = two(), low = two("normal", 3), foe = two(), have = two(), old = base(7, "normal", 6);
-      poor.p.incM = 28; expect(poor.asks()).not.toBe("engineer_2");
+      poor.p.incM = 40; expect(poor.asks()).not.toBe("engineer_2");
       expect(low.asks()).toBe("engineer");
       const v = foe.put("heavy_tank", 1, 0, 150); expect(foe.asks()).toBe("sniper"); v.dead = true; expect(foe.asks()).toBe("engineer_2");
       const s = have.put("engineer_2"); expect(Array.from({ length: 20 }, have.asks)).not.toContain("engineer_2");
@@ -1557,6 +1557,15 @@ describe("the script's upgrades", () => {
     });
     test("nobody else is asked to", () => {
       for (const stands of [[], ["fusion"]] as const) { const got = rich(["engineer", "engineer"], [...stands], 1000, 80); expect([got.includes("fusion"), got.includes("forge")]).toEqual([false, false]); }
+    });
+
+    test("a Sindre stays near home, and leaves the far metal spots to the Brokks", () => {
+      for (const id of ["engineer", "engineer_2"] as const) {
+        const t = crewed(), u = t.put(id); for (const v of t.us) if (v !== t.b) v.dead = true;
+        for (const p of t.s.map.spots) if (Math.hypot(p.x - t.b.x, p.z - t.b.z) > 500) t.s["spotTaken"].delete(p.id);
+        Object.assign(t.p, { metal: 50, eff: 0.5 }); t.look(); // short of metal, and then a Brokk always goes for one
+        expect([id, u.orders.some((o) => o.t === "build" && o.def === "mex")]).toEqual([id, id === "engineer"]);
+      }
     });
 
     test("a plant or a Forge nobody works on is finished by one builder, whoever is free, but not with an enemy beside it", () => {

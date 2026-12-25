@@ -26,8 +26,11 @@ const RAID = { size: 2, far: 0.5, next: 330 };
 const FOLLOW = 300;
 export const levelIncome = (l: Level) => LEVELS[l].income;
 
-/** When a Sindre starts a fusion plant, and once that stands a Forge: metal per second, metal in store, and how far from home it looks for a place, because by then the base is full. With less than this they cost matches. */
-const BIG = { income: 45, metal: 700, room: 600 };
+/**
+ * When a Sindre starts a fusion plant, and once that stands a Forge: `income`, metal per second; `metal`, what is in store. With less than this they cost matches.
+ * `sindre`: metal per second without wrecks that is enough to make one. Made earlier it has little to do, and wins nothing. `room`: how far from home it looks for a place, because by then the base is full.
+ */
+const BIG = { sindre: 40, income: 45, metal: 700, room: 600 };
 /** Metal per second without what comes from wrecks, which is gone in a moment. */
 const lasting = (p: Player) => p.incM - p.wreckM;
 
@@ -248,7 +251,7 @@ export class SkirmishAI {
       if (f.def.id === "land_factory_2") {
         // an Ull is no use against anything but Berserks
         if (this.berserks > 0) { this.berserks--; make("sniper"); continue; }
-        if (n("engineer_2") < 1 && lasting(p) > LEVELS[this.level].upgrade) { make("engineer_2"); continue; }
+        if (n("engineer_2") < 1 && lasting(p) > BIG.sindre) { make("engineer_2"); continue; }
         const mix = this.rng.next();
         if (mix < 0.75) { make(mix < 0.6 ? "heavy_tank" : "artillery"); continue; }
       }
