@@ -7,6 +7,7 @@ import { readDrawing } from "../src/record/drawing.ts";
 import { Folder, ToFolder } from "../src/record/folder.ts";
 import { readLog, type Line, type MatchInfo } from "../src/record/log.ts";
 import { Recorder } from "../src/record/recorder.ts";
+import { SIZES } from "../src/sim/defs.ts";
 import { Sim } from "../src/sim/sim.ts";
 
 const kind = <E extends Line["e"]>(lines: Line[], e: E) => lines.filter((l): l is Extract<Line, { e: E }> => l.e === e);
@@ -67,6 +68,12 @@ test("a match on a large map is played on one, and its folder and its log say so
   expect([r.code, kind(k.lines, "match")[0]!.size, land && land.k === "land" && land.head.world, /_map7-large_haiku-5-5_vs_easy$/.test(k.path)]).toEqual([0, "large", 3072, true]);
   const no = await run(fine, "--size none"); expect([no.code, no.err.includes("size: normal large"), existsSync(no.dir)]).toEqual([1, true, false]);
 }, 20_000);
+
+test("a match without --minutes ends when one on a map of its size does", async () => {
+  await Promise.all(Object.values(SIZES).map(async ({ name, minutes }) => {
+    const r = await run(fine, `--size ${name} --b claude-haiku-5-5 --gap 300`); expect([r.code, r.err, r.out.match(/no winner after .*/)?.[0]]).toEqual([0, "", `no winner after ${minutes.toFixed(1)} min`]);
+  }));
+}, 30_000);
 
 describe("the script goes on when the recording cannot be saved", () => {
   test("the folder is deleted in the match", async () => {

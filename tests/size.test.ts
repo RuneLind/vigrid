@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { SkirmishAI } from "../src/ai/skirmish.ts";
 import { buildBrief } from "../src/llm/brief.ts";
 import { LlmCommander } from "../src/llm/commander.ts";
 import { Marks } from "../src/render/marks.ts";
+import { water } from "../src/render/water.ts";
+import { Woods } from "../src/render/woods.ts";
 import { CELL, DEFS, SIZES, isSize, type SizeName } from "../src/sim/defs.ts";
 import { Sim } from "../src/sim/sim.ts";
 import { ends } from "./alone.ts";
@@ -90,5 +93,38 @@ describe("the picture of what the fight leaves on the ground", () => {
       return [wide, a[2]!, a[3]!].map((v) => Math.round(v * 100) / 100);
     };
     expect([belt("normal"), belt("large"), belt("large", 4096), belt("large", 2048)]).toEqual([[1, 3.65, 2.6], [1, 3.65, 2.6], [1.5, 3.65, 2.9], [3, 4.15, 3.8]]);
+  });
+});
+
+describe.each(NAMES)("in the far corner of a %s map", (size) => {
+  const { world } = SIZES[size], far = world - 100;
+  test("a new unit goes to its rally point there", () => {
+    const s = duel(size), b = s.commander(0)!, at = s.findPlacement("land_factory", b.x - 90, b.z)!, f = s.spawn("land_factory", 0, at.x, at.z, 1);
+    s.issue(0, { c: "rally", factory: f.id, x: far, z: far }); s.issue(0, { c: "produce", factory: f.id, def: "tank", count: 1 });
+    let u; for (let i = 0; i < 400 && !u; i++) { Object.assign(s.players[0]!, { metal: 900, energy: 900 }); s.step(); u = s.units.find((v) => v.def.id === "tank"); }
+    const o = u!.orders[0] as { x: number; z: number }; expect([Math.abs(o.x - far) <= 26, Math.abs(o.z - far) <= 26]).toEqual([true, true]);
+  });
+  test("an aircraft waits there, and turns to the middle of the map only at its edge", () => {
+    const s = duel(size), u = s.spawn("fighter", 0, far - 100, far - 100, 1), edge = s.spawn("fighter", 0, world / 2, world - 18, 1);
+    edge.heading = Math.PI; s.step(); expect(Math.abs(Math.cos(edge.heading) + 1)).toBeLessThan(1e-9);
+    let away = 0; for (let i = 0; i < 300; i++) { s.step(); away = Math.max(away, Math.hypot(u.x - far + 100, u.z - far + 100)); }
+    expect(away).toBeLessThan(200);
+  });
+  test("a tree that is hit falls, and the water is as wide as the land", () => {
+    const { map, nav } = duel(size), w = new Woods(map), trees = w["stands"].filter((d) => ["spruce", "tall", "young", "pine", "birch"].includes(d.kind)).flatMap((d) => d.all), at = (t: (typeof trees)[0]) => ({ x: t.m.elements[12]!, z: t.m.elements[14]! });
+    const t = trees.reduce((a, b) => (at(b).x + at(b).z > at(a).x + at(a).z ? b : a)), p = at(t); expect([p.x + p.z > world * 1.6, t.cell]).toEqual([true, nav.cell(p.x, p.z)]); // by its cell it makes way for a building
+    w.fell(p.x, p.z, 1); expect(!!t.fall).toBe(true);
+    const g = water(SIZES[size]).geometry; g.computeBoundingBox(); const { min, max } = g.boundingBox!; expect([min.x, min.z, max.x, max.z]).toEqual([0, 0, world, world]);
+  });
+  test("there are as many places for bushes and stones as the size says", () => {
+    const { map } = duel(size), kinds = (more: object) => new Set<string>(new Woods({ ...map, size: { ...map.size, ...more } })["stands"].map((d) => d.kind));
+    expect([kinds({}).has("bush"), kinds({}).has("crag"), kinds({ bushes: 0 }).has("bush"), kinds({ stones: 0 }).has("crag")]).toEqual([true, true, false, false]);
+  });
+  test("the script sends what it makes towards the middle", () => {
+    for (const p of [0, 1]) {
+      const s = duel(size), b = s.commander(p)!, at = s.findPlacement("land_factory", b.x + 90, b.z)!, f = s.spawn("land_factory", p, at.x, at.z, 1), ai = new SkirmishAI(s, p, "normal"), { x, z } = s.map.starts[p]!;
+      for (let i = 0; i < 40 && !f.rally; i++) { ai.tick(); s.step(); }
+      expect([f.rally!.x - x, f.rally!.z - z].map((v) => Math.round(v))).toEqual([(world / 2 - x) * 0.3, (world / 2 - z) * 0.3].map((v) => Math.round(v)));
+    }
   });
 });

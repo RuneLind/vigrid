@@ -6,7 +6,7 @@ import { CRANE, SWAY } from "../src/render/kit.ts";
 import { unitMaterial } from "../src/render/material.ts";
 import { Scene3D } from "../src/render/scene.ts";
 import { shared } from "../src/render/terrain.ts";
-import type { SizeName } from "../src/sim/defs.ts";
+import { SIZES, type SizeName } from "../src/sim/defs.ts";
 import { Sim } from "../src/sim/sim.ts";
 import { card } from "./card.ts";
 import { alone } from "./glsl.ts";
@@ -35,12 +35,22 @@ test("the finished shaders ask how something changes from pixel to pixel only wh
   expect(pixel.some((s) => s.includes("if (holo && mod("))).toBe(true); // what is not built yet is drawn see-through
 }, 30000);
 
+/** The numbers in the shaders that belong to maps of other sizes, with what stands before them. */
+function strange(size: SizeName, code: string): string[] {
+  const of = (n: SizeName) => { const { world, cols, grid, dot } = SIZES[n]; return [world, world / 2, world / dot, world / dot - 1, cols, grid, grid + 1, world / 16]; }, own = new Set(of(size));
+  const others = new Set((Object.keys(SIZES) as SizeName[]).flatMap(of).filter((n) => !own.has(n)));
+  // the pictures of the earth are 1024 dots wide, stones lie 128 to a side of one, and three.js packs numbers with 256
+  const rest = code.replaceAll("const float E = 1./1024.0;", "").replaceAll("cells(u, 128., 9.)", "").replace(/^const .*(PackUpscale|PackFactors).*$|^.*modf\( v \* 256\., vuf \).*$/gm, "");
+  return [...new Set([...rest.matchAll(/(?<![\w.])\d+\.?\d*(?!\w)/g)].filter((m) => others.has(Number(m[0]))).map((m) => rest.slice(Math.max(0, m.index - 40), m.index + m[0].length).split("\n").at(-1)!))];
+}
 test("each match has the size of its own map in its shaders, and a picture of the marks that the graphics card can do", () => {
   const seen = (size: SizeName, most?: number) => {
     const { canvas, shaders } = card(most), sim = new Sim(7, [{ name: "a" }, { name: "b" }], size), scene = new Scene3D(canvas, sim), { gl } = scene, draw = gl.render.bind(gl);
     gl.render = (s, cam) => { gl.compile(s, cam); draw(s, cam); };
+    scene["terrain"].wear(1, 300, 300, 16); // or the ground around a building is not painted
     for (const dist of [200, 3000]) { scene.cam.jump(1024, 1024, dist); scene.render(1, 0.1, { viewer: 0, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, plans: false, next: [] }); }
-    const all = shaders.join("\n"), of = (what: RegExp) => [...new Set([...all.matchAll(what)].map((m) => Number(m[1])))];
+    const all = [...new Set(shaders)].join("\n"), of = (what: RegExp) => [...new Set([...all.matchAll(what)].map((m) => Number(m[1])))];
+    expect([size, strange(size, all)]).toEqual([size, []]);
     return [of(/#define WORLD ([\d.]+)/g), of(/fract\(p\/([\d.]+)-/g), (scene["traces"].marks as unknown as { rt: { width: number } }).rt.width];
   };
   expect([seen("large"), seen("normal"), seen("large", 16384), seen("normal", 2048)]).toEqual([[[3072], [192], 4096], [[2048], [128], 4096], [[3072], [192], 6144], [[2048], [128], 2048]]);

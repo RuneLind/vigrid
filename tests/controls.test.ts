@@ -448,8 +448,8 @@ describe("a line, and something else before letting go", () => {
 });
 
 describe("what the cursor gives away", () => {
-  test("a wreck nobody of yours has been near", async () => {
-    const { s, e } = setup(), h = await hands(s, [e]), p = s.nav.center(s.nav.nearestFree(far(s).x + 90, far(s).z - 90)), cell = s.nav.cell(p.x, p.z);
+  test.each(Object.keys(SIZES) as SizeName[])("a wreck nobody of yours has been near, on a %s map", async (size) => {
+    const { s, e } = setup("engineer", size), h = await hands(s, [e]), p = s.nav.center(s.nav.nearestFree(far(s).x + 90, far(s).z - 90)), cell = s.nav.cell(p.x, p.z);
     s.wrecks.set(9999, { id: 9999, def: DEFS.tank, ...p, heading: 0, metal: 50, full: 50 });
     expect(s.players[0]!.explored[cell]).toBe(0);
     expect(h.over(p)).toEqual([{ t: "move", ...p }]);
