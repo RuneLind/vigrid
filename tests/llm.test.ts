@@ -648,6 +648,16 @@ describe("orders", () => {
       }
     });
 
+    test("is refused with where a Sindre is on order, so that no second one is ordered", () => {
+      const t = crew(false), { s, b, e } = t, put = (dx: number, owner = 0) => s.spawn("land_factory_2", owner, b.x + dx, b.z + 90, 1), [f, g] = [put(90), put(200)], theirs = put(300, 1);
+      const why = () => /: (?:only an engineer_2 can start a fusion: )(.*)\. Any builder/.exec(t.say(t.by(t.id(e), "fusion")).join())?.[1];
+      theirs.queue = [{ def: "engineer_2", n: 1 }]; f.queue = [{ def: "tank", n: 1 }]; expect(why()).toBe("a land_factory_2 makes one");
+      g.queue = [{ def: "tank", n: 1 }, { def: "engineer_2", n: 1 }]; expect(why()).toBe(`one is on order in #${g.id}`);
+      g.queue = []; g.making = { def: "engineer_2", progress: 0.5 }; expect(why()).toBe(`one is on order in #${g.id}`);
+      f.queue = [{ def: "engineer_2", n: 1 }]; expect(why()).toBe(`one is on order in #${f.id}, #${g.id}`);
+      const two = s.spawn("engineer_2", 0, b.x, b.z + 40, 1); expect(why()).toBe(`you have #${two.id}`);
+    });
+
     test("can be finished by a Brokk that is told to assist", () => {
       const t = crew(), { s, e, two } = t;
       expect(t.say(t.by(t.id(two), "fusion"))).toEqual([]);

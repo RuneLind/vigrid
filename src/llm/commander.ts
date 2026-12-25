@@ -220,10 +220,11 @@ export class LlmCommander {
     return named;
   }
 
-  /** What it takes to start a building that not every builder can. */
+  /** What it takes to start a building that not every builder can: who can, and which of them there are, are on order, or have to be made. */
   private takes(def: DefId): string {
-    const kinds = DEF_IDS.filter((id) => starts(DEFS[id], def)), have = this.mine().filter((u) => u.progress >= 1 && starts(u.def, def)), from = DEF_IDS.filter((id) => offers(DEFS[id]).some((d) => kinds.includes(d)));
-    return `only ${kinds.map(oneOf).join(" or ")} can start ${oneOf(def)}: ${have.length ? `you have ${have.map((u) => `#${u.id}`).join(", ")}` : `${from.map(oneOf).join(" or ")} makes one`}. Any builder can assist one that has begun`;
+    const mine = this.mine(), kinds = DEF_IDS.filter((id) => starts(DEFS[id], def)), have = mine.filter((u) => u.progress >= 1 && starts(u.def, def)), soon = mine.filter((u) => kinds.some((k) => onOrder(u, k))), from = DEF_IDS.filter((id) => offers(DEFS[id]).some((d) => kinds.includes(d)));
+    const ids = (us: Unit[]) => us.map((u) => `#${u.id}`).join(", ");
+    return `only ${kinds.map(oneOf).join(" or ")} can start ${oneOf(def)}: ${have.length ? `you have ${ids(have)}` : soon.length ? `one is on order in ${ids(soon)}` : `${from.map(oneOf).join(" or ")} makes one`}. Any builder can assist one that has begun`;
   }
 
   private one(o: LlmOrder): string | null {

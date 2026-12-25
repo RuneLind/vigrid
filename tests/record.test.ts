@@ -308,6 +308,16 @@ describe("taken, in part, or refused", () => {
     expect(one({ do: "overcharge", what: n(foe) })).toEqual(["taken", picked(b)]);
   });
 
+  test("builders who cannot start a fusion plant: only those named by id did not take it", () => {
+    const d = answers(), { n, one, b, e, e2, t } = d, two = put(d, "engineer_2", 0, b.x + 60, b.z + 90), fusion = { do: "build", what: "fusion", where: "home" }, takes = `only an engineer_2 can start a fusion: you have ${n(two)}. Any builder can assist one that has begun`;
+    expect(one({ ...fusion, who: `${n(b)},${n(two)},${n(e)}` })).toEqual(["part", `not taken by ${n(b)}, ${n(e)}: cannot start a fusion`]);
+    expect(one({ ...fusion, who: `${n(two)},${n(t)},${n(e)}` })).toEqual(["part", `not taken by ${n(t)}: not a builder; not taken by ${n(e)}: cannot start a fusion`]);
+    expect(one({ ...fusion, who: "builders" })).toEqual(["taken"]);
+    expect(one({ ...fusion, who: `builders, ${n(e2)}` })).toEqual(["part", `not taken by ${n(e2)}: cannot start a fusion`]);
+    expect(one({ ...fusion, who: n(e) })).toEqual(["refused", takes]);
+    expect(one(fusion)).toEqual(["refused", takes]);
+  });
+
   test("a squad of a type that is not there, or of more than there are", () => {
     const { one } = answers();
     expect(one({ do: "squad", who: "reserve", what: "alpha", type: "tanke" })).toEqual(["taken", 'no unit called "tanke", so all types were taken']);
