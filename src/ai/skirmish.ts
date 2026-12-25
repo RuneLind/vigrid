@@ -296,7 +296,7 @@ export class SkirmishAI {
   /**
    * Fafnirs stay out of the attacks: they hardly hurt what moves. They go together, for the building worth most for each bomb it takes, and those it does not take go for the next best close by.
    * No target lies in range of a missile tower it knows of, or behind one. One left over goes home and waits for the next.
-   * A building it remembers may be gone. The order is then refused, as it is for a player who clicks there, and they take the next best.
+   * A building it remembers may be gone. The order is then refused, and they take the next best. That tells the script more than a player gets to know: a click there only sends the aircraft to the place.
    */
   private raid(ready: Unit[]): void {
     const { sim, me } = this, us = ready.filter((u) => u.def.id === "heavy_bomber" && !u.orders.length), lead = us[0];

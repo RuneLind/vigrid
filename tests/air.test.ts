@@ -57,7 +57,7 @@ describe("a Fafnir", () => {
     }
   });
 
-  test("leaves the neighbours of what it bombs standing: one bomb on the middle of nine adjoining solar arrays breaks only that one", () => {
+  test("breaks only the middle one of nine adjoining solar arrays with one bomb", () => {
     const edge = DEFS.solar.size * CELL, nine = [0, -1, 1].flatMap((i) => [0, -1, 1].map((j) => [i * edge, j * edge] as const)); // the middle one first
     for (const seed of [1, 2, 3, 4, 5]) {
       const s = duel(seed), spots = Array.from({ length: 900 }, (_, i) => s.snap("solar", 600 + (i % 30) * 28, 600 + Math.floor(i / 30) * 28));
@@ -198,7 +198,7 @@ describe("over the same missile towers, with an ordinary order, Munins live at l
     }
     return ticks;
   };
-  // the last five are the closest of 192: eight sizes, rings of 60, 90, 130 and 200, up to two towers more, and both orders
+  // the last five are among the closest of 192: eight sizes, rings of 60, 90, 130 and 200, up to two towers more, and both orders
   for (const [metal, towers, far = 90, t = "move"] of [[990, 4], [1320, 5], [1650, 7], [1980, 8], [2640, 10], [3300, 12], [2640, 12, 130], [2640, 12, 130, "attackMove"], [2640, 11, 200], [2640, 11, 200, "attackMove"], [2310, 10, 60, "attackMove"]] as [number, number, number?, ("move" | "attackMove")?][]) test(`${metal} metal over ${towers} towers in a ring of ${far}, ${t}`, () => {
     expect(lived("heavy_fighter", metal, towers, far, t) / lived("fighter", metal, towers, far, t)).toBeGreaterThanOrEqual(1.5);
   }, 30_000);
