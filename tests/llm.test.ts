@@ -688,6 +688,18 @@ describe("orders", () => {
         ["Sindre", ["two", "three"]], ["brokks", ["e", "f"]], [`Jarl, ${id(us.tank)}`, ["b", "tank"]],
       ] as const) expect([who, go(who)]).toEqual([who, [...want]]);
     });
+    test("idle is only those without orders", () => {
+      const { s, us, tell, id } = crew(), at = (u: Unit) => (u.orders[0] as { t: string } | undefined)?.t;
+      expect(tell({ do: "patrol", who: `${id(us.b)}, ${id(us.e)}, ${id(us.two)}`, where: "M7" })).toEqual([]);
+      expect(tell({ do: "move", who: "idle", where: "H8" })).toEqual([]);
+      expect([us.b, us.e, us.f, us.two, us.three, us.tank].map(at)).toEqual(["patrol", "patrol", "move", "patrol", "move", undefined]);
+      s.issue(0, { c: "stop", units: [us.e.id] }); tell({ do: "move", who: "idle", where: "H8" }); expect([at(us.e), at(us.b)]).toEqual(["move", "patrol"]);
+    });
+    test("nobody who is still being made is named, by a word or by an id", () => {
+      const { go, us, id } = crew(); us.f.progress = us.three.progress = us.tank.progress = 0.5;
+      for (const [who, want] of [["engineer", ["e"]], ["engineer_2", ["two"]], ["builders", ["e", "two"]], ["idle", ["b", "e", "two"]], [`${id(us.three)},${id(us.e)}`, ["e"]]] as const) expect([who, go(who)]).toEqual([who, [...want]]);
+      for (const who of ["army", "reserve", id(us.three)]) expect(go(who)).toEqual([`move by ${who} at H8: nobody matches "${who}"`]);
+    });
     test("none of them is nobody", () => {
       const { go, us } = crew(); us.two.dead = us.three.dead = true;
       expect(go("engineer_2")).toEqual(['move by engineer_2 at H8: nobody matches "engineer_2"']);
@@ -696,6 +708,13 @@ describe("orders", () => {
       const { c, tell } = crew();
       for (const what of ["engineers", "commander", "engineer", "engineer_2", "Engineer 2", "engineer_2s", "engineers,", "Sindre", "Brokk", "Jarl", "idle", "builders", "army", "all"]) expect([what, tell({ do: "squad", who: "reserve", what })]).toEqual([what, [`squad ${what} by reserve: needs a squad name`]]);
       expect(tell({ do: "squad", who: "reserve", what: "engineer guard" })).toEqual([]); expect([...c.squads.keys()]).toEqual(["engineer_guard"]);
+    });
+    test("a type that is no builder may be the name of a squad, and stands for that squad", () => {
+      for (const what of ["raiders", "tank", "Huskarls"]) {
+        const { s, us, tell, go } = crew(), other = s.spawn("tank", 0, us.tank.x + 20, us.tank.z, 1);
+        expect([what, tell({ do: "squad", who: `#${us.tank.id}`, what })]).toEqual([what, []]);
+        expect([what, go(what), other.orders]).toEqual([what, ["tank"], []]);
+      }
     });
     test("the brief says so, and who has the commander among them", () => {
       expect(buildBrief(duel(), 0, "")).toContain('a builder type like "engineer_2" (all of that type), "idle" (idle builders, the commander too), "builders" (without the commander), or "army"');
