@@ -183,13 +183,13 @@ describe("a Fafnir", () => {
 
 describe("over the same missile towers, with an ordinary order, Munins live at least half as long again as Hugins of the same price, and lose all the same", () => {
   /** Tenths of a second from the first hit until the last one is gone, over maps 1-3 from six directions. */
-  const lived = (id: DefId, metal: number, towers: number) => {
+  const lived = (id: DefId, metal: number, towers: number, far: number, t: "move" | "attackMove") => {
     let ticks = 0;
-    for (const seed of [1, 2, 3]) for (let i = 0; i < 6; i++) {
-      const s = duel(seed), at = open(s);
-      ring(s, at, towers, 90);
+    for (const seed of [1, 2, 3]) for (let i = 0, at = open(duel(seed)); i < 6; i++) {
+      const s = duel(seed);
+      ring(s, at, towers, far);
       const team = wing(s, worth(id, metal), at, 0.4 + (i * Math.PI) / 3, 600);
-      s.issue(0, { c: "order", units: team.map((u) => u.id), order: { t: "move", ...at } });
+      s.issue(0, { c: "order", units: team.map((u) => u.id), order: { t, ...at } });
       while (s.tick < 1200 && !team.some((u) => u.lastHit > 0)) s.step();
       const from = s.tick;
       while (s.tick < 1200 && team.some((u) => !u.dead)) s.step();
@@ -198,9 +198,10 @@ describe("over the same missile towers, with an ordinary order, Munins live at l
     }
     return ticks;
   };
-  for (const [metal, towers] of [[990, 4], [1320, 5], [1650, 7], [1980, 8], [2640, 10], [3300, 12]] as const) test(`${metal} metal over ${towers} towers`, () => {
-    expect(lived("heavy_fighter", metal, towers) / lived("fighter", metal, towers)).toBeGreaterThanOrEqual(1.5);
-  });
+  // the last five are the closest of 192: eight sizes, rings of 60, 90, 130 and 200, up to two towers more, and both orders
+  for (const [metal, towers, far = 90, t = "move"] of [[990, 4], [1320, 5], [1650, 7], [1980, 8], [2640, 10], [3300, 12], [2640, 12, 130], [2640, 12, 130, "attackMove"], [2640, 11, 200], [2640, 11, 200, "attackMove"], [2310, 10, 60, "attackMove"]] as [number, number, number?, ("move" | "attackMove")?][]) test(`${metal} metal over ${towers} towers in a ring of ${far}, ${t}`, () => {
+    expect(lived("heavy_fighter", metal, towers, far, t) / lived("fighter", metal, towers, far, t)).toBeGreaterThanOrEqual(1.5);
+  }, 30_000);
 });
 
 test("one missile of a Munin shoots down an undamaged Hugin", () => {
