@@ -3,6 +3,7 @@ import type { Controls } from "../src/input/controls.ts";
 import type { LlmDriver } from "../src/llm/driver.ts";
 import type { Scene3D } from "../src/render/scene.ts";
 import { DEFS, SIZES, type DefId } from "../src/sim/defs.ts";
+import type { GameMap } from "../src/sim/map.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 import { ALL, BOTH } from "../src/render/sight.ts";
 import { El } from "./page.ts";
@@ -468,13 +469,22 @@ test("both lines of a graph share an axis that ends at a round number", async ()
 
 /** A canvas that remembers what is written on it and put into it. */
 class Pad extends El {
-  words = new Map<string, number>(); puts: { w: number; data: Uint8ClampedArray }[] = [];
+  words = new Map<string, number>(); puts: { w: number; data: Uint8ClampedArray }[] = []; rects = new Set<string>();
   setPointerCapture() {}
   override getContext() {
     const nothing = () => {}, made = (w: number, h: number) => ({ w, data: new Uint8ClampedArray(w * h * 4) });
-    return new Proxy({}, { get: (_, k) => (k === "createImageData" ? made : k === "putImageData" ? (i: Pad["puts"][0]) => this.puts.push(i) : k === "fillText" ? (t: string, x: number, y: number) => this.words.set(t, /\d/.test(t) ? y : x) : k === "canvas" ? this : nothing), set: () => true }) as ReturnType<El["getContext"]>;
+    return new Proxy({}, { get: (_, k) => (k === "createImageData" ? made : k === "putImageData" ? (i: Pad["puts"][0]) => this.puts.push(i) : k === "fillText" ? (t: string, x: number, y: number) => this.words.set(t, /\d/.test(t) ? y : x) : k === "fillRect" ? (...at: number[]) => this.rects.add(at.map((v) => v.toFixed(3)).join()) : k === "canvas" ? this : nothing), set: () => true }) as ReturnType<El["getContext"]>;
   }
 }
+test("the picture of the land shows all of it, to the last corner", async () => {
+  const { drawMap } = await import("../src/ui/hud.ts");
+  for (const size of Object.values(SIZES)) {
+    const W = size.grid + 1, heights = Float32Array.from({ length: W * W }, (_, i) => (i % W > size.grid * 0.9 && i > W * W * 0.9 ? -5 : 50)), at = (x: number, y: number) => img.data[(y * 100 + x) * 4]!; // a lake in the last corner
+    let img = { data: new Uint8ClampedArray() };
+    drawMap({ createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData: (i: typeof img) => { img = i; } } as unknown as CanvasRenderingContext2D, { size, heights } as GameMap, 100);
+    expect([size.name, at(95, 95), at(80, 80) > 100, at(95, 80) > 100, at(80, 95) > 100]).toEqual([size.name, 16, true, true, true]);
+  }
+});
 test("the small map, the letters along the edges and a click on the small map fit the size of the map", async () => {
   for (const { name, world, cols } of Object.values(SIZES)) {
     const made: Pad[] = [], pad = (t: string) => { const p = new Pad(t); made.push(p); return p; }, over = pad("canvas"), mini = pad("canvas"), usual = browser.document.createElement; page.set("over", over); page.set("mini", mini);
@@ -485,6 +495,7 @@ test("the small map, the letters along the edges and a click on the small map fi
     try { await panel(s, [], {}, [], cam); } finally { browser.document.createElement = usual; page.delete("over"); page.delete("mini"); }
     const fog = made.find((p) => p.puts.length && p.width === cols), { w, data } = fog?.puts.at(-1) ?? { w: 0, data: [] }, dark = (x: number, z: number) => data[(z * w + x) * 4 + 3];
     expect([name, w, dark(cols - 1, cols - 1), dark(0, 1), dark(1, 1), dark(cols - 2, cols - 1)]).toEqual([name, cols, 0, 105, 160, 160]);
+    const spots = s.map.spots.map((m) => [(m.x / world) * 400 - 2, (m.z / world) * 400 - 2, 4, 4].map((v) => v.toFixed(3)).join()); expect([name, spots.filter((at) => !mini.rects.has(at))]).toEqual([name, []]);
     const side = world / 16; expect([name, ...["A", "P", "2", "16"].map((t) => over.words.get(t)! - 1000)]).toEqual([name, side / 2, world - side / 2, side * 1.5, world - side / 2]);
     const press = () => (mini as unknown as { onpointerdown(e: object): void }).onpointerdown({ pointerId: 1, clientX: 100 + mini.clientWidth, clientY: mini.clientHeight / 2 });
     press(); cam.overview = false; press();

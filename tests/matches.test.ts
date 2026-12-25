@@ -485,8 +485,8 @@ describe("the size of the map", () => {
 
   test("also when a size has more than small letters in its name", async () => {
     const p = await page();
-    await p.reply({ left: 0, matches: ["large2", "x-large", "extraLarge"].map((size) => ({ name: `2026-12-05_21-14-03_map7-${size}_opus-5-6_vs_hard`, state: "unreadable" })) });
-    expect(said(p)).toEqual(["Map 7 (large2)", "Map 7 (x-large)", "Map 7 (extraLarge)"]);
+    await p.reply({ left: 0, matches: ["nosuch2", "no-such", "noSuch"].map((size) => ({ name: `2026-12-05_21-14-03_map7-${size}_opus-5-6_vs_hard`, state: "unreadable" })) });
+    expect(said(p)).toEqual(["Map 7 (nosuch2)", "Map 7 (no-such)", "Map 7 (noSuch)"]);
   });
 });
 

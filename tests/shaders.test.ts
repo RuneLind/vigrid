@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { ShaderLib, type InstancedBufferAttribute, type Mesh, type WebGLProgramParametersWithUniforms, type WebGLRenderer } from "three";
+import { ShaderLib, type BufferAttribute, type Matrix4, type InstancedBufferAttribute, type Mesh, type WebGLProgramParametersWithUniforms, type WebGLRenderer } from "three";
 import { behind } from "../src/render/frame.ts";
 import { CRANE, SWAY } from "../src/render/kit.ts";
 import { unitMaterial } from "../src/render/material.ts";
 import { Scene3D } from "../src/render/scene.ts";
 import { shared } from "../src/render/terrain.ts";
-import { SIZES, type SizeName } from "../src/sim/defs.ts";
+import { SIZES, USUAL, type SizeName } from "../src/sim/defs.ts";
 import { Sim } from "../src/sim/sim.ts";
 import { card } from "./card.ts";
 import { alone } from "./glsl.ts";
@@ -35,15 +35,14 @@ test("the finished shaders ask how something changes from pixel to pixel only wh
   expect(pixel.some((s) => s.includes("if (holo && mod("))).toBe(true); // what is not built yet is drawn see-through
 }, 30000);
 
-/** The numbers in the shaders that belong to maps of other sizes, with what stands before them. */
+/** The numbers of the usual size in the shaders of another one, with what stands before them: where somebody wrote the size down and did not ask the map. */
 function strange(size: SizeName, code: string): string[] {
-  const of = (n: SizeName) => { const { world, cols, grid, dot } = SIZES[n]; return [world, world / 2, world / dot, world / dot - 1, cols, grid, grid + 1, world / 16]; }, own = new Set(of(size));
-  const others = new Set((Object.keys(SIZES) as SizeName[]).flatMap(of).filter((n) => !own.has(n)));
-  // the pictures of the earth are 1024 dots wide, stones lie 128 to a side of one, and three.js packs numbers with 256
+  const of = (n: SizeName) => { const { world, cols, grid, dot } = SIZES[n]; return [world, world / 2, world / dot, world / dot - 1, cols, grid, grid + 1, world / 16]; }, own = of(size), usual = of(USUAL).filter((n) => !own.includes(n));
+  // the pictures of the earth are 1024 dots wide, the moss on them has 128 cushions to a side, and three.js packs numbers with 256
   const rest = code.replaceAll("const float E = 1./1024.0;", "").replaceAll("cells(u, 128., 9.)", "").replace(/^const .*(PackUpscale|PackFactors).*$|^.*modf\( v \* 256\., vuf \).*$/gm, "");
-  return [...new Set([...rest.matchAll(/(?<![\w.])\d+\.?\d*(?!\w)/g)].filter((m) => others.has(Number(m[0]))).map((m) => rest.slice(Math.max(0, m.index - 40), m.index + m[0].length).split("\n").at(-1)!))];
+  return [...new Set([...rest.matchAll(/(?<![\w.])\d+\.?\d*(?!\w)/g)].filter((m) => usual.includes(Number(m[0]))).map((m) => rest.slice(Math.max(0, m.index - 40), m.index + m[0].length).split("\n").at(-1)!))];
 }
-test("each match has the size of its own map in its shaders, and a picture of the marks that the graphics card can do", () => {
+test("each match has the size of its own map in its shaders and its pictures, and one of the marks that the graphics card can do", () => {
   const seen = (size: SizeName, most?: number) => {
     const { canvas, shaders } = card(most), sim = new Sim(7, [{ name: "a" }, { name: "b" }], size), scene = new Scene3D(canvas, sim), { gl } = scene, draw = gl.render.bind(gl);
     gl.render = (s, cam) => { gl.compile(s, cam); draw(s, cam); };
@@ -51,9 +50,15 @@ test("each match has the size of its own map in its shaders, and a picture of th
     for (const dist of [200, 3000]) { scene.cam.jump(1024, 1024, dist); scene.render(1, 0.1, { viewer: 0, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, plans: false, next: [] }); }
     const all = [...new Set(shaders)].join("\n"), of = (what: RegExp) => [...new Set([...all.matchAll(what)].map((m) => Number(m[1])))];
     expect([size, strange(size, all)]).toEqual([size, []]);
+    const { world, cols, grid, dot } = SIZES[size], dots = world / dot, { fogTex, fogSoft, fogData, fogGoal, relief: { shape, form, heights }, soil: { color, land, parts, bare }, woods, group } = scene["terrain"] as any, wide = (...of: { width: number; height: number }[]) => of.flatMap((p) => [p.width, p.height]);
+    expect([size, "fog", ...wide(fogTex.image, fogSoft), fogData.length, fogGoal.length]).toEqual([size, "fog", cols, cols, cols * 2, cols * 2, cols * cols * 4, cols * cols * 4]);
+    expect([size, "land", ...wide(shared.uHeight.value!.image as ImageData, heights.image, shape, form, color, land, parts, bare, woods.thick.image)]).toEqual([size, "land", ...[grid + 1, grid + 1, dots, dots, dots, dots / 2, dots / 2, dots / 2, grid].flatMap((n) => [n, n])]);
+    const walls: BufferAttribute = group.children[2].geometry.getAttribute("position"), rim = (v: number) => v === 0 || v === world; expect([size, walls.count, Array.from({ length: walls.count }, (_, i) => i).filter((i) => !rim(walls.getX(i)) && !rim(walls.getZ(i)))]).toEqual([size, 4 * grid * 6, []]);
+    for (const kind of ["bush", "rock"]) for (const at of [12, 14]) { const far = Math.max(...woods.stands.find((s: { kind: string }) => s.kind === kind).all.map((o: { m: Matrix4 }) => o.m.elements[at])); expect([size, kind, far > world * 0.93, far <= world]).toEqual([size, kind, true, true]); }
     return [of(/#define WORLD ([\d.]+)/g), of(/fract\(p\/([\d.]+)-/g), (scene["traces"].marks as unknown as { rt: { width: number } }).rt.width];
   };
   expect([seen("large"), seen("normal"), seen("large", 16384), seen("normal", 2048)]).toEqual([[[3072], [192], 4096], [[2048], [128], 4096], [[3072], [192], 6144], [[2048], [128], 2048]]);
+  for (const { name, world } of Object.values(SIZES).slice(2)) expect([name, ...seen(name).slice(0, 2)]).toEqual([name, [world], [world / 16]]);
 }, 30000);
 
 test("an upgrade lifts the cranes of a factory in the shader, and nothing else that sways", () => {

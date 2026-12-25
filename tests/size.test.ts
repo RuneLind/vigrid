@@ -16,7 +16,7 @@ test("what follows from the size of a map", () => {
   const of = (n: SizeName) => { const { world, cols, grid, spots, tries, bushes, stones, farthest, overview, opening, turns, minutes, dot } = SIZES[n]; return [world, cols, grid, spots, tries, bushes, stones, farthest, overview, opening, turns, minutes, dot]; };
   expect(of("normal")).toEqual([2048, 128, 256, 28, 900, 7000, 15000, 2750, 1500, 2400, 1500, 12, 1]);
   expect(of("large")).toEqual([3072, 192, 384, 50, 2000, 15750, 33750, 4125, 2250, 3600, 2250, 25, 1]);
-  for (const s of Object.values(SIZES)) expect([s.name, s.world % 256]).toEqual([s.name, 0]); // or a sector has no whole number of cells
+  for (const s of Object.values(SIZES)) expect([s.name, s.world % 256, s.name.includes("_")]).toEqual([s.name, 0, false]); // or a sector has no whole number of cells, and the name of a folder cannot be read
   expect(["normal", "large", "Large", "", "constructor", "__proto__", "toString", undefined, null, ["large"]].map(isSize)).toEqual([true, true, ...Array(8).fill(false)]);
 });
 
