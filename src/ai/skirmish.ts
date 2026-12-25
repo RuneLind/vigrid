@@ -1,4 +1,4 @@
-import { DEFS, WORLD, wasOnce, worth, type DefId, type UnitDef } from "../sim/defs.ts";
+import { BIG_WORKS, DEFS, WORLD, starts, wasOnce, worth, type DefId, type UnitDef } from "../sim/defs.ts";
 import { gap, onOrder, type Ghost, type Order, type Player, type Sim, type Unit } from "../sim/sim.ts";
 import { Rng } from "../sim/rng.ts";
 
@@ -26,6 +26,8 @@ const RAID = { size: 2, far: 0.5, next: 330 };
 const FOLLOW = 300;
 export const levelIncome = (l: Level) => LEVELS[l].income;
 
+/** When a Sindre starts a fusion plant, and once that stands a Forge: metal per second, metal in store, and how far from home it looks for a place, because by then the base is full. With less than this they cost matches. */
+const BIG = { income: 45, metal: 700, room: 600 };
 /** Metal per second without what comes from wrecks, which is gone in a moment. */
 const lasting = (p: Player) => p.incM - p.wreckM;
 
@@ -93,14 +95,17 @@ export class SkirmishAI {
     const planned = (id: DefId) => ready.reduce((s, u) => s + u.orders.filter((o) => o.t === "build" && o.def === id && !o.site).length, 0);
     const danger = (at: { x: number; z: number }) => foes.some((f) => f.def.weapon && f.def.cls !== "air" && d2(f, at) < 260) || [...p.ghosts.values()].some((g) => g.def.weapon && d2(g, at) < 330);
     const upgrading = ready.filter((u) => u.def.build && u.making && DEFS[u.making.def].from);
+    // the one who began it died, or was sent away. Whoever is free first goes on with it, because nobody starts another while it stands there
+    const left = mine.filter((u) => u.progress < 1 && BIG_WORKS.includes(u.def.id) && !ready.some((b) => b.job?.id === u.id || b.orders.some((o) => (o.t === "build" && o.site === u.id) || (o.t === "repair" && o.target === u.id))) && !danger(u));
+    const plant = ready.some((u) => u.def.id === "fusion"), rich = p.incM > BIG.income && p.metal > BIG.metal;
     for (const b of idle) {
       const has = (id: DefId) => n(id) + planned(id);
-      const boss = b.def.id === "commander";
-      const order = (id: DefId, x: number, z: number) => {
-        const at = sim.findPlacement(id, x, z);
+      const boss = b.def.id === "commander" || b.def.id === "engineer_2"; // these two stay at home
+      const order = (id: DefId, x: number, z: number, room?: number) => {
+        const at = sim.findPlacement(id, x, z, room);
         return !!at && sim.issue(me, { c: "order", units: [b.id], order: { t: "build", def: id, x: at.x, z: at.z } }) === null;
       };
-      const nearHome = (id: DefId) => order(id, this.home.x + this.rng.range(-70, 70), this.home.z + this.rng.range(-70, 70));
+      const nearHome = (id: DefId, room?: number) => order(id, this.home.x + this.rng.range(-70, 70), this.home.z + this.rng.range(-70, 70), room);
       const spot = () => {
         const taken = new Set(ready.flatMap((u) => u.orders.flatMap((o) => (o.t === "build" && o.def === "mex" ? [`${o.x},${o.z}`] : []))));
         const free = sim.map.spots
@@ -114,12 +119,15 @@ export class SkirmishAI {
       const poor = p.metal < 80 && p.eff < 0.6;
       const factories = has("land_factory"), solars = has("solar"), mex = has("mex");
 
+      const site = left.shift();
+      if (site) { this.assist(b, site); continue; }
       if (mex < 3 && spot()) continue;
       if (solars < 2 && nearHome("solar")) continue;
       const up = upgrading.find((f) => d2(f, b) < 400 && this.at(f.id, ready).length < UPGRADE.crew);
       if (up) { this.assist(b, up); continue; }
       if (factories < 1 && order("land_factory", this.home.x + (WORLD / 2 - this.home.x) * 0.13, this.home.z + (WORLD / 2 - this.home.z) * 0.13)) continue;
-      if (p.incM > 34 && has("fusion") < 1 + Math.floor(p.incM / 70) && p.metal > 500 && nearHome("fusion")) continue;
+      if (rich && plant && has("forge") < 1 && starts(b.def, "forge") && nearHome("forge", BIG.room)) continue;
+      if (rich && has("fusion") < 1 + Math.floor(p.incM / 70) && starts(b.def, "fusion") && nearHome("fusion", BIG.room)) continue;
       if (lowE && planned("solar") < (boss ? 2 : 1) && solars < 34 && nearHome("solar")) continue;
       if (!boss && (poor || this.rng.next() < 0.85) && spot()) continue;
       if (boss && mex < 5 && spot()) continue;
@@ -136,7 +144,6 @@ export class SkirmishAI {
       // with the income for an upgrade, that comes first: with both at once the army is too small for too long. Bombers do not wait, so once it has seen one a small income is enough, before that upgrade and after it
       const { air, upgrade } = LEVELS[this.level];
       if (((this.bombers && p.incM > AIR.early) || (has("land_factory_2") ? p.incM > air : lasting(p) > air && lasting(p) <= upgrade)) && has("air_factory") < 1 && nearHome("air_factory")) continue;
-      if (p.incM > 48 && has("forge") < 1 && nearHome("forge")) continue;
       if (p.metal > p.capM * 0.8 && has("silo") < 3 && nearHome("silo")) continue;
       if (p.incM > 15 && has("bastion") < 1 + p.incM / 25 && p.metal > 400 && order("bastion", this.home.x + (WORLD / 2 - this.home.x) * 0.24, this.home.z + (WORLD / 2 - this.home.z) * 0.24)) continue;
       if (p.energy > p.capE * 0.9 && p.incE > p.useE + 100 && has("fabricator") < 10 && nearHome("fabricator")) continue;
@@ -241,6 +248,7 @@ export class SkirmishAI {
       if (f.def.id === "land_factory_2") {
         // an Ull is no use against anything but Berserks
         if (this.berserks > 0) { this.berserks--; make("sniper"); continue; }
+        if (n("engineer_2") < 1 && lasting(p) > LEVELS[this.level].upgrade) { make("engineer_2"); continue; }
         const mix = this.rng.next();
         if (mix < 0.75) { make(mix < 0.6 ? "heavy_tank" : "artillery"); continue; }
       }

@@ -108,6 +108,7 @@ describe("report", () => {
     expect(a).toContain("land_factory makes: engineer, scout, raider, tank, artillery, flak.");
     expect(a).toContain("forge makes: jotun.");
     expect(a).toContain("Builders (commander, engineer, engineer_2) can build: mex, solar, land_factory, air_factory, laser_tower, aa_tower, bastion, radar, silo, fabricator. Only an engineer_2 can also start: fusion, forge. Any builder can assist one that has begun.\n");
+    expect(a).toContain("One engineer_2 is enough for a fusion and a forge. A fusion costs 2200 M and 9000 E, and gives as much as 22 solars.");
     expect(a).toContain("air_factory makes: fighter, bomber."); expect(a).toContain("air_factory_2 makes: fighter, bomber, heavy_fighter, heavy_bomber.");
     expect(a).toContain('A finished air_factory becomes an air_factory_2 with {"do":"produce","who":"#31","what":"air_factory_2"}.');
     expect(a.split("\n").find((l) => l.startsWith("- heavy_bomber: "))).toEndWith("dps 229 vs ground, but only 38 vs units and commanders");

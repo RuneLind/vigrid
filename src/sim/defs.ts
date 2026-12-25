@@ -68,7 +68,7 @@ const STRUCTURES: DefId[] = [
   "silo", "fabricator",
 ];
 /** What only a Sindre can start. Last in its menu, so that all the rest has the same key for every builder. */
-const BIG_WORKS: DefId[] = ["fusion", "forge"];
+export const BIG_WORKS: DefId[] = ["fusion", "forge"];
 
 type Spec = Partial<UnitDef> & Pick<UnitDef, "name" | "role" | "cls" | "metal" | "energy" | "work" | "hp" | "radius">;
 
