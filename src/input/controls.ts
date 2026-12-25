@@ -13,10 +13,12 @@ const FACTORY_KEYS = [...GRID_KEYS.slice(0, 7), "z"];
 /** The upgrade of the building whose choices are on show. With different ones selected together the key can make a unit instead, or nothing, and the upgrades of the others have no key: see `factoryMenu`. */
 const UPGRADE_KEY = FACTORY_KEYS[6]!;
 const DRAG = 6;
+/** Instead of the number of a button: it is still down, but what it was pressed for is gone. */
+const SPENT = -1;
 
 /** What the panel offers to build, and the key for each. A key of "" is none. */
 export interface Choice { def: DefId; key: string }
-/** The builder whose choices are on show: the one with the highest level, the first of them if there are more. The others help with all that they can build too. */
+/** The builder whose choices are on show: the one with the highest level, the first of them if there are more. An order goes to all of the selected who can build it. */
 export const foreman = (sel: Unit[], me: number): Unit | undefined => sel.reduce<Unit | undefined>((a, b) => (b.owner === me && b.def.build && b.def.cls !== "building" && (!a || b.def.level > a.def.level) ? b : a), undefined);
 /** The player's own factories, once they are finished. */
 export const factories = (sel: Unit[], me: number): Unit[] => sel.filter((u) => u.owner === me && u.def.build && u.def.cls === "building" && u.progress >= 1);
@@ -104,7 +106,11 @@ export class Controls {
     this.cancel();
     this.hooks.changed();
   }
-  cancel(): void { this.mode = null; this.overlay.place = null; this.buildKeys = false; this.hooks.changed(); }
+  /** Calls off a mode, a placing or an open menu. A button that is down while something is being placed does nothing more after that, or letting go would be a click for whoever is selected. The middle one goes on moving the view. */
+  cancel(): void {
+    if (this.overlay.place && this.down && this.down.b !== 1) { this.down.b = SPENT; this.box = this.stroke = null; }
+    this.mode = null; this.overlay.place = null; this.buildKeys = false; this.hooks.changed();
+  }
   setMode(m: Mode | null): void { this.cancel(); this.mode = m; this.hooks.changed(); }
 
   /** Per frame: held keys, hover and the placement preview. */
@@ -128,7 +134,7 @@ export class Controls {
   /** The orders a click here and now would queue, to preview the way there. */
   private upcoming(): Order[] {
     const { place: p, line } = this.overlay;
-    if (this.me < 0 || !this.onMap || this.box || (this.down?.b === 2 && (this.mode || p || (this.stroke?.length ?? 0) > 1) && !line)) return [];
+    if (this.me < 0 || !this.onMap || this.box || this.down?.b === SPENT || (this.down?.b === 2 && (this.mode || p || (this.stroke?.length ?? 0) > 1) && !line)) return [];
     if (p) return p.at.filter((_, i) => p.ok[i]).map((q) => ({ t: "build", def: p.def, ...q }));
     if (line && line.length > 1) return [{ t: this.alt ? "attackMove" : "move", ...line[line.length >> 1]! }];
     const o = this.mode ? this.modeOrder(this.mx, this.my) : this.orderAt(this.mx, this.my);

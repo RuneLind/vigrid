@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Scene3D } from "../src/render/scene.ts";
 import { ALL, BOTH } from "../src/render/sight.ts";
-import { CELL, DEFS, wasOnce, type DefId } from "../src/sim/defs.ts";
+import { CELL, DEFS, WORLD, wasOnce, type DefId } from "../src/sim/defs.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { MAX_ORDERS, Sim, type Unit } from "../src/sim/sim.ts";
 
@@ -33,7 +33,7 @@ async function hands(s: Sim, sel: Unit[], side = 0) {
     pull(path: { x: number; z: number }[]) { for (const p of path) win.emit("pointermove", at(p)); },
     drop(p: { x: number; z: number }, more = {}) { win.emit("pointerup", at(p, { button: 2, ...more })); },
     /** a button that is down and stays down */
-    hold(p: { x: number; z: number }, button: number) { canvas.emit("pointerdown", at(p, { button })); c.update(0); },
+    hold(p: { x: number; z: number }, button: number, more = {}) { canvas.emit("pointerdown", at(p, { button, ...more })); c.update(0); },
     /** a plain click, as a mode waits for */
     tap(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 0, shiftKey: false, ...more })); win.emit("pointerup", at(p, { button: 0, shiftKey: false, ...more })); },
     /** a click with two fingers */
@@ -241,6 +241,63 @@ describe("builders of two levels", () => {
     }
   });
 
+  describe("a button that is down when the placing is called off", () => {
+    type Hands = Awaited<ReturnType<typeof pair>>;
+    const die = (t: Hands, ...us: Unit[]) => { for (const u of us) t.s["hurt"](u, 1e6, 1); t.s.step(); };
+    /** Ways to call it off, and what is being placed. The last builder dies, the last that can build this dies, the match ends, or a key says so. */
+    const ways: [string, DefId, (t: Hands) => void][] = [
+      ["the last builder dies", "solar", (t) => die(t, t.e, t.sindre)],
+      ["the last Sindre dies", "fusion", (t) => die(t, t.sindre)],
+      ["the match ends", "solar", (t) => { t.s.over = { winner: 0 }; }],
+      ["Escape", "solar", () => press("Escape")],
+      ["a mode", "solar", () => press("p")],
+      ["B", "solar", () => press("b")],
+      ["B and Escape", "solar", () => { press("b"); press("Escape"); }],
+      ["another structure", "solar", () => { press("b"); press("x"); }],
+      ["a group", "solar", () => press("1", { code: "Digit1" })],
+    ];
+    /** Fingers down with a tank among the selected, `then` something, and up again. */
+    const run = async (def: DefId | null, button: number, drag: boolean, shiftKey: boolean, then: (t: Hands) => void) => {
+      const t = await pair(["engineer", "engineer_2"]), { s, e, h } = t, tank = s.spawn("tank", 0, e.x, e.z + 40, 1), at = s.findPlacement("fusion", 1024, 900)!, to = { x: at.x + 200, z: at.z };
+      let panned = 0; Object.assign(h.c["scene"].cam, { pan: () => { panned++; }, bounds: () => ({ x0: 0, z0: 0, x1: WORLD, z1: WORLD }) });
+      h.c.select([t.sindre.id, e.id, tank.id]); press("1", { code: "Digit1", altKey: true });
+      if (def) h.c.startPlace(def);
+      h.over(at); h.hold(at, button, { shiftKey }); if (drag) h.pull([to]);
+      then(t); h.over({ x: at.x + (drag ? 200 : 0), z: at.z }); h.heard(); panned = 0;
+      const shown = h.c.overlay.next.length;
+      const chosen = h.c.selection.map((u) => u.id), next = [h.c.mode, h.c.buildKeys, h.c.overlay.place?.def ?? null];
+      if (drag) h.pull([{ x: to.x + 30, z: to.z }]);
+      h.drop({ x: at.x + (drag ? 230 : 0), z: at.z }, { button, shiftKey }); h.c.update(0);
+      return { t, tank, panned, shown, kept: h.c.selection.map((u) => u.id).join() === chosen.join(), waits: [h.c.mode, h.c.buildKeys, h.c.overlay.place?.def ?? null].join() === next.join(), orders: [tank, e, t.sindre].flatMap((u) => u.orders.map((o) => o.t)), sounds: h.heard() };
+    };
+
+    for (const button of [0, 2]) test(`${button ? "right" : "left"}: letting go orders and selects nothing, and the preview says so`, async () => {
+      const wrong: string[] = []; let seen = 0;
+      for (const [name, def, then] of ways) for (const drag of [false, true]) for (const shift of [false, true]) {
+        const { shown, kept, waits, orders, sounds } = await run(def, button, drag, shift, then);
+        seen++; if (shown || !kept || !waits || orders.length || sounds.length) wrong.push(`${name}${drag ? ", drag" : ""}${shift ? ", Shift" : ""}: ${[shown ? "previewed" : "", kept ? "" : "selection changed", waits ? "" : "what came instead is gone", ...orders, ...sounds].filter(Boolean).join(" ")}`);
+      }
+      expect([seen, wrong]).toEqual([36, []]);
+    });
+
+    test("the next press is an ordinary one again", async () => {
+      const { t, tank } = await run("fusion", 2, true, false, (t) => die(t, t.sindre));
+      t.h.click({ x: 1024, z: 900 }, { shiftKey: false }); expect([tank, t.e].map((u) => u.orders.map((o) => o.t))).toEqual([["move"], ["move"]]);
+      t.h.tap({ x: 1024, z: 900 }); expect(t.h.c.selection).toEqual([]);
+    });
+
+    test("the middle button goes on moving the view", async () => {
+      for (const [name, def, then] of ways) { const { panned, kept, orders } = await run(def, 1, true, false, then); expect([name, panned, kept, orders]).toEqual([name, 1, true, []]); }
+    });
+
+    test("with only the menu open, or a placing that goes on, letting go does what it did", async () => {
+      const menu = (t: Hands) => { press("b"); t.h.c.update(0); die(t, t.e, t.sindre); };
+      expect((await run(null, 2, false, false, menu)).orders).toEqual(["move"]);
+      expect((await run(null, 0, false, false, menu)).kept).toBe(false);
+      expect((await run("solar", 0, false, false, (t) => die(t, t.sindre))).orders).toEqual(["build"]);
+    });
+  });
+
   test("another selection ends the placing, and a click on half a fusion plant sends an engineer to help with it", async () => {
     const { s, e, sindre, h } = await pair(["engineer_2"]);
     press("1", { code: "Digit1", altKey: true }); h.c.select([e.id]); press("2", { code: "Digit2", altKey: true });
@@ -332,15 +389,16 @@ describe("a line, and something else before letting go", () => {
       expect(line.line).toBeGreaterThan(rest ? 9 : 4);
       expect(new Set(line.got.flat().map((o) => `${o.t}${o.x}`)).size).toBe(2);
       for (const first of [nothing, mode, place]) {
+        const after = first === place ? off : line; // when a placing is called off, so is the line
         const cases: [string, () => void, typeof line | typeof off][] = [
           ["nothing", nothing, first === nothing ? line : off],
           ["a mode", mode, off],
           ["a placement", place, off],
-          ["a mode and Escape", () => { mode(); escape(); }, line],
-          ["Escape", escape, first === nothing ? off : line], // with nothing to call off, Escape lets go of the units
-          ["B", keys, line],
-          ["B and Escape", () => { keys(); escape(); }, line],
-          ["a group", () => press("2", { code: "Digit2", shiftKey: false }), line],
+          ["a mode and Escape", () => { mode(); escape(); }, after],
+          ["Escape", escape, first === nothing ? off : after], // with nothing to call off, Escape lets go of the units
+          ["B", keys, after],
+          ["B and Escape", () => { keys(); escape(); }, after],
+          ["a group", () => press("2", { code: "Digit2", shiftKey: false }), after],
           ["stop", () => press("s"), first === nothing ? line : off],
         ];
         for (const [name, then, want] of cases) { expect([first.name, name, rest, run(first, then, rest)]).toEqual([first.name, name, rest, want]); seen++; c.cancel(); }
