@@ -1,5 +1,6 @@
 import { DEF_IDS, DEFS, WORLD, isEngineer, type DefId } from "../sim/defs.ts";
 import { heightAt, type GameMap } from "../sim/map.ts";
+import { shortOf } from "../sim/short.ts";
 import type { Sim, Unit } from "../sim/sim.ts";
 import { GRID_KEYS, factories, factoryMenu, foreman, makers, type Choice, type Controls, type Mode } from "../input/controls.ts";
 import type { LlmDriver } from "../llm/driver.ts";
@@ -184,9 +185,9 @@ export class Hud {
     };
     set("m", p.metal, p.capM, p.incM, p.useM);
     set("e", p.energy, p.capE, p.incE, p.useE);
-    const s = $("stall");
-    s.hidden = p.eff > 0.92;
-    if (!s.hidden) s.textContent = `Out of ${p.energy / Math.max(1, p.useE) < p.metal / Math.max(1, p.useM) ? "energy" : "metal"}: building at ${Math.round(p.eff * 100)}% speed`;
+    const s = $("stall"), out = shortOf(p);
+    s.hidden = !out;
+    if (out) s.textContent = `Out of ${out}: building at ${Math.round(p.eff * 100)}% speed`;
   }
 
   private drawMini(): void {

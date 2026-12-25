@@ -1,4 +1,5 @@
 import page from "../index.html";
+import { Library, mayRead } from "./library.ts";
 import { EFFORTS, MODELS, pickProvider, type Effort, type Model, type Session } from "./providers.ts";
 import { Recordings } from "./recordings.ts";
 
@@ -18,7 +19,7 @@ function shutdown(): void { for (const id of [...sessions.keys()]) drop(id); pro
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
-const recordings = new Recordings();
+const recordings = new Recordings(), library = new Library();
 
 /** LLM turns cost money and recordings fill the disk, so another website must not be able to start them through the visitor's browser. */
 function foreign(req: Request): boolean {
@@ -31,6 +32,11 @@ const post = (f: (body: any, req: Request) => Response | Promise<Response>, read
     if (foreign(req)) return Response.json({ error: "this page may not use the LLM or keep recordings" }, { status: 403 });
     try { return await f(await read(req), req); } catch (e) { return Response.json({ error: e instanceof Error ? e.message : String(e), turn: (e as { turn?: unknown }).turn }, { status: 502 }); }
   },
+});
+
+/** For the match page. */
+const get = (f: (name: string, part: string) => Promise<Response>) => ({
+  GET: async (req: Bun.BunRequest) => { const p = req.params as Record<string, string>; return mayRead(req, ALLOWED) ? f(p.name ?? "", p.part ?? "") : Response.json({ error: "only the game's own page may read recordings" }, { status: 403 }); },
 });
 
 const server = Bun.serve({
@@ -60,6 +66,8 @@ const server = Bun.serve({
     }),
     "/api/llm/close": post((b) => { drop(b.id); return Response.json({ ok: true }); }),
     "/api/recording": post((b: Uint8Array, req) => recordings.add(new URL(req.url).searchParams, b), async (req) => new Uint8Array(await req.arrayBuffer())),
+    "/api/recordings": get(async () => Response.json(await library.list(), { headers: { "cache-control": "no-store" } })),
+    "/api/recordings/:name/:part": get((name, part) => library.file(name, part)),
   },
   fetch: () => new Response("not found", { status: 404 }),
 });

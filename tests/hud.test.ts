@@ -5,34 +5,8 @@ import type { Scene3D } from "../src/render/scene.ts";
 import { DEFS, type DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 import { ALL, BOTH } from "../src/render/sight.ts";
+import { El } from "./page.ts";
 
-/** A canvas nobody looks at. */
-const ink: object = new Proxy(() => {}, { get: (_, k) => (k === "createImageData" || k === "getImageData" ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }) : ink), apply: () => ink, set: () => true });
-/** As much of a page element as the panel uses. */
-class El {
-  kids: (El | string)[] = []; up: El | null = null;
-  hidden = false; open = false; className = ""; title = ""; src = ""; alt = ""; width = 0; height = 0;
-  onclick: ((e: object) => void) | null = null; oncontextmenu: ((e: object) => void) | null = null;
-  style = { setProperty() {} };
-  clientWidth = 274; clientHeight = 56; checked = false; disabled = false;
-  onpointermove: ((e: object) => void) | null = null; onpointerleave: (() => void) | null = null; onchange: (() => void) | null = null;
-  getBoundingClientRect() { return { left: 100, top: 0, width: this.clientWidth, height: this.clientHeight }; }
-  constructor(readonly tag: string) {}
-  classList = { toggle: (c: string, on: boolean) => { const has = new Set(this.className.split(/\s+/).filter(Boolean)); if (on) has.add(c); else has.delete(c); this.className = [...has].join(" "); } };
-  append(...k: (El | string)[]) { for (const e of k) if (e instanceof El) e.up = this; this.kids.push(...k); }
-  replaceChildren(...k: (El | string)[]) { for (const e of this.children) e.up = null; this.kids = []; this.append(...k); }
-  remove() { const up = this.up; if (up) up.kids.splice(up.kids.indexOf(this), 1); this.up = null; }
-  replaceWith(e: El) { const up = this.up!; up.kids[up.kids.indexOf(this)] = e; e.up = up; this.up = null; }
-  get children(): El[] { return this.kids.filter((e): e is El => e instanceof El); }
-  get firstChild(): El | string | null { return this.kids[0] ?? null; }
-  get lastElementChild(): El | null { return this.children.at(-1) ?? null; }
-  get textContent(): string { return this.kids.map((e) => (e instanceof El ? e.textContent : e)).join(""); }
-  set textContent(t: string) { this.replaceChildren(t); }
-  setAttribute() {}
-  /** A picture remembers its colours. */
-  getContext() { return new Proxy(ink, { set: (_, k, v) => { if (k === "fillStyle") this.src += v; return true; } }); }
-  toDataURL() { return this.src; }
-}
 const page = new Map<string, El>(), $ = (id: string) => { if (!page.has(id)) page.set(id, new El(id)); return page.get(id)!; };
 const browser = { innerWidth: 800, innerHeight: 600, devicePixelRatio: 1, getSelection: () => null as object | null, document: { getElementById: $, createElement: (t: string) => new El(t) } };
 beforeAll(() => { Object.assign(globalThis, browser); });
@@ -82,6 +56,11 @@ test("a slow click on a factory at work is heard", async () => {
   h.draw();
   h.click("Repeat", () => { f.making!.progress = 0.4; });
   expect(f.repeat).toBe(false);
+});
+
+test("the panel says what one is out of and how fast one builds, from 92% and down", async () => {
+  const { s } = setup(), h = await panel(s, []), p = s.players[0]!, says = (now: object) => { Object.assign(p, { metal: 700, energy: 0, useM: 20, useE: 100, eff: 0.281 }, now); h.draw(); return $("stall").hidden ? "" : $("stall").textContent; };
+  expect([says({}), says({ metal: 0, energy: 700, eff: 0.92 }), says({ eff: 0.93 })]).toEqual(["Out of energy: building at 28% speed", "Out of metal: building at 92% speed", ""]);
 });
 
 test("the panel upgrades a factory, shows how far it has come and calls it off", async () => {

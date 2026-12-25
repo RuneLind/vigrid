@@ -15,6 +15,7 @@ import { Sim } from "./sim/sim.ts";
 import { clock } from "./ui/clock.ts";
 import { keepEsc, toggleFull } from "./ui/full.ts";
 import { History } from "./ui/graphs.ts";
+import { Matches } from "./ui/matches.ts";
 import { $, Hud, drawMap, el, mmss } from "./ui/hud.ts";
 
 type Who = "you" | "script" | "llm";
@@ -88,6 +89,9 @@ function showMenu(): void {
   sidesForm();
   preview();
 }
+
+/** Recorded matches, to read. Only from the menu, where no match goes on. */
+const matches = new Matches($("matches"), () => served, () => shelf.offer?.rec, () => { $("menu").hidden = false; $("open-matches").focus(); });
 
 // ----------------------------------------------------------------------- match
 
@@ -207,6 +211,7 @@ async function saveRecording(): Promise<void> {
 function openHelp(): void { $<HTMLSelectElement>("pref-scroll").value = prefs.scroll; $<HTMLInputElement>("pref-zoom").value = String(prefs.zoomSpeed); $<HTMLInputElement>("pref-volume").value = String(prefs.volume); $<HTMLInputElement>("pref-mute").checked = prefs.muted; $<HTMLDialogElement>("controls").showModal(); }
 
 $("start").onclick = start;
+$("open-matches").onclick = () => { $("menu").hidden = true; matches.show(); };
 $("reroll").onclick = () => { setup.seed = 1 + Math.floor(Math.random() * 99999); $<HTMLInputElement>("seed").value = String(setup.seed); changed(); preview(); };
 $<HTMLInputElement>("seed").value = String(setup.seed);
 $("seed").onchange = () => { setup.seed = Math.min(99999, Math.max(1, Math.round(Number($<HTMLInputElement>("seed").value) || 7))); $<HTMLInputElement>("seed").value = String(setup.seed); changed(); preview(); };
