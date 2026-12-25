@@ -1,8 +1,9 @@
 import { TEAM } from "../render/scene.ts";
 import { GAPS } from "../llm/choices.ts";
-import { HOUSE, crowd, filterOrders, filterTurns, kindOf, lastAt, leadsTo, lifeOf, lostTo, marksOf, momentOf, orderKey, orderText, saidIn, sideName, turnKey, typeAt, typeName, unitName, type Asked, type Count, type Filter, type Life, type Mark, type Means, type Moment, type OrderRow, type Side, type Story, type Tab, type Turn, type TurnFilter } from "../record/story.ts";
+import { HOUSE, crowd, filterOrders, filterTurns, kindOf, lastAt, leadsTo, lifeOf, lostTo, marksOf, momentOf, orderKey, orderText, ordersIn, saidIn, sideName, turnKey, typeAt, typeName, unitName, type Asked, type Count, type Filter, type Life, type Mark, type Means, type Moment, type OrderRow, type Side, type Story, type Tab, type Turn, type TurnFilter } from "../record/story.ts";
 import type { DefId } from "../sim/defs.ts";
 import { sectorOf } from "../llm/places.ts";
+import { onward, same } from "./focus.ts";
 import { Graphs, type Measure } from "./graphs.ts";
 import { el, mmss } from "./hud.ts";
 import { Rows } from "./rows.ts";
@@ -24,7 +25,7 @@ function select<V extends string>(label: string, options: [V, string][], set: (v
   return s;
 }
 
-interface View { box: HTMLElement; /** goes to what was then */ go(tick: number): void; /** it is in sight again */ shown(): void; /** the same match, with more of it. Filters, what is chosen and the places stay */ renew(s: Story): void }
+interface View { box: HTMLElement; /** goes to what was then */ go(tick: number): void; /** it is in sight again */ shown(): void; /** the same match, with more of it. Filters, what is chosen and the places stay */ renew(s: Story): void; /** where the keys go on when one comes from elsewhere: what was opened, or the list */ home(): HTMLElement }
 /** Draws again what is in there, and leaves each text at the place it was read to. */
 function inPlace(box: HTMLElement, draw: () => void): void {
   const texts = () => [...box.querySelectorAll<HTMLElement>("pre, .answer, ol")], was = texts().map((e) => e.scrollTop), at = box.scrollTop, open = box.querySelector<HTMLDetailsElement>(".answer details")?.open;
@@ -48,9 +49,9 @@ export class MatchView {
   constructor(public s: Story) {
     this.time = new TimeLine(s, (tick, mark) => (mark ? this.open(mark) : this.go(tick)));
     const go = (tick: number) => this.go(tick), seen = (tick: number) => this.time.mark(tick), plots = el("section", { className: "graphs", ariaLabel: "How each side did" });
-    this.turns = new TurnsView(s, seen, (f) => { this.show("Orders"); this.orders.only(f); });
-    this.orders = new OrdersView(s, seen, (t, place) => { this.show("Turns"); this.turns.open(t, place); }, (id) => this.unit(id));
-    this.units = new UnitsView(s, seen, (r) => { if (r.turn) { this.show("Turns"); this.turns.open(r.turn, r.place); } else { this.show("Orders"); this.orders.open(r); } });
+    this.turns = new TurnsView(s, seen, (f) => this.over("Orders", () => this.orders.only(f)));
+    this.orders = new OrdersView(s, seen, (t, place) => this.over("Turns", () => this.turns.open(t, place)), (id) => this.unit(id));
+    this.units = new UnitsView(s, seen, (r) => (r.turn ? this.over("Turns", () => this.turns.open(r.turn!, r.place)) : this.over("Orders", () => this.orders.open(r))));
     this.economy = new EconomyView(s, () => this.time.now, go);
     this.views = { Turns: this.turns, Orders: this.orders, Units: this.units, Economy: this.economy };
     this.graphs = new Graphs(s.graphs, s.sides.map((p, i) => `${HOUSE[i]}: ${p.called}`), plots, (sec) => go(Math.round(sec * 10)));
@@ -64,7 +65,7 @@ export class MatchView {
   renew(s: Story): void {
     const { now } = this.time;
     this.s = s;
-    for (const v of Object.values(this.views)) v.renew(s);
+    onward(() => { for (const v of Object.values(this.views)) v.renew(s); }, () => this.tabs[this.tab]);
     this.graphs.renew(s.graphs);
     this.time.renew(s); this.time.mark(now); // the views have told it theirs
   }
@@ -73,7 +74,9 @@ export class MatchView {
     for (const [t, v] of Object.entries(this.views) as [Tab, View][]) { v.box.hidden = t !== tab; this.tabs[t].setAttribute("aria-selected", String(t === tab)); }
     this.views[tab].shown();
   }
-  private unit(id: number): void { this.show("Units"); this.units.open(id); }
+  /** From one view to a thing in another. */
+  private over(tab: Tab, open: () => void): void { onward(() => { this.show(tab); open(); }, () => this.views[tab].home()); }
+  private unit(id: number): void { this.over("Units", () => this.units.open(id)); }
   private go(tick: number): void { this.views[this.tab].go(tick); this.time.mark(tick); }
   /** The very thing that a mark names. A filter that hides it is taken off. */
   private open(m: Mark): void {
@@ -161,6 +164,7 @@ class TurnsView implements View {
     this.draw(this.items.find((t) => !("start" in t)) ?? this.items[0]);
   }
   shown(): void { this.rows.show(this.on ? this.items.indexOf(this.on) : -1); }
+  home(): HTMLElement { return (this.place === undefined ? undefined : this.page.querySelectorAll<HTMLElement>("ol")[0]) ?? this.rows.box; }
   renew(s: Story): void {
     const key = (t: Turn | Start) => ("start" in t ? `${t.side}` : turnKey(t)), { on } = this;
     this.s = s;
@@ -191,7 +195,8 @@ class TurnsView implements View {
     return [teamed(span("time", at(t.tick)), t.side), house(t.side), span("nr", t.turn === undefined ? "–" : String(t.turn)), span(`what ${cls}`, text), ...(t.fresh ? [el("span", { className: "tag", textContent: "new", title: `A new conversation: ${t.fresh}` })] : [])];
   }
 
-  private draw(t: Turn | Start | undefined, place?: number): void {
+  private draw(t: Turn | Start | undefined, place?: number): void { const here = this.page.contains(document.activeElement); onward(() => this.fill(t, place), (was) => (here ? same(this.page, was) ?? this.rows.box : null)); }
+  private fill(t: Turn | Start | undefined, place?: number): void {
     this.on = t; this.place = place;
     if (!t) { this.page.replaceChildren(); return; }
     this.seen(t.tick);
@@ -200,14 +205,16 @@ class TurnsView implements View {
     if ("start" in t) {
       const n = p.tokens, least = n?.more ? "at least " : "", tokens = !n ? "no answers" : [n.in || n.out ? `${least}${whole(n.in)} tokens in, ${whole(n.out)} out` : "tokens not known", spent(p)].join(", ");
       const gap = GAPS.find(([k]) => k === String(p.gap))?.[1] ?? (p.gap === undefined ? "" : `every ${p.gap} seconds`);
-      this.page.replaceChildren(teamed(el("header", {}, el("h3", { textContent: `What ${sideName(this.s, t.side)} was told at the start` }), steps, el("p", { className: "facts", textContent: [p.effort && `Effort: ${p.effort}`, gap && `reports ${gap}`, this.s.info.wait ? "the match stood still while it was thinking" : "", p.style ? `told to play like this: “${p.style}”` : "with no orders about how to play"].filter(Boolean).join(", ") }), el("p", { className: "facts", textContent: `In the whole match: ${tokens}` }), ...said(p.unheard)), t.side), text("report whole", p.brief ?? "The recording does not have it."));
+      this.page.replaceChildren(teamed(el("header", {}, el("h3", { textContent: `What ${sideName(this.s, t.side)} was told at the start` }), steps, el("p", { className: "facts", textContent: [p.effort && `Effort: ${p.effort}`, gap && `reports ${gap}`, this.s.info.wait ? "the match stood still while it was thinking" : "", p.style ? `told to play like this: “${p.style}”` : "with no orders about how to play"].filter(Boolean).join(", ") }), el("p", { className: "facts", textContent: `${this.s.how ? "In the whole match" : `Up to ${at(this.s.length)}`}: ${tokens}` }), ...said(p.unheard)), t.side), text("report whole", p.brief ?? "The recording does not have it."));
       return;
     }
     const name = t.turn === undefined ? "No report" : `Turn ${t.turn}`, tokens = t.inTokens === undefined && t.outTokens === undefined ? [] : [`${whole(t.inTokens ?? 0)} tokens in, ${whole(t.outTokens ?? 0)} out`, price(t.costUsd)];
     const facts = [t.report === undefined ? `At ${at(t.tick)}` : `Report at ${at(t.tick)}`, t.back === undefined ? "no answer in the recording" : t.state === "failed" ? `failed at ${at(t.back)}` : `answered at ${at(t.back)}`, ...(t.ms === undefined ? [] : [`thought for ${(t.ms / 1000).toFixed(1)} s`]), ...tokens];
     const { plan, notes, say } = saidIn(t.text), part = (h: string, v?: string) => (v ? [el("h5", { textContent: h }), el("p", { textContent: v })] : []), told = [...part("Plan", plan), ...part("Notes to itself", notes), ...part("Says to the opponent", say)];
     const raw = t.text === undefined ? [] : told.length ? [el("details", {}, el("summary", { textContent: "The whole answer, word for word" }), text("raw", t.text))] : [text("raw", t.text)];
-    const orders = t.asked.map((a, n) => this.order(t, a, n, n === place)), none = t.state === "answered" && !t.unused ? (t.done === undefined ? "The recording stops before they were carried out." : "It gave no orders.") : "Nothing was ordered.";
+    const never = t.unused === undefined ? undefined : ordersIn(t.text), head = never?.length ? `Its orders were never given: ${t.unused}` : `What became of its orders${t.done === undefined ? "" : `, at ${at(t.done)}`}`;
+    const orders = never?.map((text, n) => el("li", {}, el("span", { className: "nr", textContent: String(n + 1) }), el("span", { className: "text", textContent: text }), el("b", { className: "quiet", textContent: "Not given" }))) ?? t.asked.map((a, n) => this.order(t, a, n, n === place));
+    const none = t.state !== "answered" ? "Nothing was ordered." : t.unused !== undefined && !never ? `If there were orders in it, they were never given: ${t.unused}.` : t.unused === undefined && t.done === undefined ? "The recording stops before they were carried out." : "It gave no orders.";
     this.page.replaceChildren(
       teamed(el("header", {}, el("h3", { textContent: `${name} of ${sideName(this.s, t.side)}` }), steps, el("p", { className: "facts", textContent: facts.join(" · ") }),
         ...(t.fresh ? [el("p", { className: "fresh", textContent: `A new conversation began here: ${t.fresh}. It remembers only what is in the report.` })] : []), ...said(t.heard),
@@ -215,7 +222,7 @@ class TurnsView implements View {
       el("div", { className: "pair" },
         el("section", { ariaLabel: "Report" }, el("h4", { textContent: "The report it got" }), text("report", t.report ?? "It got no report in this turn.")),
         el("section", { ariaLabel: "Answer" }, el("h4", { textContent: "What it answered" }), el("div", { className: "answer", tabIndex: 0 }, ...told, ...raw, ...(t.text === undefined ? [el("p", { className: "quiet", textContent: "There is no answer." })] : [])))),
-      el("section", { className: "asked", ariaLabel: "Orders" }, el("h4", { textContent: `What became of its orders${t.done === undefined ? "" : `, at ${at(t.done)}`}` }), orders.length ? el("ol", { tabIndex: 0 }, ...orders) : el("p", { className: "quiet", textContent: none })),
+      el("section", { className: "asked", ariaLabel: "Orders" }, el("h4", { textContent: head }), orders.length ? el("ol", { tabIndex: 0 }, ...orders) : el("p", { className: "quiet", textContent: none })),
     );
   }
   private order(turn: Turn, a: Asked, place: number, on: boolean): HTMLElement {
@@ -235,7 +242,7 @@ class OrdersView implements View {
   private on: OrderRow | undefined;
   private count = el("span", { className: "count" });
   private more = el("div", { className: "more" });
-  private chip = button("", () => { this.filter.turn = this.filter.place = undefined; this.update(); });
+  private chip = button("", () => onward(() => { this.filter.turn = this.filter.place = undefined; this.update(); }, () => this.home()));
   private sidePick: HTMLSelectElement; private kindPick: HTMLSelectElement; private unitPick: HTMLInputElement;
 
   constructor(private s: Story, private seen: (tick: number) => void, private toTurn: (t: Turn, place?: number) => void, private toUnit: (id: number) => void) {
@@ -248,6 +255,7 @@ class OrdersView implements View {
     this.update();
   }
   shown(): void { this.rows.paint(); }
+  home(): HTMLElement { return this.rows.box; }
   renew(s: Story): void {
     const { on, filter: { turn } } = this;
     this.s = s;
@@ -295,7 +303,7 @@ class UnitsView implements View {
   private rows: Rows<Life>;
   private list: Life[] = [];
   private title = el("h4");
-  private all = button("All losses", () => this.losses());
+  private all = button("All losses", () => onward(() => this.losses(), () => this.home()));
   private story = el("div", { className: "story", tabIndex: 0 });
   private marked: HTMLElement | undefined;
   private tables = el("div", { className: "tables", tabIndex: 0 });
@@ -324,6 +332,7 @@ class UnitsView implements View {
     this.story.scrollTop = scrollTop;
   }
   shown(): void { this.rows.paint(); }
+  home(): HTMLElement { return this.on ? this.story : this.rows.box; }
   losses(chosen?: Life): void { this.type = undefined; this.mark(); this.set("Lost, in the order it happened", this.s.losses, chosen); }
   private set(title: string, list: Life[], chosen?: Life): void { this.title.textContent = title; this.all.hidden = !this.type; this.list = list; this.rows.set(list, chosen); this.tell(chosen); }
   private mark(row?: HTMLElement): void { this.marked?.classList.remove("on"); this.marked = row; row?.classList.add("on"); }
@@ -338,9 +347,14 @@ class UnitsView implements View {
     this.set(`${typeName(this.s, type)} of ${HOUSE[side]}`, this.were(side, type), chosen);
   }
 
-  private line({ id, side, gone, finished, started }: Life): Node[] {
-    const { s } = this;
-    return [teamed(span("time", at(gone?.tick ?? finished ?? started ?? 0)), side), house(side), span("name", unitName(s, id, gone?.tick)), span(`what ${gone ? "" : "quiet"}`, !gone ? (finished === undefined && started !== undefined && s.units.get(id)!.types[0]!.type !== "commander" ? "never finished" : "stood to the end") : gone.how === "fell" ? "fell with its commander" : `lost to ${lostTo(s, gone, side)}${gone.built < 1 ? ", not finished" : ""}`)];
+  /** Of one that is not gone: how it was at the end, or where the recording stops, which is not the end of the match. */
+  private stood({ finished, started, types }: Life): string {
+    const { s } = this, site = finished === undefined && started !== undefined && types[0]!.type !== "commander";
+    return s.how ? (site ? "never finished" : "stood to the end") : `${site ? "not finished" : "still standing"} at ${at(s.length)}`;
+  }
+  private line(u: Life): Node[] {
+    const { s } = this, { id, side, gone, finished, started } = u;
+    return [teamed(span("time", at(gone?.tick ?? finished ?? started ?? 0)), side), house(side), span("name", unitName(s, id, gone?.tick)), span(`what ${gone ? "" : "quiet"}`, !gone ? this.stood(u) : gone.how === "fell" ? "fell with its commander" : `lost to ${lostTo(s, gone, side)}${gone.built < 1 ? ", not finished" : ""}`)];
   }
   private tell(u?: Life, long = false): void {
     const { s } = this;
@@ -348,10 +362,10 @@ class UnitsView implements View {
     if (!u) { this.story.replaceChildren(el("p", { className: "quiet", textContent: "Choose a unit to read its story, or a type in the tables." })); return; }
     if (u.gone) this.seen(u.gone.tick);
     const events = lifeOf(s, u.id), item = (e: (typeof events)[number]) => el("li", { className: e.bad ? "bad" : "" }, el("span", { className: "time", textContent: at(e.tick) }), el("span", { textContent: e.text }),
-      ...(e.row ? [el("i", { className: kindOf(e.row), textContent: e.row.got === "taken" && !e.row.why ? "" : `${GOT[e.row.got]}${e.row.why ? `: ${e.row.why}` : e.row.took ? (e.row.took.includes(u.id) ? ", also by this one" : ", not by this one") : ""}` }), button(e.row.turn ? `Turn ${e.row.turn.turn}` : "Order", () => this.toOrder(e.row!))] : e.unit !== undefined && s.units.has(e.unit) ? [el("i"), button(`#${e.unit}`, () => this.open(e.unit!))] : []));
-    const ol = el("ol", {}, ...events.slice(0, long ? Infinity : FIRST).map(item)), left = long ? [] : events.slice(FIRST), { gone } = u;
-    const more = button(`Show ${left.length} more`, () => { more.remove(); this.long = true; ol.append(...left.map(item)); });
-    this.story.replaceChildren(teamed(el("h5", { textContent: `${unitName(s, u.id)} of ${HOUSE[u.side]}` }), u.side), ...(gone ? [el("p", { className: "bad", textContent: `${gone.how === "fell" ? "Fell with its commander" : `Lost to ${lostTo(s, gone, u.side)}`} at ${at(gone.tick)} in ${sectorOf(gone.x, gone.z)}` })] : []), ol, ...(left.length ? [more] : []));
+      ...(e.row ? [el("i", { className: kindOf(e.row), textContent: e.row.got === "taken" && !e.row.why ? "" : `${GOT[e.row.got]}${e.row.why ? `: ${e.row.why}` : e.row.took ? (e.row.took.includes(u.id) ? ", also by this one" : ", not by this one") : ""}` }), button(e.row.turn ? `Turn ${e.row.turn.turn}` : "Order", () => this.toOrder(e.row!))] : e.unit !== undefined && s.units.has(e.unit) ? [el("i"), button(`#${e.unit}`, () => onward(() => this.open(e.unit!), () => this.home()))] : []));
+    const ol = el("ol", {}, ...events.slice(0, long ? Infinity : FIRST).map(item)), left = long ? [] : events.slice(FIRST), { gone } = u, stood = gone || s.how ? "" : this.stood(u);
+    const more = button(`Show ${left.length} more`, () => onward(() => { more.remove(); this.long = true; ol.append(...left.map(item)); }, () => this.story));
+    this.story.replaceChildren(teamed(el("h5", { textContent: `${unitName(s, u.id)} of ${HOUSE[u.side]}` }), u.side), ...(gone ? [el("p", { className: "bad", textContent: `${gone.how === "fell" ? "Fell with its commander" : `Lost to ${lostTo(s, gone, u.side)}`} at ${at(gone.tick)} in ${sectorOf(gone.x, gone.z)}` })] : []), ...(stood ? [el("p", { className: "quiet", textContent: `${stood[0]!.toUpperCase()}${stood.slice(1)}, when the recording stopped.` })] : []), ol, ...(left.length ? [more] : []));
     this.story.scrollTop = 0;
   }
 
@@ -366,7 +380,7 @@ class UnitsView implements View {
       el("thead", {}, el("tr", {}, ...head.map(([textContent, title]) => el("th", { textContent, title, scope: "col" })))),
       el("tbody", {}, ...list.map(([type, c]) => { const row = el("tr", {}, el("th", { scope: "row" }, button(typeName(s, type), () => this.ofType(side, type))), ...cells(c), el("td", { className: "to", textContent: to(c) })); row.dataset.type = `${side} ${type}`; return row; })),
       el("tfoot", {}, el("tr", {}, el("th", { scope: "row", textContent: "All" }), ...cells(sum), el("td", { className: "to", textContent: `${whole(built)} built and upgraded` }))),
-    ), el("p", { className: off ? "warn" : "quiet", textContent: off ? `The end screen said ${stats.built} built, ${stats.lost} lost and ${stats.killed} destroyed, so something is missing in this recording.` : "The small numbers are metal, as much of it as was built." })), side);
+    ), el("p", { className: off ? "warn" : "quiet", textContent: off ? `The end screen said ${stats.built} built, ${stats.lost} lost and ${stats.killed} destroyed, so something is missing in this recording.` : `${s.how ? "" : `Counted up to ${at(s.length)}, when the recording stopped. `}The small numbers are metal, as much of it as was built.` })), side);
   }
 }
 
@@ -401,14 +415,15 @@ class EconomyView implements View {
     this.sum(); this.go(0);
   }
   shown(): void { this.go(this.now()); this.draw(); }
+  home(): HTMLElement { return this.then; }
   draw(): void { this.graphs.draw(); }
   renew(s: Story): void { this.s = s; this.graphs.renew(s.economy.graphs); this.sum(); this.go(this.tick); }
   private sum(): void {
-    const line = (textContent: string, className = "") => el("p", { textContent, className });
+    const { how, length } = this.s, till = how ? "" : ` up to ${at(length)}`, line = (textContent: string, className = "") => el("p", { textContent, className });
     const told = ({ noted, short, made, wrecks, full }: Means) => [
       ...short.map((o) => line(`Short of ${o.of} for ${at(o.ticks)}, first at ${at(o.first)}. Building ran at ${Math.round(o.slowest * 100)}% at the slowest.`, "warn")),
-      ...(!noted ? [line("The recording has nothing of its metal and energy.")] : short.length ? [] : [line("Never short of metal or energy.")]),
-      ...(made === undefined ? [] : [line(`${whole(made)} metal gathered in all${!wrecks ? "" : wrecks < 100 ? ", a little of it from wrecks" : `, about ${whole(rough(wrecks))} of it from wrecks`}.`)]),
+      ...(!noted ? [line("The recording has nothing of its metal and energy.")] : short.length ? [] : [line(`Never short of metal or energy${till}.`)]),
+      ...(made === undefined ? [] : [line(`${whole(made)} metal gathered${till || " in all"}${!wrecks ? "" : wrecks < 100 ? ", a little of it from wrecks" : `, about ${whole(rough(wrecks))} of it from wrecks`}.`)]),
       ...(full ? [line(`The metal store was full for ${at(full)}, and what did not fit was lost.`, "warn")] : []),
     ];
     this.sums.replaceChildren(...this.s.economy.sides.map((e, i) => teamed(el("section", { className: "sum" }, el("h4", { textContent: `${HOUSE[i]}: ${this.s.sides[i]!.called}` }), ...told(e)), i)));

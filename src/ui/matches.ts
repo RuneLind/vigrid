@@ -5,6 +5,7 @@ import { readLog } from "../record/log.ts";
 import { pack, unpack, unzip } from "../record/pack.ts";
 import type { Recorder } from "../record/recorder.ts";
 import { HOUSE, called, tell, type Story } from "../record/story.ts";
+import { onward, usable } from "./focus.ts";
 import { el } from "./hud.ts";
 import { MatchView, at, price, spent } from "./match.ts";
 import { Rows } from "./rows.ts";
@@ -16,7 +17,7 @@ type Ending = Pick<Glance, "how" | "winner" | "length">;
 /** "Haiku 5.5 won", or why nobody did. */
 function ending({ how, winner, length }: Ending, names: string[], playing = false): string {
   if (winner !== undefined) return `${(names[0] === names[1] ? HOUSE[winner] : names[winner]) ?? "Nobody"} won`;
-  return how === "limit" ? "No winner: the time was up" : how ? "No winner: the match was left" : playing ? "Still being played" : `No end: cut off at ${at(length)}`;
+  return how === "limit" ? "No winner: the time was up" : how ? "No winner: the match was left" : playing ? "Still being played" : `No end yet: ${at(length)} so far`; // nothing tells the server whether it was cut off or is paused
 }
 /** What the models cost: each of two, and both together. */
 function bill(s: Story): string[] {
@@ -45,7 +46,10 @@ export class Matches {
   private note = el("p", { className: "note" }); private trouble = el("p", { className: "bad", role: "alert" });
   /** why the list cannot be read. It has a line of its own, as it comes and goes while a failed opening stands in the other */
   private unread = el("p", { className: "bad", role: "alert" });
-  private mine = el("p", { className: "mine", hidden: true });
+  private memory = button("Open it", () => {});
+  private mine = el("p", { className: "mine", hidden: true }, "The match you just played is still in memory. ", this.memory);
+  /** what had the focus when the list was left for a match. It is there that one comes back to */
+  private came: HTMLElement | null = null;
   private file = el("input", { type: "file", accept: ".vigrid", hidden: true }) as HTMLInputElement;
   private holder = el("div", { className: "holder" });
   private title = el("h2", { tabIndex: -1 }); private facts = el("p", { className: "facts" }); private warn = el("p", { className: "warn" });
@@ -70,7 +74,7 @@ export class Matches {
   }
 
   /** Opens the page, at the list. */
-  show(): void { this.root.hidden = false; this.close(); }
+  show(): void { this.root.hidden = false; this.came = null; this.close(); }
   private hide(): void { this.asked++; this.rest(); this.root.hidden = true; this.trouble.textContent = ""; this.holder.replaceChildren(); this.view = null; this.menu(); }
   /** Back to the list. */
   private close(): void {
@@ -79,10 +83,11 @@ export class Matches {
     this.one.hidden = true; this.list.hidden = false; this.unread.textContent = "";
     const rec = this.last();
     this.mine.hidden = !rec;
-    if (rec) this.mine.replaceChildren("The match you just played is still in memory. ", button("Open it", () => void this.open("this match", async () => ({ log: new TextDecoder().decode(rec.log.from()) }))));
+    if (rec) this.memory.onclick = () => void this.open("this match", async () => ({ log: new TextDecoder().decode(rec.log.from()) }));
     this.rows.box.hidden = !this.served();
     this.note.textContent = this.served() ? "Every match is kept on the machine that runs the server. Choose one to read what each side was told, ordered, built and lost." : "This page keeps no matches. Choose “Save recording” when a match ends, and open the file here.";
-    if (this.served()) { this.rows.say(READING); void this.fill(); this.rows.box.focus(); } else this.list.querySelector<HTMLElement>(".go")!.focus();
+    if (this.served()) { this.rows.say(READING); void this.fill(); }
+    (usable(this.came) ? this.came! : this.served() ? this.rows.box : this.list.querySelector<HTMLElement>(".go")!).focus();
   }
 
   private key(e: KeyboardEvent): void {
@@ -156,15 +161,17 @@ export class Matches {
       if (on) { on.renew(s); from = { ...from!, playing: true }; } // it was only paused
       const view = on ?? new MatchView(s), names = s.sides.map((p) => p.called);
       this.title.replaceChildren(...names.flatMap((p, i) => { const e = el("span", { textContent: `${HOUSE[i]}: ${p}` }); e.style.setProperty("--c", `var(--${i ? "b" : "a"})`); return i ? [" against ", e] : [e]; }));
-      this.facts.textContent = [ending(s, names, from?.playing), `map ${s.info.seed}`, `${at(s.length)} long`, when(s.info.started), `version ${s.info.version}`, ...bill(s)].join(" · ");
+      const how = ending(s, names, from?.playing), far = `${at(s.length)} ${s.how ? "long" : "so far"}`;
+      this.facts.textContent = [how, `map ${s.info.seed}`, ...(how.endsWith(far) ? [] : [far]), when(s.info.started), `version ${s.info.version}`, ...bill(s)].join(" · ");
       this.warn.textContent = [note, s.how ? (s.whole ? "" : "What came after the end of the match cannot be read.") : from?.playing ? `This match was still being played when it was read. Here is all of it up to ${at(s.length)}.` : `This recording has no end. Here is all there is of it, up to ${at(s.length)}.`].filter(Boolean).join(" ");
       this.said.textContent = "";
-      this.again.hidden = !from || !!s.how; this.again.onclick = () => void this.open(name, read, from, save, view);
+      onward(() => { this.again.hidden = !from || !!s.how; }, () => this.title); this.again.onclick = () => void this.open(name, read, from, save, view);
       this.save.hidden = !save; this.save.onclick = () => void save?.().catch((e: Error) => `Nothing was saved: ${e.message}. You can try again.`).then((said) => { if (this.view === view) this.said.textContent = said; else if (said) this.trouble.textContent = `${name}: ${said}`; });
       this.rest();
-      if (on) { if (this.again.hidden) this.title.focus(); return; } // the button that had it is gone
+      if (on) return;
       this.view = view;
       this.holder.replaceChildren(view.box);
+      this.came = document.activeElement as HTMLElement | null;
       this.list.hidden = true; this.one.hidden = false;
       this.title.focus();
     } catch (e) { if (n === this.asked) { if (on) this.said.textContent = `What is new cannot be read: ${(e as Error).message}. You can try again.`; else (this.one.hidden ? this.trouble : this.warn).textContent = `${name} cannot be opened: ${(e as Error).message}`; } }

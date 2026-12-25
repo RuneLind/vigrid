@@ -321,10 +321,21 @@ export const called = (p: Pick<Contestant, "name" | "who" | "level" | "model">):
 /** "Fjord (Haiku 5.5)": the same model can play both sides. */
 export const sideName = (s: Pick<Story, "sides">, side: number): string => `${HOUSE[side]} (${s.sides[side]?.called})`;
 
+const answerIn = (text: string) => JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)) as Record<string, unknown>;
+/** The orders in an answer that was not used, as the model wrote them. None: they cannot be read. `parseReply` checks them for a match, but it would make the page a third larger. */
+export function ordersIn(text = ""): string[] | undefined {
+  try {
+    const { orders } = answerIn(text);
+    return orders == null ? [] : !Array.isArray(orders) ? undefined : orders.map((order: unknown) => {
+      const o = Object.fromEntries(Object.entries(order ?? {}).flatMap(([k, v]) => (v === null ? [] : [[k, Array.isArray(v) ? v.join(",") : v]]))), plain = typeof order === "object" && typeof o.do === "string" && Object.values(o).every((v) => typeof v !== "object");
+      return wrote(plain ? { order: o as LlmOrder, got: "taken" } : { order, got: "unreadable", why: "" });
+    });
+  } catch { return undefined; }
+}
 /** What an answer says besides its orders, as far as it can be read. */
 export function saidIn(text = ""): { plan?: string; notes?: string; say?: string } {
   try {
-    const o = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)) as Record<string, unknown>, get = (k: string) => (o[k] === undefined || o[k] === null || o[k] === "" ? undefined : typeof o[k] === "string" ? o[k] : JSON.stringify(o[k]));
+    const o = answerIn(text), get = (k: string) => (o[k] === undefined || o[k] === null || o[k] === "" ? undefined : typeof o[k] === "string" ? o[k] : JSON.stringify(o[k]));
     return { plan: get("plan"), notes: get("notes"), say: get("say") };
   } catch { return {}; }
 }

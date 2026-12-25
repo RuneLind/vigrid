@@ -18,6 +18,8 @@ export class Rows<T> {
     this.box = el("div", { className: "rows", tabIndex: 0, role: "listbox", ariaLabel: label }, this.tall);
     this.box.onscroll = () => this.paint();
     new ResizeObserver(() => this.paint()).observe(this.box);
+    // so that the mouse gives it the focus anew: or it keeps the ring it had from the keys, and what a click opens has one too
+    this.box.onmousedown = () => this.box.blur();
     // the list can have moved under the pointer by the second click, which means the row of the first
     this.box.onclick = (e) => { if (e.detail > 1) return; const row = (e.target as HTMLElement).closest<HTMLElement>("[data-n]"); this.hit = !!row; if (row) this.choose(Number(row.dataset.n), !!(e.target as HTMLElement).closest(".link")); };
     this.box.ondblclick = () => { if (this.hit) this.choose(this.chosen, true); };

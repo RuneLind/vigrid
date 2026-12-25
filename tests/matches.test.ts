@@ -5,7 +5,7 @@ import { gzipSync } from "node:zlib";
 import { DEFS } from "../src/sim/defs.ts";
 import type { Matches } from "../src/ui/matches.ts";
 import type { Rows } from "../src/ui/rows.ts";
-import { El } from "./page.ts";
+import { Doc, El } from "./page.ts";
 
 /** Requests wait here until a test answers them, and what was put off until a test lets the time pass. */
 let asked: { path: string; answer(body: object, status?: number): void; send(body: BodyInit, status?: number): void; fail(): void }[] = [], later = new Map<number, () => void>(), ids = 0;
@@ -13,13 +13,15 @@ const real = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clear
 const settle = () => new Promise<void>((r) => real.setTimeout(r, 5));
 const browser = {
   devicePixelRatio: 1, CSS: { escape: (t: string) => t }, ResizeObserver: class { constructor(private seen: () => void) {} observe() { this.seen(); } }, HTMLInputElement: class {},
-  document: { createElement: (t: string) => new El(t), addEventListener() {}, activeElement: null as unknown },
+  document: new Doc(),
   fetch: (url: string) => new Promise<Response>((ok, no) => asked.push({ path: url.replace("/api/recordings", ""), answer: (body, status = 200) => ok(Response.json(body, { status })), send: (body, status = 200) => ok(new Response(body, { status })), fail: () => no(new TypeError("Failed to fetch")) })),
   setTimeout: (f: () => void) => { later.set(++ids, f); return ids; }, clearTimeout: (n: number) => later.delete(n),
 };
 beforeAll(() => { Object.assign(globalThis, browser); });
 afterAll(() => { for (const k of ["devicePixelRatio", "CSS", "ResizeObserver", "HTMLInputElement", "document"]) delete (globalThis as Record<string, unknown>)[k]; Object.assign(globalThis, real); }); // other test files share this process
 beforeEach(() => { asked = []; later.clear(); });
+
+const doc = browser.document;
 
 const HIGH = 46;
 const names = (n: number, from = 0) => Array.from({ length: n }, (_, i) => `match-${from + n - 1 - i}`);
@@ -44,6 +46,7 @@ function hand(box: El, high: number) {
 const find = (e: El, text: string): El | undefined => e.children.map((k) => (k.tag === "button" && k.textContent === text ? k : find(k, text))).find(Boolean);
 async function page(memory = false) {
   const { Matches } = await import("../src/ui/matches.ts"), root = new El("main");
+  doc.body.replaceChildren(root);
   const m = new Matches(root as unknown as HTMLElement, () => true, () => (memory ? { log: { from: () => new TextEncoder().encode(LOG) } } : undefined) as never, () => {}) as Matches, box = m["rows"].box as unknown as El;
   box.clientHeight = 500; // ten rows and most of another
   m.show(); await settle();
@@ -306,6 +309,79 @@ describe("\"Read what is new\"", () => {
     await p.press("Read what is new"); p.of("/m0/log").fail(); await settle(); await settle();
     expect(p.saying()).toContain("What is new cannot be read: Failed to fetch"); expect(p.m["view"]).toBe(view);
     await p.again(jsonl([HEAD, ...rounds(4)])); expect(p.saying()).not.toMatch(/Nothing new|cannot/);
+  });
+});
+
+describe("who uses the keys keeps the place", () => {
+  /** What has the focus, by its name. */
+  const at = () => { const e = doc.focused; return e.tag === "button" ? e.textContent : e.ariaLabel || e.className || e.tag; };
+  /** Enter on a button, or on what is found by a class. The page does not scroll for the focus. */
+  const enter = (e: El | null | undefined) => { e!.focus(); expect(doc.focused === e).toBe(true); const { jumps } = doc; e!.onclick!({}); expect(doc.jumps).toBe(jumps); return at(); };
+  async function match(...lines: object[]) {
+    const p = await served({}); await p.open(0, jsonl([HEAD, ...(lines.length ? lines : [...rounds(4), END])]));
+    const v = p.m["view"]!, box = (tab: "turns" | "orders" | "units") => v[tab].box as unknown as El;
+    for (const tab of ["turns", "orders", "units"] as const) (v[tab]["rows" as "box"] as unknown as Rows<unknown>).box["clientHeight" as never] = 300 as never;
+    return { ...p, v, box, press1: (text: string) => enter(find(p.one, text)), heading: () => box("turns").querySelector(".turn")!.children[0]!.children[0]!.textContent };
+  }
+
+  test("\"Next turn\" and \"Previous turn\" again and again, and at the last one the list", async () => {
+    const p = await match(), next = () => p.press1("Next turn"), back = () => p.press1("Previous turn");
+    expect([next(), next(), p.heading()]).toEqual(["Next turn", "Next turn", "Turn 2 of Fjord (Haiku 5.5)"]);
+    expect([next(), next(), next(), next(), next(), p.heading()]).toEqual(["Next turn", "Next turn", "Next turn", "Next turn", "Turns", "Turn 4 of Ember (Sonnet 5.6)"]);
+    expect([back(), back()]).toEqual(["Previous turn", "Previous turn"]);
+    p.v["turns"].step(-9); p.v["turns"]["draw"](p.v["turns"]["items"][1]); expect(back()).toBe("Turns");
+  });
+
+  test("an arrow key while one reads the report: the next one has the focus", async () => {
+    const p = await match(); p.box("turns").querySelector(".report")!.focus(); p.v.step(1); expect(at()).toBe("report");
+  });
+
+  test("from an order in a turn to its commands and back, and off with the ✕", async () => {
+    const p = await match(); p.press1("Next turn");
+    expect([p.press1("1 command"), p.v["tab"]]).toEqual(["Orders", "Orders"]);
+    p.v["orders"]["rows"]["choose"](0); expect([enter(p.box("orders").querySelector(".go")), p.v["tab"]]).toEqual(["ol", "Turns"]);
+    p.press1("1 command"); expect(enter(p.v["orders"]["chip"] as unknown as El)).toBe("Orders");
+    const row = p.v["orders"]["rows"]; row.box.focus(); row["choose"](1, true); expect([at(), p.v["tab"]]).toEqual(["ol", "Turns"]); // Enter on a row
+  });
+
+  test("from an order to its unit, through the stories, and to all losses", async () => {
+    const tank = { id: 9, type: "tank", side: 0, x: 1, z: 1 }, made = Array.from({ length: 160 }, (_, i) => ({ tick: 520 + i, e: "finished", ...tank, id: 100 + i, factory: 8 }));
+    const p = await match({ tick: 0, e: "started", id: 8, type: "land_factory", side: 0, x: 1, z: 1, built: 1 }, ...rounds(4), { tick: 500, e: "finished", ...tank, factory: 8 }, { tick: 510, e: "command", side: 0, cmd: { c: "stop", units: [8] } }, ...made, END), v = p.v;
+    v["show"]("Orders"); v["orders"].open(v.s.orders.find((r) => r.units[0] === 8)!);
+    expect([enter((p.box("orders").querySelector(".chips")!).children[0]), v["tab"]]).toEqual(["story", "Units"]);
+    expect(p.press1("Show 13 more")).toBe("story");
+    expect([p.press1("#9"), v["units"]["story"].children[0]!.textContent]).toEqual(["story", "Huskarl #9 of Fjord"]);
+    expect(p.press1("All losses")).toBe("Units");
+    v["units"].open(8); expect([p.press1("Order"), v["tab"]]).toEqual(["Orders", "Orders"]);
+  });
+
+  test("when more is read meanwhile: on the same button, and else on the view that is open", async () => {
+    const p = await match(...rounds(4)), more = async (n: number) => { await p.press("Read what is new"); return async () => { p.of("/m0/log").send(jsonl([HEAD, ...rounds(n)])); await settle(); await settle(); return at(); }; };
+    let come = await more(5); find(p.one, "Next turn")!.focus(); expect(await come()).toBe("Next turn");
+    p.v["show"]("Units"); come = await more(6); find(p.box("units"), "Huskarl")!.focus(); expect(await come()).toBe("Units");
+  });
+
+  test("who types in a field meanwhile keeps the field, also when the match has ended", async () => {
+    const p = await match(...rounds(4)), field = p.v["orders"]["unitPick"] as unknown as El, done = async () => { p.of("/m0/log").send(jsonl([HEAD, ...rounds(4), END])); await settle(); await settle(); };
+    p.v["show"]("Orders"); p.v["orders"].only({ turn: p.v.s.turns[0]! }); field.focus(); field.value = "tank"; (field as unknown as { oninput(): void }).oninput(); expect(doc.focused === field).toBe(true);
+    await p.press("Read what is new"); field.focus(); await done(); expect(p.shown("Read what is new")).toBe(false); expect(doc.focused === field).toBe(true);
+    const q = await match(...rounds(4)), again = find(q.one, "Read what is new")!; again.focus(); again.onclick!({}); q.of("/m0/log").send(jsonl([HEAD, ...rounds(4), END])); await settle(); await settle(); expect(at()).toBe("h2");
+  });
+
+  test("back in the list: where one opened the match", async () => {
+    const p = await page(true); await p.reply(listed(names(3), 0));
+    find(p.root, "Open it")!.focus(); await p.press("Open it"); expect(at()).toBe("h2"); await p.press("All matches"); expect(at()).toBe("Open it");
+    find(p.root, "Open a file")!.focus(); void p.m["open"]("a.vigrid", async () => ({ log: LOG })); await settle(); await p.press("All matches"); expect(at()).toBe("Open a file");
+    p.box.focus(); void p.m["open"]("a.vigrid", async () => ({ log: LOG })); await settle(); await p.press("All matches"); expect(at()).toBe("Matches");
+  });
+});
+
+describe("a match without an end", () => {
+  test("is said to have none yet, for the server cannot know whether it goes on", async () => {
+    const row = (p: Awaited<ReturnType<typeof served>>) => p.box.querySelector(".won")!.textContent, cut = { glance: { seed: 3, players: HEAD.players, length: 225, cost: null } };
+    const p = await served(cut); expect(row(p)).toBe("No end yet: 0:22 so far"); expect(row(await served({ ...cut, playing: true }))).toBe("Still being played");
+    await p.open(0, jsonl([HEAD, ...rounds(2)])); expect(p.facts()).toStartWith("No end yet: 0:21 so far · map 3 · 25 Dec"); expect(p.facts()).not.toContain("long");
+    const q = await served({}); await q.open(0, jsonl([HEAD, ...rounds(2), END])); expect(q.facts()).toContain(" · 15:00 long · ");
   });
 });
 

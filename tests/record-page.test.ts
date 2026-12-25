@@ -5,7 +5,7 @@ import { DEFS } from "../src/sim/defs.ts";
 import type { MatchView } from "../src/ui/match.ts";
 import { El } from "./page.ts";
 
-const browser = { devicePixelRatio: 1, document: { createElement: (t: string) => new El(t) }, ResizeObserver: class { observe() {} } };
+const browser = { devicePixelRatio: 1, CSS: { escape: (t: string) => t }, document: { createElement: (t: string) => new El(t) }, ResizeObserver: class { observe() {} } };
 beforeAll(() => { Object.assign(globalThis, browser); });
 afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Record<string, unknown>)[k]; }); // other test files share this process
 
@@ -203,5 +203,45 @@ describe("the economy", () => {
     v["economy"].draw(); expect(v["economy"]["graphs"]["rows"].map((r) => r.now.map((b) => b.textContent))).toEqual([["512", "–"], ["1000", "–"], ["100%", "–"]]);
     v["go"](890); expect(see(v).rows["Its commander"]).toBeUndefined();
     const left = await open([PERSON, PERSON], end(4)); expect(see(left).whole[0]).toEqual(["The recording has nothing of its metal and energy.", "0 metal gathered in all."]);
+  });
+});
+
+describe("in a match without an end, what was so when the recording stopped", () => {
+  const site = { ...start(9, "solar", 0), tick: 20, built: 0 }, note = { tick: 220, e: "economy", sides: [0, 1].map(() => ({ metal: 1, energy: 9, metalRoom: 9, energyRoom: 9, metalIn: 1, energyIn: 1, metalWanted: 0, energyWanted: 0, eff: 1, fromWrecks: 0, stats: { ...none, metalMade: 50 } })) };
+  const see = async (...last: object[]) => {
+    const v = await open([model(HAIKU), PERSON], start(1, "commander", 0), start(2, "commander", 1), site, { tick: 30, e: "finished", id: 3, type: "tank", side: 0, x: 1, z: 1 } as { tick: number }, report(0, 1, 50), note, ...(last as { tick: number }[]));
+    const units = v["units"], box = units["rows"].box as unknown as El, story = (id: number) => { units.open(id); box.clientHeight = 400; v["show"]("Units"); const row = box.children[0]!.children.find((r) => r.querySelector(".name")!.textContent.endsWith(`#${id}`))!; return [row.querySelector(".what")!.textContent, texts(units["story"], ".quiet")]; };
+    v["turns"]["draw"](v["turns"]["items"][0]);
+    return { units: [1, 3, 9].map(story), sums: texts(v["economy"]["sums"].children[1], "p"), told: texts(v["turns"]["page"], ".facts").at(-1), totals: texts(units["tables"], "p")[0] };
+  };
+  test("of units and sites, in the list and in the story, of the economy, the totals and the tokens", async () => {
+    expect(await see()).toEqual({
+      units: [["still standing at 0:22", ["Still standing at 0:22, when the recording stopped."]], ["still standing at 0:22", ["Still standing at 0:22, when the recording stopped."]], ["not finished at 0:22", ["Not finished at 0:22, when the recording stopped."]]],
+      sums: ["Never short of metal or energy up to 0:22.", "50 metal gathered up to 0:22."], told: "Up to 0:22: no answers", totals: "Counted up to 0:22, when the recording stopped. The small numbers are metal, as much of it as was built.",
+    });
+  });
+  test("and in one with an end, the end", async () => {
+    expect(await see(end(225, [none, { ...none, metalMade: 50 }]))).toEqual({ units: [["stood to the end", []], ["stood to the end", []], ["never finished", []]], sums: ["Never short of metal or energy.", "50 metal gathered in all."], told: "In the whole match: no answers", totals: expect.stringContaining("The end screen said") });
+  });
+});
+
+describe("a turn whose answer was not used", () => {
+  const said = (text: string) => ({ tick: 60, e: "answer", side: 0, turn: 1, text, ms: 1, inTokens: 1, outTokens: 1, costUsd: null }), UNUSED = { tick: 70, e: "unused", side: 0, turn: 1, why: "the match ended first" };
+  const see = async (...lines: object[]) => { const v = await open([model(HAIKU), PERSON], report(0, 1, 50), ...(lines as { tick: number }[])), asked = (v["turns"].box as unknown as El).querySelector(".asked")!; return { v, head: texts(asked, "h4")[0], rows: asked.querySelectorAll("li").map((r) => r.children.map((c) => c.textContent).filter(Boolean)), says: texts(asked, "p") }; };
+  const FOCUS = JSON.stringify({ plan: "win", orders: [{ do: "focus", who: ["#3", "#4"], what: "#1", where: null }, { do: "produce", who: "#47", what: "tank", count: 4, queue: true }, { do: { a: 1 } }, "attack!"] });
+  test("lists its orders as the model wrote them, never given, and why", async () => {
+    const { v, ...page } = await see(said(`Here: ${FOCUS}`), UNUSED, end(80));
+    expect(page).toEqual({ head: "Its orders were never given: the match ended first", rows: [["1", "focus #1 by #3,#4", "Not given"], ["2", "produce 4 tank by #47, after what it has to do", "Not given"], ["3", '{"do":{"a":1}}', "Not given"], ["4", "attack!", "Not given"]], says: [] });
+    expect([v.s.orders.length, v["time"]["marks"].length, v.s.turns[0]!.asked.length]).toEqual([0, 0, 0]); // nobody refused them
+    v["turns"]["statePick"].value = "refused"; (v["turns"]["statePick"] as unknown as El).onchange!(); expect(v["turns"]["count"].textContent).toBe("0 turns");
+  });
+  test("says so also when the answer cannot be read, and that there were none when there were none", async () => {
+    for (const text of ["I would rather not", '{"plan": 3, "orders": {"do": "stop"}}', "{]}"]) expect((await see(said(text), UNUSED, end(80))).says).toEqual(["If there were orders in it, they were never given: the match ended first."]);
+    for (const text of ['{"plan":"wait","orders":[]}', '{"plan":"wait"}']) expect((await see(said(text), UNUSED, end(80))).says).toEqual(["It gave no orders."]);
+  });
+  test("is not mixed up with a failed turn, one without a report, one still thinking and one cut off before its orders", async () => {
+    const failed = { tick: 60, e: "failed", side: 0, turn: 1, why: "too slow", text: FOCUS };
+    expect((await see(failed, end(80))).says).toEqual(["Nothing was ordered."]); expect((await see({ tick: 70, e: "failed", side: 0, why: "no conversation" }, end(80))).says).toEqual(["Nothing was ordered."]); expect((await see()).says).toEqual(["Nothing was ordered."]);
+    const cut = await see(said(FOCUS)); expect([cut.says, cut.rows]).toEqual([["The recording stops before they were carried out."], []]);
   });
 });
