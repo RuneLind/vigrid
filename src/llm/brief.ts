@@ -1,3 +1,4 @@
+import { BIG } from "../ai/skirmish.ts";
 import { CELL, COLS, DEFS, DEF_IDS, OVERCHARGE, oneOf, type DefId } from "../sim/defs.ts";
 import type { Sim } from "../sim/sim.ts";
 import { LETTERS, sectorOf } from "./places.ts";
@@ -12,12 +13,15 @@ export function buildBrief(sim: Sim, me: number, style: string): string {
     return `- ${id}: ${d.role}. ${d.from ? `Upgrade of ${d.from}, at this price. ` : ""}${bits.join(", ")}`;
   }).join("\n");
   const factories = DEF_IDS.filter((id) => DEFS[id].cls === "building" && DEFS[id].build).map((id) => `${id} makes: ${DEFS[id].build!.options.filter((o) => !DEFS[o].from).join(", ")}.`).join(" ");
+  const builders = DEF_IDS.filter((id) => DEFS[id].cls !== "building" && DEFS[id].build), can = (id: DefId) => DEFS[id].build!.options, shared = can(builders[0]!).filter((o) => builders.every((id) => can(id).includes(o)));
+  const alone = builders.flatMap((id) => { const own = can(id).filter((o) => !shared.includes(o)); return own.length ? [` Only ${oneOf(id)} can start: ${own.join(", ")}. Any builder can assist one that has begun.`] : []; }).join("");
+  const faster = +(DEFS.engineer_2.build!.power / DEFS.engineer.build!.power).toFixed(1);
   const upgrades = DEF_IDS.flatMap((id) => (DEFS[id].from ? [`A finished ${DEFS[id].from} becomes ${oneOf(id)} with {"do":"produce","who":"#31","what":"${id}"}.`] : [])).join(" ");
 
   // energy for each metal, and what a level 2 air factory takes per second, both on average over what is made
   const made = (id: DefId) => DEFS[id].build!.options.map((o) => DEFS[o]).filter((o) => !o.from), avg = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
   const perMetal = (id: DefId) => Math.round(avg(made(id).map((o) => o.energy / o.metal))), takes = (k: "metal" | "energy") => Math.round((avg(made("air_factory_2").map((o) => o[k] / o.work)) * DEFS.air_factory_2.build!.power) / 10) * 10;
-  const up = DEFS.land_factory_2, wing = DEFS.air_factory_2, deep = DEFS.mex_2, rows: string[] = [];
+  const up = DEFS.land_factory_2, wing = DEFS.air_factory_2, deep = DEFS.mex_2, plant = DEFS.fusion, rows: string[] = [];
   for (let r = 0; r < 16; r++) {
     let s = String(r + 1).padStart(2) + " ";
     for (let c = 0; c < 16; c++) {
@@ -41,7 +45,7 @@ Metal (M) and energy (E) flow in per second and are spent gradually while things
 
 UNITS AND STRUCTURES (cost, stats)
 ${units}
-Builders (commander, engineer) can build: ${DEFS.engineer.build!.options.join(", ")}.
+Builders (${builders.join(", ")}) can build: ${shared.join(", ")}.${alone} An engineer_2 builds ${faster} times as fast as an engineer.
 ${factories}
 ${upgrades} An upgrade goes through the queue. A factory makes nothing while its upgrade runs, but an extractor goes on mining, and several can be upgraded with one order that names them all, by id or by metal spot. The line EXTRACTORS in the report has both. Builders can assist. An upgrade is taken once, also with repeat on, and keeps the queue. Cancelling it gives back what it has cost so far, but only as much as your storage has room for: usually most of the energy of an extractor's upgrade, and less than half of a factory's.
 Raiders are cheap map control and kill undefended extractors. For the same metal, heavy_tank beats tank, and bastion beats heavy_tank. sniper behind tanks beats heavy_tank, but loses to an army of tanks only. Artillery outranges towers but needs tanks in front; together they beat an army of tanks only, but lose to heavy_tank in fights below about 8000 M a side. Aircraft ignore terrain. For the same metal, heavy_fighter beats fighter and lives longer over aa_tower, but still loses to aa_tower and to flak. Unless told to focus, heavy_bomber chooses buildings before units. 2 of them also break a level 1 factory in one run, but 4 aa_tower beside a bastion stop them. Against tanks, bomber does more for the same metal. Units fire on their own at anything in range.
@@ -58,7 +62,7 @@ Reply with one JSON object and nothing else:
 {"plan":"one sentence","notes":"memory for yourself, under 60 words","say":"optional short taunt or reply to the opponent","orders":[...]}
 Each order: {"do":KIND,"who":...,"what":...,"where":...,"count":N,"type":...,"queue":true}. Leave out fields you do not need.
 Places ("where"): a sector "F7", a metal spot "m12", a unit or building "#31", or "home". M7 is a sector, m7 a metal spot.
-Who: ids "#5" or "#5,#8", a squad name, "idle" (idle builders), "builders", or "army" (all squads and the reserve).
+Who: ids "#5" or "#5,#8", a squad name, a builder type like "engineer_2" (all of that type), "idle" (idle builders, the commander too), "builders" (without the commander), or "army" (all squads and the reserve).
 - build: who=builder, what=structure, where=place. {"do":"build","who":"#5","what":"mex","where":"m4"}. A free legal position near the place is chosen for you. Several orders for the same unit or squad in one reply are carried out one after the other. The first one replaces what it was doing, unless you add "queue":true.
 - produce: who=factory id, what=unit or upgrade, count. For the upgrade of extractors, who="#5,m17" (ids and metal spots) or "all". Without who, count is how many buildings take an upgrade, nearest home first. cancel: the same fields as produce. repeat: who=factory id, what="on" or "off" (keeps cycling the queue).
 - rally: who=factory id or "all", where. New combat units join the squad "reserve".
@@ -68,5 +72,5 @@ Who: ids "#5" or "#5,#8", a squad name, "idle" (idle builders), "builders", or "
 - assist: who=builder, what="#id" of a building, factory or unit to help build or repair. reclaim: who=builder, where=place with wrecks (gives metal). stop: who.
 
 ADVICE
-Orders stay in force between turns, so only send changes. Queue 2-4 builds per builder and put factories on repeat, because you cannot react every second. Never leave builders idle or factories empty. Opening that works: commander builds 3 mex near home, 2 solar, land_factory, more solar; factory makes 2-3 engineers, then raiders and tanks. Send engineers to take metal spots away from the enemy. In test matches between scripts, upgrading a land_factory paid when it began at an income of about 28 M/s with some army standing; it costs ${up.metal} M and stops that factory for ${up.work / DEFS.land_factory.build!.power} seconds, less if assisted. Upgrading an air_factory decided nothing, and lost matches when little was in store: wait for 40 M/s, with a fifth of your metal and two fifths of your energy storage full. It costs ${wing.metal} M and ${wing.energy} E and stops that factory for ${wing.work / DEFS.air_factory.build!.power} seconds, less if assisted. Upgrading extractors paid from an income of about 25 M/s, one at a time and the one nearest home first, with no armed enemy near it; four at a time was no better. An extractor upgrade costs ${deep.metal} M and earns it back in about ${Math.round(deep.metal / (deep.makes!.metal - DEFS.mex.makes!.metal))} seconds. Keep the commander near home. Scout or build a radar before you commit an army, attack in groups of 8 or more, and keep attacking when you are ahead. At most 12 orders per turn. Answer quickly.`;
+Orders stay in force between turns, so only send changes. Queue 2-4 builds per builder and put factories on repeat, because you cannot react every second. Never leave builders idle or factories empty. Opening that works: commander builds 3 mex near home, 2 solar, land_factory, more solar; factory makes 2-3 engineers, then raiders and tanks. Send engineers to take metal spots away from the enemy. In test matches between scripts, upgrading a land_factory paid when it began at an income of about 28 M/s with some army standing; it costs ${up.metal} M and stops that factory for ${up.work / DEFS.land_factory.build!.power} seconds, less if assisted. Upgrading an air_factory decided nothing, and lost matches when little was in store: wait for 40 M/s, with a fifth of your metal and two fifths of your energy storage full. It costs ${wing.metal} M and ${wing.energy} E and stops that factory for ${wing.work / DEFS.air_factory.build!.power} seconds, less if assisted. One engineer_2 is enough for a fusion and a forge, and of little use before about ${BIG.sindre} M/s. A fusion costs ${plant.metal} M and ${plant.energy} E, and gives as much as ${Math.floor(plant.makes!.energy / DEFS.solar.makes!.energy)} solars. A fusion and then a forge cost no matches when each was begun above ${BIG.income} M/s with ${BIG.metal} M in store, or above ${BIG.flow} M/s whatever was in store. Begun with little in store, or with the forge first, they did. One jotun takes ${DEFS.jotun.energy} E. Upgrading extractors paid from an income of about 25 M/s, one at a time and the one nearest home first, with no armed enemy near it; four at a time was no better. An extractor upgrade costs ${deep.metal} M and earns it back in about ${Math.round(deep.metal / (deep.makes!.metal - DEFS.mex.makes!.metal))} seconds. Keep the commander near home. Scout or build a radar before you commit an army, attack in groups of 8 or more, and keep attacking when you are ahead. At most 12 orders per turn. Answer quickly.`;
 }

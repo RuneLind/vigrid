@@ -1,8 +1,8 @@
-import { DEF_IDS, DEFS, WORLD, type DefId } from "../sim/defs.ts";
+import { DEF_IDS, DEFS, WORLD, isEngineer, type DefId } from "../sim/defs.ts";
 import { heightAt, type GameMap } from "../sim/map.ts";
 import { shortOf } from "../sim/short.ts";
 import type { Sim, Unit } from "../sim/sim.ts";
-import { GRID_KEYS, factories, factoryMenu, makers, type Choice, type Controls, type Mode } from "../input/controls.ts";
+import { GRID_KEYS, factories, factoryMenu, foreman, makers, type Choice, type Controls, type Mode } from "../input/controls.ts";
 import type { LlmDriver } from "../llm/driver.ts";
 import { LETTERS, SECTOR } from "../llm/places.ts";
 import { iconUrl } from "../render/icons.ts";
@@ -263,7 +263,7 @@ export class Hud {
     const sees = (s: Unit) => this.viewer < 0 || sim.sees(this.viewer, s), type = (s: Unit) => (!sees(s) && sim.players[this.viewer]!.ghosts.get(s.id)?.def) || s.def, seen = !u || sees(u);
     const kinds = new Map<DefId, number>();
     for (const id of DEF_IDS) { const n = sel.filter((s) => type(s).id === id).length; if (n) kinds.set(id, n); } // in a fixed order, so that they do not change places when a unit dies
-    const own = sim.over ? [] : sel.filter((s) => s.owner === ctl.me), builder = own.find((s) => s.def.build && s.def.cls !== "building"), menu = builder ? null : factoryMenu(own, ctl.me);
+    const own = sim.over ? [] : sel.filter((s) => s.owner === ctl.me), builder = foreman(own, ctl.me), menu = builder ? null : factoryMenu(own, ctl.me);
     const fac = menu?.maker, options: Choice[] = menu?.choices ?? builder?.def.build!.options.map((def, i) => ({ def, key: GRID_KEYS[i]! })) ?? [], pl = own.length ? sim.players[ctl.me]! : null, takers = makers(own, ctl.me);
     const q = (id: DefId) => takers.reduce((n, f) => n + f.queue.reduce((m, e) => m + (e.def === id ? e.n : 0), 0) + (f.making?.def === id ? 1 : 0), 0);
     const next = u && !mine && (this.viewer < 0 || u.owner === this.viewer) ? DEF_IDS.map((id) => [u.queue.reduce((n, e) => n + (e.def === id ? e.n : 0), 0), DEFS[id].name] as const).filter(([n]) => n).map(([n, name]) => `${n} ${name}`).join(", ") : "";
@@ -326,7 +326,7 @@ export class Hud {
     this.newsAt = this.sim.tick;
     for (const n of list) {
       if (!n.def) continue;
-      const d = DEFS[n.def], base = d.cls === "building" || n.def === "commander" || n.def === "engineer";
+      const d = DEFS[n.def], base = d.cls === "building" || n.def === "commander" || isEngineer(d);
       let text = "", good = false;
       if (n.kind === "attacked" && base) text = `${d.name} under attack`;
       else if (n.kind === "lost" && base) text = `${d.name} lost`;

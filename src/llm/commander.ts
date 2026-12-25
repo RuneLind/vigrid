@@ -1,11 +1,14 @@
-import { DEFS, offers, wasOnce, type DefId } from "../sim/defs.ts";
+import { DEFS, DEF_IDS, isEngineer, offers, oneOf, starts, wasOnce, type DefId } from "../sim/defs.ts";
 import { MAX_ORDERS, onOrder, type Command, type Sim, type Unit } from "../sim/sim.ts";
 import { parsePlace, sectorCenter, sectorOf, spotCalled } from "./places.ts";
 import type { LlmOrder, LlmReply, Unread } from "./schema.ts";
 
 const RESERVE = "reserve";
 const isDef = (s: string): s is DefId => Object.hasOwn(DEFS, s);
-const tidyDef = (s = "") => s.trim().toLowerCase().replace(/[\s-]+/g, "_").replace(/s$/, (m, i: number, t: string) => (isDef(t) ? m : ""));
+const plain = (s: string) => s.trim().toLowerCase().replace(/[\s-]+/g, "_");
+/** Every type by its id and by the name a player sees, which the brief uses here and there. */
+const CALLED = new Map(DEF_IDS.flatMap((id) => [[id, id], [plain(DEFS[id].name), id]] as [string, DefId][]));
+const tidyDef = (s = ""): string => { const t = plain(s); return CALLED.get(t) ?? CALLED.get(t.replace(/s$/, "")) ?? t; };
 const count = <T,>(xs: T[], key: (x: T) => string) => { const m = new Map<string, number>(); for (const x of xs) m.set(key(x), (m.get(key(x)) ?? 0) + 1); return m; };
 const list = (m: Map<string, number>) => [...m].map(([k, n]) => `${n} ${k}`).join(", ");
 const label = (o: LlmOrder) => [o.do, o.count, o.type, o.what, o.who && `by ${o.who}`, o.where && `at ${o.where}`].filter(Boolean).join(" ");
@@ -79,8 +82,8 @@ export class LlmCommander {
     const hp = (us: Unit[]) => Math.round((us.reduce((s, u) => s + u.hp, 0) / us.reduce((s, u) => s + u.def.hp, 0)) * 100);
     const boss = sim.commander(me);
     if (boss) out.push(`COMMANDER #${boss.id} ${sectorOf(boss.x, boss.z)} hp ${hp([boss])}%${sim.tick - boss.lastHit < 50 ? " UNDER FIRE" : ""}: ${doing(boss)}`);
-    const eng = mine.filter((u) => u.def.id === "engineer" && u.progress >= 1);
-    out.push("ENGINEERS " + (eng.length ? eng.map((u) => `#${u.id} ${sectorOf(u.x, u.z)} ${doing(u)}`).join("; ") : "none"));
+    const eng = mine.filter((u) => isEngineer(u.def) && u.progress >= 1);
+    out.push("ENGINEERS " + (eng.length ? eng.map((u) => `#${u.id} ${u.def.id === "engineer" ? "" : `${u.def.id} `}${sectorOf(u.x, u.z)} ${doing(u)}`).join("; ") : "none"));
     const fac = mine.filter((u) => u.def.cls === "building" && u.def.build);
     out.push("FACTORIES " + (fac.length ? fac.map((u) => {
       if (u.progress < 1) return `#${u.id} ${u.def.id} ${sectorOf(u.x, u.z)} under construction ${Math.round(u.progress * 100)}%`;
@@ -170,23 +173,30 @@ export class LlmCommander {
   /** Bad reply or timeout: tell the model next turn. */
   fail(text: string): void { this.problems.push(text); }
 
+  /** Whom a word with a fixed meaning stands for, or null when it is not such a word. No squad can have one as its name. */
+  private fixed(word: string, us: Unit[]): Unit[] | null {
+    const s = word.trim().toLowerCase(), kind = tidyDef(s);
+    if (s === "idle") return us.filter((u) => u.def.build && u.def.cls !== "building" && !u.orders.length);
+    if (s === "builders" || s === "engineers") return us.filter((u) => isEngineer(u.def));
+    if (s === "army" || s === "all") return this.fighters(us);
+    return isDef(kind) && (kind === "commander" || isEngineer(DEFS[kind])) ? us.filter((u) => u.def.id === kind) : null;
+  }
+
   /** The items of a text, each read by `find`. One that gives nothing named nobody. */
   private items<T>(text: string, find: (item: string) => T[]): T[] {
     return text.split(/[,\s]+/).filter(Boolean).flatMap((item) => { const found = find(item); if (!found.length) this.told.nobody.add(item); return found; });
   }
   private who(sel = ""): Unit[] {
-    const { sim, me } = this, { ids, missed } = this.told, mine = this.mine().filter((u) => u.progress >= 1), s = sel.trim().toLowerCase();
-    if (s === "idle") return mine.filter((u) => u.def.build && u.def.cls !== "building" && !u.orders.length);
-    if (s === "builders" || s === "engineers") return mine.filter((u) => u.def.id === "engineer");
-    if (s === "commander") return mine.filter((u) => u.def.id === "commander");
-    if (s === "army" || s === "all") return this.fighters(mine);
-    const named = this.items(sel, (item) => {
+    const { sim, me } = this, { ids, missed } = this.told, mine = this.mine().filter((u) => u.progress >= 1);
+    // a fixed word stands alone between the commas: "#9 engineer_2" is one unit, written as in the report
+    const group = (word: string) => { const us = this.fixed(word, mine); if (us && !us.length) this.told.nobody.add(word.trim()); return us; };
+    const named = sel.split(",").flatMap((some) => group(some) ?? this.items(some, (item) => {
       const id = Number(/^#?(\d+)$/.exec(item)?.[1] ?? NaN), u = mine.find((v) => v.id === id);
       if (Number.isNaN(id)) return this.fighters(mine).filter((v) => this.squadOf(v.id) === item.toLowerCase());
       ids.add(id);
       if (!u) missed.set(id, sim.get(id)?.owner === me ? "still being built" : "no such unit on this side");
       return [u];
-    });
+    }));
     return [...new Set(named)].filter((u) => !!u);
   }
 
@@ -209,6 +219,13 @@ export class LlmCommander {
     if (!who) return there;
     if (where && (named === "all" || there === "all" || there.some((x) => !named.some((y) => (x.id ?? x.name) === (y.id ?? y.name))))) throw new Error('"who" and "where" do not agree: name the spots in "who" instead, like "#5, m17"');
     return named;
+  }
+
+  /** What it takes to start a building that not every builder can: who can, and which of them there are, are on order, or have to be made. */
+  private takes(def: DefId): string {
+    const mine = this.mine(), kinds = DEF_IDS.filter((id) => starts(DEFS[id], def)), have = mine.filter((u) => u.progress >= 1 && starts(u.def, def)), soon = mine.filter((u) => kinds.some((k) => onOrder(u, k))), from = DEF_IDS.filter((id) => offers(DEFS[id]).some((d) => kinds.includes(d)));
+    const ids = (us: Unit[]) => us.map((u) => `#${u.id}`).join(", ");
+    return `only ${kinds.map(oneOf).join(" or ")} can start ${oneOf(def)}: ${have.length ? `you have ${ids(have)}` : soon.length ? `one is on order in ${ids(soon)}` : `${from.map(oneOf).join(" or ")} makes one`}. Any builder can assist one that has begun`;
   }
 
   private one(o: LlmOrder): string | null {
@@ -249,7 +266,12 @@ export class LlmCommander {
         const def = tidyDef(o.what);
         if (!isDef(def) || DEFS[def].cls !== "building") return `no structure called "${o.what}"`;
         if (DEFS[def].from) return `${def} is an upgrade: tell a ${DEFS[def].from} to produce it`;
-        const near = at(), us = only(this.who(o.who), (u) => u.def.build && u.def.cls !== "building", "not a builder");
+        const near = at(), named = this.who(o.who), us = only(only(named, (u) => u.def.build && u.def.cls !== "building", "not a builder"), (u) => starts(u.def, def), `cannot start ${oneOf(def)}`, byId);
+        if (!us.length && DEF_IDS.some((id) => DEFS[id].build && DEFS[id].cls !== "building" && !starts(DEFS[id], def))) {
+          const wrong = o.who?.trim() && !named.length && ![...byId].some((id) => sim.get(id)?.owner === me); // one still being made is somebody
+          return `${wrong ? `nobody matches "${o.who}", and ` : ""}${this.takes(def)}`;
+        }
+        // the others named keep what they had, and this order does not count as one to them
         const ids = need(us), sector = sectorCenter(o.where ?? ""), spot = def === "mex" ? sim.spotAt(near.x, near.z, 24) : undefined;
         if (spot && sim.spotOwner(spot.id) === me) return `${spot.id} already has your extractor`;
         const exact = sector?.x === near.x && sector.z === near.z ? undefined : spot; // a sector is more than the spot in its middle
@@ -318,7 +340,7 @@ export class LlmCommander {
       }
       case "squad": {
         const name = (o.what ?? "").trim().toLowerCase().replace(/\s+/g, "_").slice(0, 20);
-        if (!name || /^#?\d+$/.test(name) || ["idle", "builders", "army", "all"].includes(name)) return "needs a squad name";
+        if (!name || /^#?\d+$/.test(name) || name.split(",").some((s) => this.fixed(s, []))) return "needs a squad name";
         const type = o.type ? tidyDef(o.type) : "";
         const all = this.who(o.who || RESERVE), fit = new Set(this.fighters(all));
         let us = only(all, (u) => fit.has(u), "not a fighting unit");

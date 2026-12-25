@@ -141,7 +141,7 @@ test("the player is told about the commander and the base, not about every tank"
   const s = duel(), t = s.tick;
   s.commander(0)!.lastHit = t;
   expect([underFire(s, 0, t - 1), underFire(s, 0, t), underFire(s, 1, t - 1), underFire(s, -1, t - 1)]).toEqual([true, false, false, false]);
-  expect(alertFor({ kind: "lost", def: "engineer" })).toBe("warning");
+  for (const def of ["engineer", "engineer_2"] as const) for (const kind of ["lost", "attacked"] as const) expect([def, kind, alertFor({ kind, def })]).toEqual([def, kind, "warning"]);
   expect(alertFor({ kind: "attacked", def: "tank" })).toBeNull();
   expect(alertFor({ kind: "killed", def: "commander" })).toBeNull();
 });
