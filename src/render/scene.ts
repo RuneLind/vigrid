@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { CELL, DEFS, TICK, WORLD, wasOnce, type DefId, type UnitDef } from "../sim/defs.ts";
+import { Nav } from "../sim/nav.ts";
 import { angleDiff, type Order, type Sim, type Unit, type Wreck } from "../sim/sim.ts";
 import { Bands } from "./bands.ts";
 import { StrategicCamera, FOV } from "./camera.ts";
@@ -267,7 +268,8 @@ export class Scene3D {
       this.terrain.setFog(lookers(sim, ov.viewer));
     }
     const view = cam.bounds(60), pxScale = 1 / cam.unitsPerPixel;
-    this.terrain.update(dt, ov.viewer < 0 ? sim.nav : this.routes.known(ov.viewer), cam.dist, view, this.passed);
+    const ground = ov.viewer < 0 ? sim.nav : this.routes.known(ov.viewer);
+    this.terrain.update(dt, ground, cam.dist, view, this.passed);
     this.cover.update(cam.x, cam.z, cam.dist, view);
     this.traces.frame(alpha, dt, ov.viewer);
 
@@ -282,7 +284,8 @@ export class Scene3D {
       if (!inView(w.x, w.z) || !explored(sim, ov.viewer, w.x, w.z)) continue;
       if (near) {
         const y = sim.height(w.x, w.z);
-        this.drawWreck(w, y);
+        // what an upgrade added would stick out through a building on top, so the wreck then lies as low as before the upgrade
+        this.drawWreck(w, y, w.def.from && ground.occupied[Nav.cell(w.x, w.z)] ? DEFS[w.def.from] : w.def);
         // on the ground, although the wreck itself has sunk into it askew
         this.contact(w.def, this.m3.compose(this.v.set(w.x, y, w.z), this.lie(w.x, w.z, w.def.radius, w.heading), ONE));
         if (cam.dist < 900) this.traces.fire(w, y);
@@ -424,8 +427,8 @@ export class Scene3D {
   }
 
   /** What is left of something: burnt out and askew. The blast may have thrown its turret off. */
-  private drawWreck(w: Wreck, y: number): void {
-    const { o } = this, d = w.def, m = model(d.id), luck = (k: number) => (((Math.sin(w.id * 12.9898 + k * 78.233) * 43758.5453) % 1) + 1) % 1, state = WRECKED + this.traces.heat(w), r = d.radius;
+  private drawWreck(w: Wreck, y: number, d: UnitDef): void {
+    const { o } = this, m = model(d.id), luck = (k: number) => (((Math.sin(w.id * 12.9898 + k * 78.233) * 43758.5453) % 1) + 1) % 1, state = WRECKED + this.traces.heat(w), r = d.radius;
     o.scale.setScalar(1);
     if (d.cls === "building") {
       o.position.set(w.x, y, w.z); o.rotation.set(0, 0, 0); o.updateMatrix();

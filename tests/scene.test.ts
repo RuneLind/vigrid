@@ -120,6 +120,24 @@ test("an extractor goes on pumping while its upgrade rises around it, and what i
   expect([far > 2, hit.length]).toEqual([true, 0]);
 });
 
+test("under a building the wreck of a deep extractor lies as low as that of an ordinary one, but not for a player who does not know of the building", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), at = sim.map.spots[0]!, cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), drawn: string[] = [];
+  const put = (id: DefId, owner: number, done = 1) => { const u = sim.spawn(id, owner, at.x, at.z, done); sim.nav.setOccupied((u.cells = sim["footprint"](id, at.x, at.z)!), u.id); return u; };
+  sim["kill"](put("mex_2", 0), 1); sim.step(); sim.players[0]!.explored.fill(1);
+  cam.w = 1440; cam.h = 860; cam.jump(at.x, at.z, 200);
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), clocks: new WeakMap(), now: 0, passed: 0, ...hands(), part: (id: string, name: string) => (name === "turret" ? null : { put: (...a: number[]) => { if (a[4]! >= WRECKED) drawn.push(id); } }) });
+  const look = (viewer: number) => { drawn.length = 0; draw(scene, viewer); return drawn.join(); }, both = () => [look(0), look(ALL)], low = ["mex", "mex"], tall = ["mex_2", "mex_2"];
+  expect(both()).toEqual(tall);
+  const m = put("mex", 0, 0.1); expect(both()).toEqual(low);
+  m.progress = 1; expect(both()).toEqual(low);
+  m.making = { def: "mex_2", progress: 0.5 }; expect(both()).toEqual(low);
+  m.making = null; m.def = DEFS.mex_2; expect(both()).toEqual(low);
+  m.dead = true; sim.nav.setOccupied(m.cells!, 0); expect(both()).toEqual(tall);
+  const foe = put("mex", 1); sim.players[0]!.visible.fill(0); expect(both()).toEqual(["mex_2", "mex"]);
+  sim.players[0]!.ghosts.set(foe.id, { id: foe.id, def: foe.def, owner: 1, x: foe.x, z: foe.z }); expect(both()).toEqual(low); // seen once, and remembered
+  expect([...sim.wrecks.values()].map((w) => w.def.id)).toEqual(["mex_2"]);
+});
+
 test("the cranes of a land factory go clear of every unit that is made under them", () => {
   const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("land_factory", b.x + 90, b.z)!, f = sim.spawn("land_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
   cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
