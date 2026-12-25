@@ -1626,6 +1626,7 @@ describe("the script's upgrades", () => {
       expect(left([["forge", 250, 0.8]]).go()).toEqual(["fusion"]); // the plant that stood is gone
       expect(left([["fusion", 200, 1], ["fusion", 400, 0.8], ["forge", 550, 0.2]]).go()).toEqual([2]);
       expect(left([["fusion", 200, 0.2], ["fusion", 450, 0.6]]).go()).toEqual([1]);
+      expect(left([["fusion", 450, 0.6]], 2, 1000, 71).go()).toEqual([0, "fusion"]); // with the income for two, not both to the same one
       const t = left([["fusion", 200, 1], ["forge", 350, 1], ["fusion", 500, 0.8]]);
       expect(t.go()).toEqual([null]); // it would not begin a second one either
       t.p.incM = 71; t.sindres[0]!.orders = []; expect(t.go()).toEqual([2]);
@@ -1654,6 +1655,7 @@ describe("the script's upgrades", () => {
       expect(t.go()).toEqual([0]);
       expect(until(t.s, () => !u.orders.length, 1500)).toBe(true);
       Object.assign(t.p, { metal: 1000, incM: 46, incE: 900 });
+      for (const v of t.us) v.orders = []; // free as well, and still not the ones to go
       t.s.tick -= t.s.tick % 10; expect(t.go()).toEqual(["fusion"]);
       u.dead = true; const next = t.put("engineer_2"); t.look(); expect(t.to(next)).toBe(0);
     });
