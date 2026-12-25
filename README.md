@@ -17,7 +17,7 @@ bun run dev      # the same with hot reload
 ```
 
 To open it from another machine, name the host it is reached by:
-`HOST=0.0.0.0 ALLOW_HOST=my-machine.example.ts.net bun start`. Anyone who can reach that address can start LLM matches on your account.
+`HOST=0.0.0.0 ALLOW_HOST=my-machine.example.ts.net bun start`. Anyone who can reach that address can start LLM matches on your account, and fill your disk with recordings.
 
 `bun run build` writes the page without the server to `dist/`. GitHub Pages gets a new one on every push to `main` (`.github/workflows/pages.yml`).
 
@@ -112,14 +112,14 @@ bun scripts/llm-match.ts --a claude-sonnet-5-6 --b claude-haiku-5-5 --gap 0
 
 ## Recordings
 
-Every match in the browser and every `scripts/llm-match.ts` match is recorded, in a folder of its own under `recordings/`, such as `2026-12-05_21-14-03_map7_opus-5-6_vs_script-hard`. There is nothing to turn on, and no recording leaves your machine. The files can be deleted at any time.
+Every match in the browser and every `scripts/llm-match.ts` match is recorded, in a folder of its own under `recordings/`, such as `2026-12-05_21-14-03_map7_opus-5-6_vs_script-hard`. There is nothing to turn on. The recordings stay on the machine that runs the server, and are sent nowhere else. If you open the game from another machine, that is still where they end up. Once a match is over, its folder can be deleted.
 
 - `log.jsonl.gz` is for reading: one JSON object per line, each with its tick. It has all orders and what became of them, the economy of both sides every second, what was built and lost and who did it, and what each side had found out. For an LLM it also has every report and every answer, word for word, with time, tokens and price. For a person it has what was selected, the camera and the pauses. `gzcat log.jsonl.gz | jq 'select(.e == "answer")'` shows the answers.
 - `drawing.bin.gz` is for playing the match back later: where everything was and what it did, twice a second, and every shot. Nothing shows it yet.
 
-The files are gzipped when the match ends. One that was cut off can be read up to there. A match takes a few hundred KB, and the server stops at 50 MB before gzipping. `RECORDINGS=some/folder` puts them somewhere else.
+The files are gzipped when the match ends. One that was cut off can be read up to there. If the server is restarted during a match, the recording goes on in the same folder. The page keeps trying for ten minutes. The small file `.key` is how the server finds the folder again. A match takes a few hundred KB, and the server stops at 50 MB before gzipping. `RECORDINGS=some/folder` puts them somewhere else.
 
-On the public page there is no server, so the recording stays in the browser until you press "Save recording" after the match. You get the same button if the server could not keep it.
+You can save the recording as a file yourself for as long as the server has not confirmed that it has all of it: with "Save recording" when the match ends, or "Save last match" in the menu, until the next match begins. On the public page there is no server, so that is the only way to keep a recording there.
 
 ## Code
 

@@ -6,7 +6,7 @@ import { GAPS, modelName } from "./llm/choices.ts";
 import { LlmDriver } from "./llm/driver.ts";
 import { pack } from "./record/pack.ts";
 import { Recorder } from "./record/recorder.ts";
-import { Sender } from "./record/sender.ts";
+import { Shelf } from "./record/shelf.ts";
 import { Scene3D, TEAM, prepare } from "./render/scene.ts";
 import { TICK } from "./sim/defs.ts";
 import { generateMap } from "./sim/map.ts";
@@ -32,6 +32,7 @@ const setup: Setup = load("setup", { sides: [side("you"), side("llm")], seed: 7,
 let llm: { provider: string | null; models: string[]; efforts: string[]; version?: string } = { provider: null, models: [], efforts: [] };
 let served = true; // false on a static host such as GitHub Pages, where nothing can run an LLM
 let match: Match | null = null;
+const shelf = new Shelf(() => { for (const id of ["end-save", "menu-save"]) $(id).hidden = !shelf.offer; });
 
 const nameOf = (s: Side) => (s.who === "you" ? "You" : s.who === "llm" ? modelName(s.model) : `Script AI (${s.level})`);
 
@@ -78,7 +79,7 @@ function preview(): void {
 }
 
 function showMenu(): void {
-  match?.stop();
+  if (match) { match.stop(); shelf.ended(); }
   match = null;
   $("menu").hidden = false;
   $("hud").hidden = true;
@@ -98,8 +99,6 @@ class Match {
   readonly drivers: LlmDriver[] = [];
   readonly history: History;
   readonly rec: Recorder;
-  /** none on a page without a server: the recording then stays in memory */
-  private sender: Sender | null = null;
   private scripts: SkirmishAI[] = [];
   paused = false;
   speed = 1;
@@ -119,7 +118,7 @@ class Match {
       version: llm.version ?? (typeof BUILD === "string" ? BUILD : "unknown"), seed: s.seed, wait: s.wait,
       players: s.sides.map((p, i) => ({ name: names[i]!, incomeMul: this.sim.players[i]!.incomeMul, ...(p.who === "you" ? { who: "person" } : p.who === "script" ? { who: "script", level: p.level } : { who: "model", model: p.model, effort: p.effort, gap: p.gap, style: p.style }) })),
     });
-    if (served) this.sender = new Sender(this.rec, { seed: s.seed, players: s.sides.map((p) => (p.who === "script" ? `script-${p.level}` : p.who === "llm" ? p.model : "you")) }, () => this.offer());
+    shelf.begin(this.rec, { seed: s.seed, players: s.sides.map((p) => (p.who === "script" ? `script-${p.level}` : p.who === "llm" ? p.model : "you")) }, served);
     const me = s.sides.findIndex((p) => p.who === "you");
     s.sides.forEach((p, i) => {
       if (p.who === "script") this.scripts.push(new SkirmishAI(this.sim, i, p.level));
@@ -177,24 +176,14 @@ class Match {
     const row = (t: string, f: (p: Sim["players"][number]) => number) => el("tr", {}, el("td", { textContent: t }), ...sim.players.map((p) => el("td", { textContent: Math.round(f(p)).toLocaleString("en") })));
     $("end-stats").replaceChildren(el("tr", {}, el("th"), ...sim.players.map((p) => el("th", { textContent: p.name }))), row("Units and structures built", (p) => p.stats.built), row("Lost", (p) => p.stats.lost), row("Destroyed", (p) => p.stats.killed), row("Metal gathered", (p) => p.stats.metalMade), row("Enemy metal destroyed", (p) => p.stats.metalKilled));
     this.rec.end("over");
-    void this.sender?.flush();
-    this.offer();
+    shelf.ended();
     sound.play(me < 0 || w === me ? "won" : "lost");
     $<HTMLDialogElement>("controls").close(); // or it would lie under this one, and Esc would close it first
     $<HTMLDialogElement>("end").showModal();
   }
 
-  /** Lets one save the recording, unless the server has it. */
-  private offer(): void { if (this === match) $("end-save").hidden = !this.rec.ended || (this.sender !== null && this.sender.state !== "refused"); }
-  async save(): Promise<void> {
-    const a = el("a", { href: URL.createObjectURL(new Blob([await pack(this.rec)])), download: `vigrid-map${this.s.seed}-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.vigrid` }) as HTMLAnchorElement;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-  }
-
   resize(): void { this.scene.resize(); this.hud.resize(); }
-  /** @param leaving the page is going away, so there is time for one last request only */
-  stop(leaving = false): void { this.rec.close(); if (leaving) this.sender?.leave(); else void this.sender?.flush(); cancelAnimationFrame(this.raf); sound.reset(); this.ctl.dispose(); for (const d of this.drivers) d.close(); this.scene.dispose(); }
+  stop(): void { this.rec.close(); cancelAnimationFrame(this.raf); sound.reset(); this.ctl.dispose(); for (const d of this.drivers) d.close(); this.scene.dispose(); }
 }
 
 function start(): void {
@@ -204,6 +193,14 @@ function start(): void {
   match?.stop();
   match = new Match(structuredClone(setup));
   (window as unknown as { vigrid: Match }).vigrid = match; // for the console and the browser test
+}
+/** Hands over the last recording as a file. */
+async function saveRecording(): Promise<void> {
+  const kept = shelf.offer;
+  if (!kept) return;
+  const a = el("a", { href: URL.createObjectURL(new Blob([await pack(kept.rec)])), download: `vigrid-map${kept.seed}-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.vigrid` }) as HTMLAnchorElement;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }
 function openHelp(): void { $<HTMLSelectElement>("pref-scroll").value = prefs.scroll; $<HTMLInputElement>("pref-zoom").value = String(prefs.zoomSpeed); $<HTMLInputElement>("pref-volume").value = String(prefs.volume); $<HTMLInputElement>("pref-mute").checked = prefs.muted; $<HTMLDialogElement>("controls").showModal(); }
 
@@ -217,7 +214,7 @@ $("faster").onclick = () => match?.setSpeed(1);
 $("help").onclick = openHelp;
 $("quit").onclick = showMenu;
 $("end-look").onclick = () => $<HTMLDialogElement>("end").close();
-$("end-save").onclick = () => void match?.save();
+$("end-save").onclick = $("menu-save").onclick = () => void saveRecording();
 $("end-menu").onclick = () => { $<HTMLDialogElement>("end").close(); showMenu(); };
 $<HTMLSelectElement>("pref-scroll").onchange = (e) => { prefs.scroll = (e.target as HTMLSelectElement).value as WheelPrefs["scroll"]; save("prefs", prefs); };
 $<HTMLInputElement>("pref-zoom").oninput = (e) => { prefs.zoomSpeed = Number((e.target as HTMLInputElement).value); save("prefs", prefs); };
@@ -231,7 +228,7 @@ addEventListener("resize", () => match?.resize());
 document.addEventListener("keydown", keepEsc);
 // in a match the controls listen for this key
 document.addEventListener("keydown", (e) => { if (!match && e.key.toLowerCase() === "f" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target as HTMLElement).closest?.("input:not([type=checkbox]), textarea, select")) void toggleFull(); });
-addEventListener("pagehide", () => match?.stop(true));
+addEventListener("pagehide", () => { match?.stop(); shelf.leave(); });
 
 try { llm = await (await fetch("/api/llm")).json(); } catch { served = false; /* opened without the server: script AI still works */ }
 void sound.prepare();

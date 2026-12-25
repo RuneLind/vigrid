@@ -28,7 +28,7 @@ if (!provider) throw new Error("no LLM available");
 
 const sim = new Sim(seed, sides.map((s) => ({ name: s, incomeMul: isModel(s) ? 1 : levelIncome(s as Level) })));
 const rec = new Recorder(sim, { version: version(), seed, wait: false, players: sides.map((s) => (isModel(s) ? { name: s, who: "model", incomeMul: 1, model: s, effort, gap: gap / 10, style: "" } : { name: s, who: "script", incomeMul: levelIncome(s as Level), level: s })) });
-const disk = new ToFolder(rec, new Folder(seed, sides));
+const disk = new ToFolder(rec, Folder.make(seed, sides));
 const stats = sides.map(() => ({ turns: 0, ms: 0, fails: 0, orders: 0, rejected: 0, out: 0, cost: 0 }));
 const script = sides.map((s, i) => (isModel(s) ? null : new SkirmishAI(sim, i, s as Level)));
 const llm = sides.map((s, i) => {

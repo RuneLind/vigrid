@@ -39,6 +39,8 @@ b, #speed, .n { font-variant-numeric: tabular-nums; }
 .note { color: var(--mute); min-height: 22px; margin: 14px 0; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .row .go { margin-left: auto; padding: 9px 26px; font-size: 20px; }
+/* The server often has the recording a moment after the match: then these go away before they are seen. */
+#end-save, #menu-save { animation: appear .2s .4s backwards; } @keyframes appear { from { opacity: 0; } }
 .seed input { width: 92px; margin-left: 6px; }
 .preview canvas { width: 100%; max-width: 420px; aspect-ratio: 1; border: 1px solid var(--line); display: block; }
 .keys { display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; margin: 18px 0 0; }
