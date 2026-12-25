@@ -1272,6 +1272,145 @@ describe("the script's upgrades", () => {
     }
   }, 30000);
 
+  /** A base with a level 2 land factory, an air factory `g` and two Hugins. `luck`: what the script draws every time. */
+  const airbase = (level: Level = "normal", luck = 0.9) => {
+    const t = base(0, level), at = t.s.findPlacement("air_factory", t.b.x - 120, t.b.z)!, g = t.s.spawn("air_factory", 0, at.x, at.z, 1);
+    t.s.nav.setOccupied((g.cells = t.s["footprint"]("air_factory", at.x, at.z)!), g.id);
+    t.f.def = DEFS.land_factory_2;
+    t.put("fighter"); t.put("fighter");
+    t.ai["rng"].next = () => luck;
+    /** what the script orders in the air factory at its next look */
+    const flies = () => { t.s["updateFog"](); t.s.tick += { easy: 40, normal: 10, hard: 5 }[level]; t.ai.tick(); const def: DefId | null = g.queue[0]?.def ?? null; g.queue = []; return def; };
+    /** an enemy aircraft well away from the base, with a scout of the script's below it or only on radar */
+    const enemy = (id: DefId, eye = true) => { const way = t.b.z < WORLD / 2 ? 1 : -1, v = t.s.spawn(id, 1, t.b.x, t.b.z + 600 * way, 1); t.s.spawn(eye ? "scout" : "radar", 0, t.b.x, t.b.z + (eye ? 600 : 100) * way, 1); t.s["updateFog"](); expect([t.s.detects(0, v), t.s.sees(0, v)]).toEqual([true, eye]); return v; };
+    return { ...t, g, flies, enemy };
+  };
+
+  test("it upgrades the air factory with an income, something in store, a level 2 land factory and two aircraft", () => {
+    const goes = (set: (t: ReturnType<typeof airbase>) => void) => { const t = airbase(); set(t); return t.flies() === "air_factory_2"; };
+    for (const level of ["easy", "normal", "hard"] as const) expect([level, ...[40, 41].map((incM) => { const t = airbase(level); t.p.incM = incM; return t.flies() === "air_factory_2"; })]).toEqual([level, false, true]);
+    expect([goes((t) => { Object.assign(t.p, { incM: 60, wreckM: 25 }); }), goes((t) => { Object.assign(t.p, { incM: 60, wreckM: 15 }); })]).toEqual([false, true]);
+    expect([goes((t) => { t.p.incM = 60; t.p.metal = 190; }), goes((t) => { t.p.incM = 60; t.p.metal = 210; })]).toEqual([false, true]);
+    expect([goes((t) => { t.p.incM = 60; t.f.def = DEFS.land_factory; }), goes((t) => { t.p.incM = 60; t.s.units.find((u) => u.def.id === "fighter")!.dead = true; })]).toEqual([false, false]);
+  });
+
+  test("it starts no upgrade of the air factory beside another upgrade, or with an enemy near", () => {
+    const goes = (set: (t: ReturnType<typeof airbase>) => void) => { const t = airbase(); t.p.incM = 60; set(t); return t.flies() === "air_factory_2"; }, way = (t: ReturnType<typeof airbase>) => (t.b.z < WORLD / 2 ? 1 : -1);
+    const other = (def: DefId, up: DefId) => goes((t) => { t.s.spawn(def, 0, t.b.x - 250, t.b.z, 1).making = { def: up, progress: 0.5 }; });
+    expect([other("land_factory", "land_factory_2"), other("air_factory", "air_factory_2"), other("land_factory", "tank")]).toEqual([false, false, true]);
+    const foe = (id: DefId, far: number) => goes((t) => { t.s.spawn(id, 1, t.g.x, t.g.z + far * way(t), 1); t.s.spawn("scout", 0, t.g.x + 20, t.g.z + far * way(t), 1); });
+    expect([foe("tank", 380), foe("tank", 420), foe("scout", 380)]).toEqual([false, true, true]);
+  });
+
+  test("short of energy it makes no aircraft, unless it has seen enemy ones", () => {
+    const makes = (energy: number, foe?: DefId) => { const t = airbase(); t.p.energy = energy; if (foe) { t.enemy(foe); t.enemy(foe); } return t.flies(); };
+    expect<(DefId | null)[]>([makes(390), makes(410), makes(390, "bomber")]).toEqual([null, "bomber", "fighter"]);
+  });
+
+  test("an upgraded air factory goes on making aircraft: Munins, and Fafnirs up to two", () => {
+    const makes = (luck: number, fafnirs = 0) => { const t = airbase("normal", luck); t.g.def = DEFS.air_factory_2; for (let i = 0; i < fafnirs; i++) t.put("heavy_bomber"); return t.flies(); };
+    expect([makes(0.05), makes(0.3), makes(0.3, 1), makes(0.3, 2), makes(0.9)]).toEqual(["heavy_fighter", "heavy_bomber", "heavy_bomber", "bomber", "bomber"]);
+  });
+
+  test("it makes fighters until they are worth as much metal as the aircraft it has seen lately", () => {
+    for (const [def, one, id] of [["air_factory", "fighter", "fighter"], ["air_factory_2", "heavy_fighter", "heavy_fighter"]] as const) {
+      const t = airbase(); t.g.def = DEFS[def];
+      for (let i = 0; i < 4; i++) t.enemy("bomber"); // 760 metal, and it has 220
+      let made = 0; while (t.flies() === one && made < 20) { made++; t.put(id); }
+      expect([def, made]).toEqual([def, def === "air_factory" ? 5 : 2]);
+    }
+    const t = airbase(), foes = [0, 1, 2].map(() => t.enemy("bomber"));
+    expect(t.flies()).toBe("fighter");
+    for (const v of foes) v.dead = true; t.s.units = t.s.units.filter((u) => !u.dead);
+    t.s.tick += 280; expect(t.flies()).toBe("fighter");
+    t.s.tick += 20; expect(t.flies()).toBe("bomber");
+  });
+
+  test("aircraft that are only dots on the radar call for no fighters and no missile towers", () => {
+    for (const [eye, first] of [[true, "fighter"], [false, "bomber"]] as const) {
+      const t = airbase(); for (let i = 0; i < 4; i++) t.enemy("bomber", eye);
+      expect([eye, t.flies()]).toEqual([eye, first]);
+      const c = crewed(); // nothing else to build
+      Object.assign(c.p, { incM: 20, metal: 300 });
+      c.s.spawn("bomber", 1, c.b.x, c.b.z + 600 * (c.b.z < WORLD / 2 ? 1 : -1), 1);
+      if (eye) c.s.spawn("scout", 0, c.b.x, c.b.z + 600 * (c.b.z < WORLD / 2 ? 1 : -1), 1);
+      c.s["updateFog"](); c.look();
+      expect([eye, c.us.some((u) => u.orders.some((o) => o.t === "build" && o.def === "aa_tower"))]).toEqual([eye, eye]);
+    }
+  });
+
+  test("once it has seen a bomber it does not wait for the land factory's upgrade to get an air factory", () => {
+    const plans = (foe: DefId | null, incM: number) => {
+      const t = crewed(); Object.assign(t.p, { incM, metal: 300 });
+      for (let i = 0; i < 4; i++) t.s.spawn("aa_tower", 0, t.b.x, t.b.z, 1); // those come first
+      if (foe) { const z = t.b.z + 600 * (t.b.z < WORLD / 2 ? 1 : -1); t.s.spawn(foe, 1, t.b.x, z, 1); t.s.spawn("scout", 0, t.b.x, z, 1); t.s["updateFog"](); }
+      t.look();
+      return t.us.some((u) => u.orders.some((o) => o.t === "build" && o.def === "air_factory"));
+    };
+    expect([plans("bomber", 21), plans("bomber", 20), plans("fighter", 21), plans(null, 21)]).toEqual([true, false, false, false]);
+  });
+
+  test("three builders help with the air factory's upgrade too, and are free when it is done", () => {
+    for (const spots of [0, 8]) { // with nothing else to do, and with metal spots to go to
+      const t = crewed("normal", spots), g = t.s.spawn("air_factory", 0, t.b.x - 120, t.b.z, 1), most: number[] = [];
+      g.making = { def: "air_factory_2", progress: 0.1 };
+      for (let i = 0; i < 1000; i++) { t.look(); most.push(t.at(g)); }
+      expect([spots, most[0], Math.max(...most), t.at(g) > 0]).toEqual([spots, 3, 3, true]);
+      g.making = null; g.def = DEFS.air_factory_2; t.f.making = { def: "tank", progress: 0.1 };
+      t.look();
+      expect([spots, t.at(g)]).toEqual([spots, 0]);
+    }
+  });
+
+  /** Two Fafnirs at the base of `t`, and buildings of the enemy's the script remembers: `far` along a line from the base, `side` across it. */
+  const raid = (fafnirs: number, ...known: [DefId, number, number][]) => {
+    const t = airbase(), a = Math.atan2(WORLD / 2 - t.b.x, WORLD / 2 - t.b.z), us = Array.from({ length: fafnirs }, (_, i) => t.s.spawn("heavy_bomber", 0, t.b.x + i * 30, t.b.z, 1));
+    t.g.dead = true;
+    const vs = known.map(([id, far, side]) => { const v = t.s.spawn(id, 1, t.b.x + Math.sin(a) * far + Math.cos(a) * side, t.b.z + Math.cos(a) * far - Math.sin(a) * side, 1); t.p.ghosts.set(v.id, { id: v.id, def: v.def, owner: 1, x: v.x, z: v.z }); return v; });
+    t.s.tick += 10; t.ai.tick();
+    /** which of the buildings each Fafnir goes for */
+    return { ...t, us, vs, go: us.map((u) => (u.orders[0]?.t === "attack" ? vs.findIndex((v) => v.id === (u.orders[0] as { target: number }).target) : null)) };
+  };
+
+  test("two Fafnirs go together, for the building worth most for each bomb", () => {
+    expect(raid(2, ["solar", 900, 0], ["fusion", 900, 100]).go).toEqual([1, 1]); // it takes two bombs
+    expect(raid(2, ["solar", 900, 0], ["mex_2", 900, 100]).go.sort()).toEqual([0, 1]); // one each
+    expect(raid(2, ["solar", 900, 0], ["mex_2", 900, 400]).go).toEqual([1, 1]); // the other is too far from it
+    expect(raid(2, ["land_factory", 900, 0], ["mex_2", 900, 400]).go).toEqual([1, 1]); // 480 metal for two bombs, 320 for one
+    expect(raid(2, ["mex_2", 1400, 0], ["mex_2", 700, 0]).go).toEqual([1, 1]);
+    expect([raid(1, ["fusion", 900, 0]).go, raid(2).go]).toEqual([[null], [null, null]]);
+  });
+
+  test("they leave alone what a missile tower it knows of covers, and what lies behind one", () => {
+    expect(raid(2, ["fusion", 1200, 0], ["mex", 900, -500], ["aa_tower", 1200, 280]).go).toEqual([1, 1]);
+    expect(raid(2, ["fusion", 1200, 0], ["mex", 900, -500], ["aa_tower", 1200, 320]).go).toEqual([0, 0]);
+    expect(raid(2, ["fusion", 1200, 0], ["mex", 900, -500], ["aa_tower", 700, 280]).go).toEqual([1, 1]);
+    const t = raid(2, ["fusion", 1200, 0]); // a tower nobody has seen
+    t.s.spawn("aa_tower", 1, t.vs[0]!.x + 100, t.vs[0]!.z, 1); for (const u of t.us) u.orders = [];
+    t.s.tick += 10; t.ai.tick();
+    expect(t.us.map((u) => u.orders[0]?.t)).toEqual(["attack", "attack"]);
+  });
+
+  test("a Fafnir left alone flies home, and none joins an attack", () => {
+    const t = raid(1, ["fusion", 1200, 0]), u = t.us[0]!;
+    expect(u.orders).toEqual([]);
+    u.x = t.vs[0]!.x; u.z = t.vs[0]!.z; t.s.tick += 10; t.ai.tick();
+    expect(u.orders[0]).toMatchObject({ t: "move", x: t.b.x, z: t.b.z });
+    const w = raid(2), tank = w.put("tank"); w.ai["waveAt"] = 0; w.s.tick += 10; w.ai.tick();
+    expect([tank, ...w.us].map((v) => w.ai["attacking"].has(v.id))).toEqual([true, false, false]);
+  });
+
+  test("in a match it upgrades its air factory and bombs with what comes out of it", () => {
+    const s = duel(65), ai = [0, 1].map((p) => new SkirmishAI(s, p, "normal")), got = new Set<string>();
+    let bombs = 0;
+    while (!s.over && s.tick < 9000 && !(bombs && got.has("heavy_fighter"))) {
+      ai.forEach((a) => a.tick()); s.step(); s.fx.length = 0;
+      for (const u of s.units) got.add(u.def.id);
+      bombs += s.projectiles.filter((q) => q.damage === DEFS.heavy_bomber.weapon!.damage).length;
+    }
+    expect([!s.over, got.has("air_factory_2"), got.has("heavy_fighter"), got.has("heavy_bomber"), bombs > 0]).toEqual([true, true, true, true, true]);
+  }, 30000);
+
   test("when the upgraded factory falls, it builds a new one and upgrades that too", () => {
     const s = duel(3), ai = new SkirmishAI(s, 0, "normal"), two = () => s.units.find((u) => u.owner === 0 && u.def.id === "land_factory_2"), step = () => { boss(s, 1).hp = 1e9; ai.tick(); s.step(); s.fx.length = 0; return !!two(); };
     let i = 0;

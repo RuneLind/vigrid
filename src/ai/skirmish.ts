@@ -1,5 +1,5 @@
-import { WORLD, wasOnce, type DefId, type UnitDef } from "../sim/defs.ts";
-import { gap, onOrder, type Ghost, type Player, type Sim, type Unit } from "../sim/sim.ts";
+import { DEFS, WORLD, wasOnce, worth, type DefId, type UnitDef } from "../sim/defs.ts";
+import { gap, onOrder, type Ghost, type Order, type Player, type Sim, type Unit } from "../sim/sim.ts";
 import { Rng } from "../sim/rng.ts";
 
 export type Level = "easy" | "normal" | "hard";
@@ -14,6 +14,14 @@ const LEVELS: Record<Level, { every: number; engineers: number; wave: number; in
 const UPGRADE = { army: 7, near: 400, dots: 3, crew: 3 };
 /** The least share of full speed the building runs at when it starts to upgrade an extractor, and how near something that can move, or a dot on the radar, stops that. */
 const DEEPEN = { eff: 0.85, near: 330 };
+/**
+ * When the air factory is upgraded: `income`, metal per second without wrecks; `first`, the aircraft there are before that; `metal`, the share of the store that is full.
+ * `energy`: with less than this share stored it makes no aircraft and starts no upgrade, unless enemy aircraft are about. Aircraft take more than twice as much energy for their metal as tanks, and with an empty store everything slows down.
+ * `early`: metal per second that is enough for an air factory once a bomber has been seen. `ticks`: how long an aircraft counts after it was last seen. `spare`: the share of fighters when none are needed.
+ */
+const AIR = { income: 40, first: 2, metal: 0.2, energy: 0.4, early: 20, ticks: 300, spare: 0.1 };
+/** How many Fafnirs it wants, which is also how many go together, what a unit of distance takes off the worth of a target, and how far from the first target the second may be. */
+const RAID = { size: 2, far: 0.5, next: 330 };
 /** How near a Berserk has to be for a gun of the attack to follow it. */
 const FOLLOW = 300;
 export const levelIncome = (l: Level) => LEVELS[l].income;
@@ -37,8 +45,12 @@ export class SkirmishAI {
   private scoutLeg = 0;
   /** enemy Berserks it has seen and still wants an Ull for */
   private berserks = 0;
-  /** the factory that is being upgraded, or 0 */
-  private upgrading = 0;
+  /** the factories that are being upgraded */
+  private upgrading = new Set<number>();
+  /** enemy aircraft it has seen lately, and when it last saw each */
+  private planes = new Map<number, { d: UnitDef; at: number }>();
+  /** whether it has ever seen a bomber */
+  private bombers = false;
   /** when each builder at a factory has helped long enough */
   private helpUntil = new Map<number, number>();
   private home: { x: number; z: number };
@@ -63,12 +75,15 @@ export class SkirmishAI {
     const seen = foes.filter((f) => f.def.id === "heavy_tank" && sim.sees(me, f)).length;
     // Ordering an Ull settles one Berserk, also if the Ull is lost: it cannot know whether one out of sight still lives. The next it sees count again.
     this.berserks = Math.max(this.berserks, seen - n("sniper") - ready.filter((f) => onOrder(f, "sniper")).length);
+    for (const f of foes) if (f.def.cls === "air" && sim.sees(me, f)) { this.planes.set(f.id, { d: f.def, at: sim.tick }); this.bombers ||= f.def.weapon!.hits !== "air"; }
+    for (const [id, q] of this.planes) if (sim.tick - q.at > AIR.ticks) this.planes.delete(id);
     this.crew(ready);
     this.build(mine, ready, n, foes);
     this.produce(ready, n, foes);
     this.deepen(ready, foes);
     this.crew(ready); // an upgrade ordered or called off just now
     this.fight(ready, foes);
+    this.raid(ready);
   }
 
   private build(mine: Unit[], ready: Unit[], n: (id: DefId) => number, foes: Unit[]): void {
@@ -77,7 +92,7 @@ export class SkirmishAI {
     const idle = ready.filter((u) => u.def.build && u.def.cls !== "building" && (!u.orders.length || (u.orders[0]!.t === "repair" && sim.tick >= (this.helpUntil.get(u.id) ?? 0))));
     const planned = (id: DefId) => ready.reduce((s, u) => s + u.orders.filter((o) => o.t === "build" && o.def === id && !o.site).length, 0);
     const danger = (at: { x: number; z: number }) => foes.some((f) => f.def.weapon && f.def.cls !== "air" && d2(f, at) < 260) || [...p.ghosts.values()].some((g) => g.def.weapon && d2(g, at) < 330);
-    const upgrading = ready.find((u) => u.making?.def === "land_factory_2");
+    const upgrading = ready.filter((u) => u.def.build && u.making && DEFS[u.making.def].from);
     for (const b of idle) {
       const has = (id: DefId) => n(id) + planned(id);
       const boss = b.def.id === "commander";
@@ -101,7 +116,8 @@ export class SkirmishAI {
 
       if (mex < 3 && spot()) continue;
       if (solars < 2 && nearHome("solar")) continue;
-      if (upgrading && d2(upgrading, b) < 400 && this.at(upgrading.id, ready).length < UPGRADE.crew) { this.assist(b, upgrading); continue; }
+      const up = upgrading.find((f) => d2(f, b) < 400 && this.at(f.id, ready).length < UPGRADE.crew);
+      if (up) { this.assist(b, up); continue; }
       if (factories < 1 && order("land_factory", this.home.x + (WORLD / 2 - this.home.x) * 0.13, this.home.z + (WORLD / 2 - this.home.z) * 0.13)) continue;
       if (p.incM > 34 && has("fusion") < 1 + Math.floor(p.incM / 70) && p.metal > 500 && nearHome("fusion")) continue;
       if (lowE && planned("solar") < (boss ? 2 : 1) && solars < 34 && nearHome("solar")) continue;
@@ -115,11 +131,11 @@ export class SkirmishAI {
         if (order("laser_tower", m.x + (WORLD / 2 - m.x) * 0.05, m.z + (WORLD / 2 - m.z) * 0.05)) continue;
       }
       if (has("radar") < 1 && p.incM > 8 && nearHome("radar")) continue;
-      if (foes.some((f) => f.def.cls === "air") && has("aa_tower") < 4 && nearHome("aa_tower")) continue;
+      if (this.planes.size && has("aa_tower") < 4 && nearHome("aa_tower")) continue;
       if (p.metal > p.capM * 0.5 && factories < 1 + Math.floor(p.incM / 17) && nearHome("land_factory")) continue;
-      // with the income for an upgrade, that comes first: with both at once the army is too small for too long
+      // with the income for an upgrade, that comes first: with both at once the army is too small for too long. Bombers do not wait for it, so once it has seen one it does not either
       const { air, upgrade } = LEVELS[this.level];
-      if ((has("land_factory_2") ? p.incM > air : lasting(p) > air && lasting(p) <= upgrade) && has("air_factory") < 1 && nearHome("air_factory")) continue;
+      if ((has("land_factory_2") ? p.incM > air : (lasting(p) > air && lasting(p) <= upgrade) || (this.bombers && p.incM > AIR.early)) && has("air_factory") < 1 && nearHome("air_factory")) continue;
       if (p.incM > 48 && has("forge") < 1 && nearHome("forge")) continue;
       if (p.metal > p.capM * 0.8 && has("silo") < 3 && nearHome("silo")) continue;
       if (p.incM > 15 && has("bastion") < 1 + p.incM / 25 && p.metal > 400 && order("bastion", this.home.x + (WORLD / 2 - this.home.x) * 0.24, this.home.z + (WORLD / 2 - this.home.z) * 0.24)) continue;
@@ -134,7 +150,7 @@ export class SkirmishAI {
     const { sim, me } = this;
     const wreck = [...sim.wrecks.values()].filter((w) => sim.sees(me, { owner: -1, x: w.x, z: w.z }) && d2(w, b) < 300).sort((a, c) => d2(a, b) - d2(c, b))[0];
     if (wreck) { sim.issue(me, { c: "order", units: [b.id], order: { t: "reclaim", target: wreck.id } }); return; }
-    const room = (f: Unit) => f.id !== this.upgrading || this.at(f.id, ready).filter((u) => u !== b).length < UPGRADE.crew;
+    const room = (f: Unit) => !this.upgrading.has(f.id) || this.at(f.id, ready).filter((u) => u !== b).length < UPGRADE.crew;
     // an extractor upgrades itself alone, so that the builders go to the factories
     const f = ready.filter((u) => u.making && u.def.build && room(u)).sort((a, c) => d2(a, b) - d2(c, b))[0];
     if (!f || sim.players[me]!.eff <= 0.7) return;
@@ -146,9 +162,9 @@ export class SkirmishAI {
 
   /** Lets builders go: those whose upgrade is over, and those too many, who helped the factory with something else before. */
   private crew(ready: Unit[]): void {
-    const f = ready.find((u) => onOrder(u, "land_factory_2")), go = f ? this.at(f.id, ready).sort((a, c) => d2(a, f) - d2(c, f)).slice(UPGRADE.crew) : [];
-    if (this.upgrading !== (f?.id ?? 0)) go.push(...this.at(this.upgrading, ready));
-    this.upgrading = f?.id ?? 0;
+    const now = ready.filter((u) => onOrder(u, "land_factory_2") || onOrder(u, "air_factory_2")), go = now.flatMap((f) => this.at(f.id, ready).sort((a, c) => d2(a, f) - d2(c, f)).slice(UPGRADE.crew));
+    for (const id of this.upgrading) if (!now.some((f) => f.id === id)) go.push(...this.at(id, ready));
+    this.upgrading = new Set(now.map((f) => f.id));
     if (go.length) this.sim.issue(this.me, { c: "stop", units: go.map((u) => u.id) });
   }
 
@@ -177,6 +193,15 @@ export class SkirmishAI {
     return land.find((u) => u.def.id === "land_factory" && !u.making && !u.queue.length);
   }
 
+  /** The air factory is upgraded after a land factory and never beside one, with nobody near, and out of what is in store: paid for out of the income alone it costs the army too much. */
+  private lift(ready: Unit[], foes: Unit[]): Unit | undefined {
+    const p = this.sim.players[this.me]!;
+    if (lasting(p) <= AIR.income || p.metal < p.capM * AIR.metal || ready.some((u) => onOrder(u, "land_factory_2") || onOrder(u, "air_factory_2"))) return;
+    if (!ready.some((u) => u.def.id === "land_factory_2") || ready.filter((u) => u.def.cls === "air").length < AIR.first) return;
+    const f = ready.find((u) => u.def.id === "air_factory" && !u.making && !u.queue.length);
+    return f && !this.danger((q) => d2(q, f) < UPGRADE.near, foes) ? f : undefined;
+  }
+
   /** One extractor at a time is upgraded, the one nearest home first, and none with danger close by. An armed building is that only where it can hit the extractor. */
   private deepen(ready: Unit[], foes: Unit[]): void {
     const { sim, me } = this, p = sim.players[me]!, old = [...p.ghosts.values()];
@@ -186,18 +211,26 @@ export class SkirmishAI {
     if (m) sim.issue(me, { c: "produce", factory: m.id, def: "mex_2", count: 1 });
   }
 
-  private army(ready: Unit[]): Unit[] { return ready.filter((u) => u.def.weapon && u.def.cls !== "building" && u.def.id !== "commander" && u.def.id !== "scout"); }
+  private army(ready: Unit[]): Unit[] { return ready.filter((u) => u.def.weapon && u.def.cls !== "building" && u.def.id !== "commander" && u.def.id !== "scout" && u.def.id !== "heavy_bomber"); }
 
   private produce(ready: Unit[], n: (id: DefId) => number, foes: Unit[]): void {
     const { sim, me } = this, p = sim.players[me]!;
-    const next = this.upgrade(ready, foes);
+    const next = this.upgrade(ready, foes), lift = this.lift(ready, foes);
     const airThreat = foes.filter((f) => f.def.cls === "air").length, planes = foes.filter((f) => f.def.cls === "air" && sim.sees(me, f)).length;
     for (const f of ready) {
       if (f.def.cls !== "building" || !f.def.build || f.queue.length || f.making) continue;
       const make = (def: DefId, count = 1) => sim.issue(me, { c: "produce", factory: f.id, def, count });
       if (!f.rally) sim.issue(me, { c: "rally", factory: f.id, x: this.home.x + (WORLD / 2 - this.home.x) * 0.3, z: this.home.z + (WORLD / 2 - this.home.z) * 0.3 });
       if (f.def.id === "forge") { make("jotun"); continue; }
-      if (f.def.id === "air_factory") { make(airThreat > n("fighter") || this.rng.next() < 0.3 ? "fighter" : "bomber"); continue; }
+      if (wasOnce(f.def, "air_factory")) {
+        const heavy = f.def.id === "air_factory_2", fighter = heavy ? "heavy_fighter" : "fighter";
+        // by metal, because a Munin does the work of several Hugins
+        if ([...this.planes.values()].reduce((s, q) => s + q.d.metal, 0) > n("fighter") * DEFS.fighter.metal + n("heavy_fighter") * DEFS.heavy_fighter.metal) { make(fighter); continue; }
+        if (p.energy < p.capE * AIR.energy) continue;
+        if (f === lift) { make("air_factory_2"); continue; }
+        if (this.rng.next() < AIR.spare) { make(fighter); continue; }
+        make(heavy && n("heavy_bomber") < RAID.size && this.rng.next() < 0.5 ? "heavy_bomber" : "bomber"); continue;
+      }
       const eng = Math.min(LEVELS[this.level].engineers, 4 + Math.floor(n("mex") / 3)), few = n("engineer") < Math.min(eng, 4), short = (air: number) => air > 1 && n("flak") < air;
       // a factory is busy with its upgrade for a long time, so what cannot wait comes first: a few builders, and Skjolds against the aircraft in sight
       if (f === next) { make(few ? "engineer" : short(planes) ? "flak" : "land_factory_2"); continue; }
@@ -257,5 +290,32 @@ export class SkirmishAI {
     const lead = front[0]!, ghosts = [...sim.players[me]!.ghosts.values()].sort((a, b) => d2(a, lead) - d2(b, lead));
     this.aim = ghosts[0] ?? (d2(lead, this.foe) > 150 ? this.foe : sim.map.spots[this.rng.int(sim.map.spots.length)]!);
     sim.issue(me, { c: "order", units: front.map((u) => u.id), order: { t: "attackMove", x: this.aim.x, z: this.aim.z } });
+  }
+
+  /**
+   * Fafnirs stay out of the attacks: they hardly hurt what moves. They go together, for the building worth most for each bomb it takes, and those it does not take go for the next best close by.
+   * No target lies in range of a missile tower it knows of, or behind one. One left over goes home and waits for the next.
+   */
+  private raid(ready: Unit[]): void {
+    const { sim, me } = this, us = ready.filter((u) => u.def.id === "heavy_bomber" && !u.orders.length), lead = us[0];
+    if (!lead) return;
+    const order = (who: Unit[], o: Order) => sim.issue(me, { c: "order", units: who.map((u) => u.id), order: o });
+    const group = us.filter((u) => d2(u, lead) < 400);
+    if (group.length >= RAID.size) {
+      const known = [...sim.players[me]!.ghosts.values()], towers = known.filter((g) => g.def.id === "aa_tower"), bombs = (g: Ghost) => Math.ceil(g.def.hp / DEFS.heavy_bomber.weapon!.damage);
+      const covered = (g: Ghost) => towers.some((t) => {
+        const dx = g.x - lead.x, dz = g.z - lead.z, k = Math.max(0, Math.min(1, ((t.x - lead.x) * dx + (t.z - lead.z) * dz) / (dx * dx + dz * dz || 1)));
+        return d2(t, { x: lead.x + dx * k, z: lead.z + dz * k }) < t.def.weapon!.range;
+      });
+      const score = (g: Ghost) => worth(g.def) / bombs(g) - d2(g, lead) * RAID.far;
+      const list = known.filter((g) => !covered(g)).sort((a, b) => score(b) - score(a)), first = list[0];
+      if (first) {
+        for (const g of list) if (d2(g, first) < RAID.next && group.length) order(group.splice(0, bombs(g)), { t: "attack", target: g.id });
+        if (group.length) order(group, { t: "attack", target: first.id });
+        return;
+      }
+    }
+    const away = us.filter((u) => d2(u, this.home) > 400);
+    if (away.length) order(away, { t: "move", x: this.home.x, z: this.home.z });
   }
 }
