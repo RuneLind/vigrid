@@ -83,25 +83,26 @@ describe("a Fafnir", () => {
   });
 });
 
-test("Munins live at least half as long again as Hugins of the same price over the same missile towers, and lose all the same", () => {
-  for (const [metal, towers] of [[990, 4], [1980, 8], [3300, 12]] as const) {
-    const lived = (id: DefId) => {
-      let ticks = 0;
-      for (const seed of [1, 2, 3]) for (const a of [0.4, 3.6]) {
-        const s = duel(seed), at = open(s);
-        ring(s, at, towers, 90);
-        const team = wing(s, worth(id, metal), at, a, 600);
-        s.issue(0, { c: "order", units: team.map((u) => u.id), order: { t: "move", ...at }, slots: team.map(() => at) });
-        while (s.tick < 1200 && !team.some((u) => u.lastHit > 0)) s.step();
-        const from = s.tick;
-        while (s.tick < 1200 && team.some((u) => !u.dead)) s.step();
-        expect(team.filter((u) => !u.dead).length).toBe(0);
-        ticks += s.tick - from;
-      }
-      return ticks;
-    };
-    expect(lived("heavy_fighter") / lived("fighter")).toBeGreaterThanOrEqual(1.5);
-  }
+describe("over the same missile towers, with an ordinary order, Munins live at least half as long again as Hugins of the same price, and lose all the same", () => {
+  /** Tenths of a second from the first hit until the last one is gone, over maps 1-3 from six directions. */
+  const lived = (id: DefId, metal: number, towers: number) => {
+    let ticks = 0;
+    for (const seed of [1, 2, 3]) for (let i = 0; i < 6; i++) {
+      const s = duel(seed), at = open(s);
+      ring(s, at, towers, 90);
+      const team = wing(s, worth(id, metal), at, 0.4 + (i * Math.PI) / 3, 600);
+      s.issue(0, { c: "order", units: team.map((u) => u.id), order: { t: "move", ...at } });
+      while (s.tick < 1200 && !team.some((u) => u.lastHit > 0)) s.step();
+      const from = s.tick;
+      while (s.tick < 1200 && team.some((u) => !u.dead)) s.step();
+      expect(team.filter((u) => !u.dead).length).toBe(0);
+      ticks += s.tick - from;
+    }
+    return ticks;
+  };
+  for (const [metal, towers] of [[990, 4], [1320, 5], [1650, 7], [1980, 8], [2640, 10], [3300, 12]] as const) test(`${metal} metal over ${towers} towers`, () => {
+    expect(lived("heavy_fighter", metal, towers) / lived("fighter", metal, towers)).toBeGreaterThanOrEqual(1.5);
+  });
 });
 
 test("what drops bombs flies below what shoots, at both levels", () => {

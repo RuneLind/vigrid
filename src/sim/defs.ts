@@ -134,7 +134,7 @@ const spec: Record<DefId, Spec> = {
   },
   heavy_fighter: {
     name: "Munin", role: "heavy fighter, only hits aircraft: beats fighters, loses to anti-air",
-    cls: "air", level: 2, metal: 330, energy: 7200, work: 390, hp: 1000, radius: 8, height: 5, speed: 160, turn: 2.4, vision: 240,
+    cls: "air", level: 2, metal: 330, energy: 7200, work: 390, hp: 1400, radius: 8, height: 5, speed: 160, turn: 2.4, vision: 240,
     weapon: { kind: "missile", range: 165, damage: 300, reload: 2, speed: 440, splash: 0, hits: "air" },
   },
   heavy_bomber: {
