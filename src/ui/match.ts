@@ -153,7 +153,7 @@ class TurnsView implements View {
     this.draw(t, place);
   }
   go(tick: number): void { const t = this.items[lastAt(this.items, tick)]; if (t) { this.rows.show(this.items.indexOf(t)); this.draw(t); } }
-  step(by: number): void { const t = this.items[(this.on ? this.items.indexOf(this.on) : -1) + by]; if (t) { this.rows.show(this.items.indexOf(t)); this.draw(t); } }
+  step(by: number): void { const t = this.items[(this.on ? this.items.indexOf(this.on) : -1) + by]; if (t) { this.rows.show(this.items.indexOf(t), true); this.draw(t); } }
 
   private line(t: Turn | Start): Node[] {
     if ("start" in t) return [teamed(span("time", "Start"), t.side), span("what", "What it was told")];

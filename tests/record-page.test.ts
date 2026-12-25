@@ -130,3 +130,11 @@ describe("what the graphs of a recorded match say when one does not point at the
   test("those of the end, where there is one", async () => { expect(numbers(await open([PERSON, PERSON], economy(20, 140), economy(30, 140), end(35, [none, { ...none, metalKilled: 2640 }])))).toEqual(["at the end", ["0", "2640"]]); });
   test("the last there are, with their time, in a recording that has no end", async () => { expect(numbers(await open([PERSON, PERSON], economy(20, 140), economy(30, 140)))).toEqual(["at 0:02", ["0", "140"]]); });
 });
+
+test("the next turn past the edge of the list scrolls it by no more than the row, and a jump to a moment puts it in the middle", async () => {
+  const v = await open([model("claude-haiku-5-5"), PERSON], ...Array.from({ length: 60 }, (_, i) => report(0, i + 1, (i + 1) * 100)), end(6100)), box = v["turns"]["rows"].box as unknown as El;
+  box.clientHeight = 300; box.scrollTop = 0; // the start and nine turns
+  v["turns"].go(900); expect(box.scrollTop).toBe(0);
+  v.step(1); expect(box.scrollTop).toBe(30);
+  v["turns"].go(4000); expect(box.scrollTop).toBe(40 * 30 - 150 + 15);
+});

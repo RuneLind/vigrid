@@ -12,6 +12,11 @@ export class El {
   constructor(readonly tag: string) {}
   dataset: Record<string, string> = {}; scrollTop = 0; value = "";
   scrollIntoView() {}
+  focus() { (document as unknown as { activeElement: unknown }).activeElement = this; }
+  /** the button of the mouse is down on it */ pressed = false;
+  matches() { return this.pressed; }
+  /** Only a class, or a row by its number. */
+  closest(what: string): El | null { return (what === "[data-n]" ? this.dataset.n !== undefined : this.className.split(/\s+/).includes(what.slice(1))) ? this : (this.up?.closest(what) ?? null); }
   /** Only classes, each inside the one before: ".asked .on". */
   querySelector(path: string): El | null {
     const [first, ...rest] = path.split(" "), dig = (e: El): El | null => { for (const k of e.children) { const hit = k.className.split(/\s+/).includes(first!.slice(1)) ? (rest.length ? k.querySelector(rest.join(" ")) : k) : null, found = hit ?? dig(k); if (found) return found; } return null; };

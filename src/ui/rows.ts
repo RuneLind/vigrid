@@ -10,14 +10,17 @@ export class Rows<T> {
   private items: readonly T[] = [];
   private chosen = -1;
   private drawn = "";
+  /** the first click of two was on a row */
+  private hit = false;
 
   /** @param high of a row, in pixels. pick: a row was chosen, and `go` with a click on a link in it, Enter or a double-click */
   constructor(label: string, private high: number, private draw: (item: T) => (Node | string)[], private pick: (item: T, go: boolean) => void, private empty = "Nothing here") {
     this.box = el("div", { className: "rows", tabIndex: 0, role: "listbox", ariaLabel: label }, this.tall);
     this.box.onscroll = () => this.paint();
     new ResizeObserver(() => this.paint()).observe(this.box);
-    this.box.onclick = (e) => { const row = (e.target as HTMLElement).closest<HTMLElement>("[data-n]"); if (row) this.choose(Number(row.dataset.n), !!(e.target as HTMLElement).closest(".link")); };
-    this.box.ondblclick = () => this.choose(this.chosen, true);
+    // the list can have moved under the pointer by the second click, which means the row of the first
+    this.box.onclick = (e) => { if (e.detail > 1) return; const row = (e.target as HTMLElement).closest<HTMLElement>("[data-n]"); this.hit = !!row; if (row) this.choose(Number(row.dataset.n), !!(e.target as HTMLElement).closest(".link")); };
+    this.box.ondblclick = () => { if (this.hit) this.choose(this.chosen, true); };
     this.box.onkeydown = (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const page = Math.max(1, Math.floor(this.box.clientHeight / this.high) - 1), step = ({ ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page, Home: -Infinity, End: Infinity } as Record<string, number>)[e.key];
@@ -28,20 +31,30 @@ export class Rows<T> {
   }
   /** Another list. `chosen` is its row to begin with, and is not told to `pick`. */
   set(items: readonly T[], chosen?: T): void {
-    this.items = items;
-    this.tall.style.height = `${items.length * this.high || 40}px`;
-    this.drawn = "";
-    this.show(chosen === undefined ? -1 : items.indexOf(chosen), chosen === undefined);
+    this.hold(items);
+    if (chosen === undefined) this.box.scrollTop = 0;
+    this.show(chosen === undefined ? -1 : items.indexOf(chosen));
   }
-  /** Marks a row and brings it into sight, or goes to the top. */
-  show(n: number, top = false): void {
-    this.chosen = n;
-    const { box, high } = this, at = n * high;
-    if (n >= 0 && (at < box.scrollTop || at + high > box.scrollTop + box.clientHeight)) box.scrollTop = at - box.clientHeight / 2 + high / 2;
-    else if (top) box.scrollTop = 0;
+  /** The same list, read again: the chosen row and those in sight stay, by their `key`, also when others came before them. Only at the very top the new ones are shown. */
+  renew(items: readonly T[], key: (item: T) => unknown): void {
+    const { box, high } = this, now = (n: number) => { const was = this.items[n]; return was === undefined ? -1 : items.findIndex((i) => key(i) === key(was)); };
+    const first = Math.floor(box.scrollTop / high), to = box.scrollTop ? now(first) : -1;
+    this.chosen = now(this.chosen);
+    this.hold(items);
+    if (to >= 0 && to !== first) box.scrollTop += (to - first) * high;
     this.paint();
   }
-  private choose(n: number, go = false): void { const item = this.items[n]; if (item !== undefined) { this.show(n); this.pick(item, go); } }
+  private hold(items: readonly T[]): void { this.items = items; this.tall.style.height = `${items.length * this.high || 40}px`; this.drawn = ""; }
+  /** What an empty list says. */
+  say(empty: string): void { this.empty = empty; if (!this.items.length) { this.drawn = ""; this.paint(); } }
+  /** Marks a row and brings it into sight: to the middle, or `near`, no further than is needed, for one who is in the list and would lose the place. */
+  show(n: number, near = false): void {
+    this.chosen = n;
+    const { box, high } = this, at = n * high, over = at < box.scrollTop, under = at + high > box.scrollTop + box.clientHeight;
+    if (n >= 0 && (over || under)) box.scrollTop = !near ? at - box.clientHeight / 2 + high / 2 : over ? at : at + high - box.clientHeight;
+    this.paint();
+  }
+  private choose(n: number, go = false): void { const item = this.items[n]; if (item !== undefined) { this.show(n, true); this.pick(item, go); } }
 
   paint(): void {
     const { box, high, items, chosen } = this, a = Math.max(0, Math.floor(box.scrollTop / high) - 5), b = Math.min(items.length, Math.ceil((box.scrollTop + box.clientHeight) / high) + 5), sig = `${a} ${b} ${chosen}`;
