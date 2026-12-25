@@ -32,6 +32,7 @@ const draw: Record<DefId, (c: Ctx) => void> = {
   fighter: (c) => { tri(c); ink(c, 5); line(c, 0, -8, 0, 12); },
   bomber: (c) => { tri(c); ink(c); dot(c, 0, 5, 7); },
   mex: (c) => { square(c, 15); ink(c); poly(c, [[0, -9], [9, 7], [-9, 7]]); c.fill(); },
+  mex_2: (c) => draw.mex(c),
   solar: (c) => { square(c, 15); ink(c, 4); line(c, 3, -11, -5, 1, 5, 0, -3, 11); },
   fusion: (c) => { square(c, 21); ink(c, 6); line(c, 5, -16, -7, 1, 7, 0, -5, 16); },
   fabricator: (c) => { square(c, 15); ink(c, 4); c.strokeRect(-7, -7, 14, 14); },

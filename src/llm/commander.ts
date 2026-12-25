@@ -1,6 +1,6 @@
-import { DEFS, type DefId } from "../sim/defs.ts";
+import { DEFS, offers, wasOnce, type DefId } from "../sim/defs.ts";
 import { onOrder, type Command, type Sim, type Unit } from "../sim/sim.ts";
-import { parsePlace, sectorCenter, sectorOf } from "./places.ts";
+import { parsePlace, sectorCenter, sectorOf, spotCalled } from "./places.ts";
 import type { LlmOrder, LlmReply } from "./schema.ts";
 
 const RESERVE = "reserve";
@@ -10,6 +10,9 @@ const count = <T,>(xs: T[], key: (x: T) => string) => { const m = new Map<string
 const list = (m: Map<string, number>) => [...m].map(([k, n]) => `${n} ${k}`).join(", ");
 const label = (o: LlmOrder) => [o.do, o.count, o.type, o.what, o.who && `by ${o.who}`, o.where && `at ${o.where}`].filter(Boolean).join(" ");
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+/** A list of extractors, each named as in the report. A text that is not all of this form is refused whole. */
+const TYPE = "(mex|mex_2|extractors?)\\b", NAME = "(#?\\d+|m\\d+|[a-ln-p](1[0-6]|[1-9]))\\b", STATE = "(with mex_2 on order|(becoming mex_2|under construction) \\d+%)";
+const NAMED = `(${TYPE}\\s*)?${NAME}(\\s*\\b${TYPE}(?!\\s*${NAME})(\\s+${STATE})?)?`, NAMES = new RegExp(`^${NAMED}(([\\s,&+;/]|\\band\\b)+${NAMED})*$`, "i");
 
 /**
  * One side played by a language model. Turns the match into a text report,
@@ -68,6 +71,11 @@ export class LlmCommander {
     }).join("; ") : "none"));
     const other = mine.filter((u) => u.def.cls === "building" && !u.def.build);
     out.push("STRUCTURES " + (list(count(other.filter((u) => u.progress >= 1), (u) => u.def.id)) || "none"));
+    const mines = other.filter((u) => wasOnce(u.def, "mex"));
+    if (mines.length) out.push("EXTRACTORS " + mines.map((u) => {
+      const next = u.def.grows?.to, state = u.progress < 1 ? ` under construction ${Math.round(u.progress * 100)}%` : u.making ? ` becoming ${u.making.def} ${Math.round(u.making.progress * 100)}%` : next && onOrder(u, next) ? ` with ${next} on order` : "";
+      return `${sim.spotAt(u.x, u.z)?.id ?? sectorOf(u.x, u.z)} #${u.id} ${u.def.id}${state}`;
+    }).join(", "));
     const unfinished = mine.filter((u) => u.progress < 1 && !mine.some((b) => b.job?.id === u.id));
     if (unfinished.length) out.push("ABANDONED SITES " + unfinished.map((u) => `#${u.id} ${u.def.id} ${sectorOf(u.x, u.z)} ${Math.round(u.progress * 100)}%`).join("; "));
 
@@ -144,6 +152,25 @@ export class LlmCommander {
     return [...out];
   }
 
+  /** The extractors an upgrade is for, each as it was named. One that is not there has a reason instead of an id. None at all when no name was given. */
+  private extractors(o: LlmOrder): "all" | { name: string; id?: number; why?: string }[] {
+    const { sim } = this, who = o.who?.trim() ?? "", where = o.where?.trim().replace(/^home$/i, "") ?? "";
+    const read = (text: string, numbers: number) => {
+      if (/^(all|(all\s+)?extractors|all\s+mex)$/i.test(text)) return "all";
+      const names = NAMES.test(text) ? text.match(/#\d+|\b[a-p]?\d+\b(?!%)/gi)! : [];
+      if (!names.length || names.filter((n) => /^\d/.test(n)).length > (/mex|extractor/i.test(text) ? 0 : numbers)) throw new Error(`cannot read "${text}": write ids and metal spots, like "#5, m17", or "all"`);
+      return names.map((name) => {
+        const spot = spotCalled(sim, name), there = spot && this.mine().find((u) => wasOnce(u.def, "mex") && sim.spotAt(u.x, u.z) === spot);
+        const why = spot ? "you have no extractor there" : sectorCenter(name) ? `that is a sector, metal spots are m1 to m${sim.map.spots.length}` : /^m/i.test(name) ? "no extractor of yours has that name" : undefined;
+        return why && !there ? { name, why } : { name, id: there?.id ?? Number(name.replace("#", "")) };
+      });
+    };
+    const named = who ? read(who, Infinity) : [], there = where && named !== "all" ? read(where, 1) : []; // two bare numbers in "where" are a place
+    if (!who) return there;
+    if (where && (named === "all" || there === "all" || there.some((x) => !named.some((y) => (x.id ?? x.name) === (y.id ?? y.name))))) throw new Error('"who" and "where" do not agree: name the spots in "who" instead, like "#5, m17"');
+    return named;
+  }
+
   private one(o: LlmOrder): string | null {
     const { sim, me } = this;
     const at = () => { const p = parsePlace(sim, me, o.where ?? ""); if (!p) throw new Error(`unknown place "${o.where ?? ""}"`); return p; };
@@ -186,19 +213,28 @@ export class LlmCommander {
       case "produce": case "cancel": {
         const def = tidyDef(o.what);
         if (!isDef(def)) return `no unit called "${o.what}"`;
+        const from = DEFS[def].from, off = o.do === "cancel", able = this.mine().filter((u) => u.progress >= 1 && offers(u.def).includes(def)), home = sim.map.starts[me]!, far = (u: Unit) => Math.hypot(u.x - home.x, u.z - home.z);
         // ids are the only ones meant, also those that cannot be used. A digit in a name is no id
-        const ids = [...new Set((o.who?.match(/(?<=#)\d+|\b\d+\b/g) ?? []).map(Number))], able = this.mine().filter((u) => u.progress >= 1 && u.def.cls === "building" && u.def.build?.options.includes(def));
-        // an upgrade goes to a factory that does not have it on order, and is called off at one that has
-        const right = DEFS[def].from ? able.filter((f) => onOrder(f, def) === (o.do === "cancel")) : able, pick = ids.length ? ids : (right.length ? right : able).slice(0, 1).map((f) => f.id);
-        if (!pick.length) return `no finished factory that makes ${def}`;
-        const took: string[] = [], refused = new Map<string, string[]>(); // why, and who said so
-        for (const id of pick) {
-          const f = sim.get(id), soon = f?.owner === me && f.progress < 1 && f.def.build?.options.includes(def); // the sim would fill its queue
-          const e = soon ? "still being built" : send({ c: "produce", factory: id, def, count: o.do === "cancel" ? -n : n });
-          if (!e) took.push(`#${id}`); else refused.set(e, [...(refused.get(e) ?? []), `#${id}`]);
+        const named = from && wasOnce(DEFS[def], "mex") ? this.extractors(o) : (o.who?.match(/(?<=#)\d+|\b\d+\b/g) ?? []).map((i) => ({ name: `#${Number(i)}`, id: Number(i), why: undefined }));
+        // an upgrade goes to a building that does not have it on order, and is called off at one that has
+        const right = from ? able.filter((f) => onOrder(f, def) === off).sort((a, b) => far(a) - far(b)) : able, any = !named.length;
+        if (any || named === "all") {
+          if (!able.length) return from ? `no finished ${from} to upgrade to ${def}` : `no finished factory that makes ${def}`;
+          if (off && !right.length) return `no finished ${from} has ${def} on order`;
         }
-        if (!refused.size) return null;
-        const why = [...refused].map(([e, ids]) => `refused by ${ids.join(", ")}: ${e}`).join(", ");
+        const pick = named !== "all" && !any ? named : (right.length ? right : able).slice(0, any ? (from ? n : 1) : undefined).map((f) => ({ name: `#${f.id}`, id: f.id, why: undefined }));
+        const took: string[] = [], refused = new Map<string, string[]>(); // why, and who said so
+        const refuse = (e: string, name: string) => refused.set(e, [...(refused.get(e) ?? []), name]), seen = new Set<number>();
+        for (const { name, id, why } of pick) {
+          if (id === undefined) { refuse(why!, name); continue; }
+          if (seen.has(id)) continue;
+          seen.add(id);
+          const f = sim.get(id), soon = f?.owner === me && f.progress < 1 && offers(f.def).includes(def); // the sim would fill its queue
+          const e = soon ? "still being built" : from && off && able.some((u) => u === f && !onOrder(u, def)) ? `${def} is not on order there` : send({ c: "produce", factory: id, def, count: off ? -n : n });
+          if (e) refuse(e, name); else took.push(name);
+        }
+        if (!refused.size) { if (any && from && took.length < n) this.problems.push(`${label(o)}: taken by only ${took.length} of ${n}: ${took.join(", ")}`); return null; }
+        const why = [...refused].map(([e, names]) => `refused by ${names.join(", ")}: ${e}`).join(", ");
         if (!took.length) return why;
         this.problems.push(`${label(o)}: taken by ${took.join(", ")}, ${why}`);
         return null;

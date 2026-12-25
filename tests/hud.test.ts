@@ -101,6 +101,23 @@ test("the panel upgrades a factory, shows how far it has come and calls it off",
   for (const both of [[f, g], [g, f]]) { h.ctl.selection = both; h.draw(); expect([keys(), h.click("Upgrade", () => {})]).toEqual(["QWERASDZ", ["queue land_factory_2 1"]]); }
 });
 
+test("the panel upgrades extractors without taking them for factories", async () => {
+  const { s, f } = setup(), m = s.spawn("mex", 0, 600, 600, 1), n = s.spawn("mex", 0, 700, 600, 1), h = await panel(s, [m]), says = () => { h.draw(); return $("info").textContent; }, build = () => $("build").children.map((b) => b.textContent), up = () => h.button("Upgrade");
+  const one = DEFS.mex, two = DEFS.mex_2, idle = `${one.name}${one.role}${one.hp} of ${one.hp} hit points`;
+  expect([says(), build()]).toEqual([idle, [`DUpgrade${two.metal} · ${two.energy}`]]); // it is not idle, and has no queue to repeat
+  expect([up().title.includes("makes nothing"), up().title.includes("goes on mining"), up().title.includes(two.name), up().title.includes("Shift")]).toEqual([false, true, true, false]);
+  expect(h.click("Upgrade", () => {})).toEqual(["queue mex_2 1"]);
+  up().oncontextmenu!({ preventDefault() {}, shiftKey: false }); expect(h.asked.splice(0)).toEqual(["queue mex_2 -1"]);
+  m.making = { def: "mex_2", progress: 0.42 }; expect(says()).toBe(`${idle}Becoming a ${two.name}, 42%`);
+  h.ctl.selection = [m, n]; h.draw(); expect(up().children.at(-1)!.textContent).toBe("1"); // of the two
+  n.queue = [{ def: "mex_2", n: 1 }]; h.draw(); expect(up().children.at(-1)!.textContent).toBe("2");
+  // with a factory: its own menu, and theirs after it without a key
+  h.ctl.selection = [m, f]; h.draw();
+  const [land, own] = $("build").children.slice(-3) as [El, El];
+  expect([land.textContent.startsWith("DUpgrade"), land.title.includes("The factory makes nothing"), own.textContent.startsWith("Upgrade"), own.title.includes(two.name), $("build").children.at(-1)!.textContent]).toEqual([true, true, true, true, "Repeat the queue"]);
+  m.making = null; m.def = two; h.ctl.selection = [m]; expect([says(), build()]).toEqual([`${two.name}${two.role}${m.hp} of ${two.hp} hit points`, []]);
+});
+
 test("the panel offers what your own, finished factories make, whatever else is selected", async () => {
   const { s, f } = setup(), h = await panel(s, [f]), foe = s.spawn("land_factory_2", 1, f.x + 90, f.z + 90, 1), forge = s.spawn("forge", 0, f.x, f.z + 200, 0.5), site = s.spawn("land_factory", 0, f.x + 200, f.z, 0.5);
   const offers = () => $("build").children.map((b) => `${b.children[0]?.textContent ?? ""} ${b.children.at(-1)?.textContent ?? ""}`).join(), icons = () => $("build").children.map((b) => b.children[1]?.src).join(), alone = [offers(), icons()];

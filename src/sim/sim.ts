@@ -1,4 +1,4 @@
-import { CELL, COLS, DEFS, OVERCHARGE, TICK, UNIT_CAP, WORLD, WRECK_SHARE, worth, type DefId, type UnitDef, type WeaponKind } from "./defs.ts";
+import { CELL, COLS, DEFS, OVERCHARGE, TICK, UNIT_CAP, WORLD, WRECK_SHARE, offers, wasOnce, worth, type DefId, type UnitDef, type WeaponKind } from "./defs.ts";
 import { generateMap, heightAt, SEA, type GameMap, type MetalSpot } from "./map.ts";
 import { Nav } from "./nav.ts";
 import { Rng } from "./rng.ts";
@@ -97,7 +97,7 @@ export function backOff(p: { x: number; z: number }, v: { x: number; z: number }
   return { x: clampW(p.x + Math.sin(a) * 60), z: clampW(p.z + Math.cos(a) * 60) };
 }
 /** Distance to a unit counts from its body, not its centre. */
-const gap = (u: { x: number; z: number }, v: Unit) => dist(u.x - v.x, u.z - v.z) - v.def.radius * 0.7;
+export const gap = (u: { x: number; z: number }, v: Unit) => dist(u.x - v.x, u.z - v.z) - v.def.radius * 0.7;
 
 /** Orders a unit can hold. */
 export const MAX_ORDERS = 40;
@@ -224,7 +224,7 @@ export class Sim {
   }
   /** Is this metal spot free, as far as the player knows? An enemy extractor nobody has seen does not count. */
   spotLooksFree(player: number, s: { id: string; x: number; z: number }): boolean {
-    for (const g of this.players[player]!.ghosts.values()) if (g.def.id === "mex" && dist(g.x - s.x, g.z - s.z) < CELL) return false;
+    for (const g of this.players[player]!.ghosts.values()) if (wasOnce(g.def, "mex") && dist(g.x - s.x, g.z - s.z) < CELL) return false;
     return this.spotOwner(s.id) !== player;
   }
 
@@ -269,11 +269,13 @@ export class Sim {
     if (over) return over;
     if (cmd.c === "produce" || cmd.c === "repeat" || cmd.c === "rally") {
       const f = this.get(cmd.factory);
-      if (!f || f.owner !== player || !f.def.build || f.def.cls !== "building") return "not your factory";
+      if (!f || f.owner !== player || f.def.cls !== "building") return "not your factory"; // the same words for all of these, so that an id gives nothing away
+      if (cmd.c !== "produce" && !f.def.build) return `${f.def.id} makes no units`;
       if (cmd.c === "repeat") f.repeat = cmd.on;
       else if (cmd.c === "rally") f.rally = { x: cmd.x, z: cmd.z };
       else {
-        if (!f.def.build.options.includes(cmd.def)) return `${f.def.id} cannot build ${cmd.def}`;
+        if (f.def.id === cmd.def) return `already a ${cmd.def}`;
+        if (!offers(f.def).includes(cmd.def)) return `${f.def.id} cannot build ${cmd.def}`;
         if (cmd.count > 0 && DEFS[cmd.def].from) {
           if (onOrder(f, cmd.def)) return `${cmd.def} is already on order there`;
           f.queue.push({ def: cmd.def, n: 1 }); // once is enough, however many were asked for
@@ -292,7 +294,7 @@ export class Sim {
           }
           if (left > 0 && f.making?.def === cmd.def) {
             const d = DEFS[cmd.def], p = this.players[player]!;
-            // a unit that is called off is lost. An upgrade has held up the factory as well, so what went into it comes back, as far as there is room
+            // a unit that is called off is lost, but what went into an upgrade comes back, as far as there is room
             if (d.from) { p.metal = Math.min(p.capM, p.metal + d.metal * f.making.progress); p.energy = Math.min(p.capE, p.energy + d.energy * f.making.progress); }
             f.making = null;
           }
@@ -309,7 +311,7 @@ export class Sim {
     const o = cmd.order, share = this.share(player, us, o, cmd.queue, cmd.slots);
     if (typeof share === "string") return share;
     if (o.t === "build") {
-      const p = this.siteOf(o)!, same = this.units.find((v) => !v.dead && v.owner === player && v.def.id === o.def && dist(v.x - p.x, v.z - p.z) < 2);
+      const p = this.siteOf(o)!, same = this.units.find((v) => !v.dead && v.owner === player && wasOnce(v.def, o.def) && dist(v.x - p.x, v.z - p.z) < 2);
       if (!same && !this.canPlace(o.def, p.x, p.z)) return `${o.def} does not fit there`;
     }
     for (const { u, orders, more } of share) {
@@ -418,7 +420,7 @@ export class Sim {
     this.findRings();
     for (const u of this.units) {
       if (u.dead || u.progress < 1) continue;
-      if (u.def.cls === "building") { if (u.def.build) this.stepFactory(u); }
+      if (u.def.cls === "building") { if (u.def.build || u.def.grows) this.stepFactory(u); }
       else this.think(u);
     }
     for (const p of this.players) if (p.alive) this.stepEconomy(p);
@@ -499,7 +501,7 @@ export class Sim {
       if (d.convert && p.energy > p.capE * 0.5) { useE += d.convert.energy; incM += d.convert.metal; }
       if (u.making) {
         const m = u.making;
-        work(d.build!.power, DEFS[m.def], (f) => { m.progress += f; });
+        work((d.build ?? d.grows)!.power, DEFS[m.def], (f) => { m.progress += f; });
       }
       if (u.job) {
         const j = u.job, pw = d.build!.power;
@@ -655,7 +657,7 @@ export class Sim {
       case "repair": {
         const v = this.get(o.target);
         if (!v || !u.def.build) return this.done(u);
-        if (!this.assist(u, v)) { if (v.def.build) { if (dist(u.x - v.x, u.z - v.z) > REACH.help(u, v.def.radius)) this.follow(u, v, u.def.build.range * 0.8 + v.def.radius); else u.hasGoal = false; } else this.done(u); }
+        if (!this.assist(u, v)) { if (v.def.build || v.queue.length) { if (dist(u.x - v.x, u.z - v.z) > REACH.help(u, v.def.radius)) this.follow(u, v, u.def.build.range * 0.8 + v.def.radius); else u.hasGoal = false; } else this.done(u); }
         return;
       }
       case "reclaim": {
@@ -690,7 +692,7 @@ export class Sim {
     }
     u.hasGoal = false;
     if (!o.site) {
-      const same = this.units.find((v) => !v.dead && v.owner === u.owner && v.def.id === o.def && dist(v.x - o.x, v.z - o.z) < 2);
+      const same = this.units.find((v) => !v.dead && v.owner === u.owner && wasOnce(v.def, o.def) && dist(v.x - o.x, v.z - o.z) < 2);
       if (same) { o.site = same.id; return; }
       if (!this.canPlace(o.def, o.x, o.z)) return this.done(u);
       const s = this.spawn(o.def, u.owner, o.x, o.z, 0.001);

@@ -233,7 +233,7 @@ export class Routes {
         const v = this.sim.get(o.target)!, need = u.def.build && this.sim.need(v);
         if (need) return { to: need.on, reach: REACH.help(u, need.on.def.radius) };
         if (o.t === "guard") return { to: at, reach: REACH.guard(at.r) };
-        return v.def.build ? { to: at, reach: REACH.help(u, at.r) } : null; // a builder may get something to do later on
+        return v.def.build || v.queue.length ? { to: at, reach: REACH.help(u, at.r) } : null; // a builder may get something to do later on
       }
     }
   }

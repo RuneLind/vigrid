@@ -205,6 +205,109 @@ describe("economy and building", () => {
     });
   });
 
+  describe("an upgraded extractor", () => {
+    const up = DEFS.mex_2, rich = (s: Sim) => Object.assign(s.players[0]!, { metal: 900, energy: 900 });
+    /** A finished extractor on a metal spot, as one built in a match is, with the commander out of the way. `before` comes earlier in the list of units. */
+    const mine = (owner = 0, before?: (s: Sim, at: { x: number; z: number }) => void) => {
+      const s = duel(), b = boss(s, owner), at = [...s.map.spots].sort((a, c) => Math.hypot(a.x - b.x, a.z - b.z) - Math.hypot(c.x - b.x, c.z - b.z))[0]!;
+      before?.(s, at);
+      const m = s.spawn("mex", owner, at.x, at.z, 1);
+      s.nav.setOccupied((m.cells = s["footprint"]("mex", at.x, at.z)!), m.id); s["spotTaken"].set((m.spot = at.id), m.id);
+      b.x = b.z = 1900 - 1750 * owner; s.step();
+      return { s, m, at, p: s.players[owner]! };
+    };
+    const ask = (s: Sim, m: Unit, count = 1, def: DefId = up.id) => s.issue(m.owner, { c: "produce", factory: m.id, def, count });
+
+    test("mines all the way, keeps its spot and is paid for once, also with helpers, with Shift held, ordered twice and with 400 units", () => {
+      const took: Record<string, number> = {}, cases: Record<string, (s: Sim, m: Unit) => void> = {
+        alone: (s, m) => { ask(s, m); },
+        "with helpers": (s, m) => { const us = [0, 1, 2].map((i) => s.spawn("engineer", 0, m.x + 40, m.z - 20 + i * 20, 1).id); ask(s, m); s.issue(0, { c: "order", units: us, order: { t: "repair", target: m.id } }); },
+        "with Shift held": (s, m) => { ask(s, m, 5); },
+        "ordered twice": (s, m) => { ask(s, m); expect(ask(s, m)).toContain("already on order"); s.step(); expect(ask(s, m)).toContain("already on order"); },
+        "with 400 units": (s, m) => { for (let i = s.players[0]!.count; i < UNIT_CAP; i++) s.spawn("scout", 0, 40 + (i % 20) * 12, 40 + Math.floor(i / 20) * 12, 1); s.step(); ask(s, m); },
+      };
+      for (const [name, start] of Object.entries(cases)) {
+        const { s, m, at, p } = mine(), other = 2; // what the commander makes
+        start(s, m);
+        let metal = 0, energy = 0, ticks = 0;
+        for (let i = 0; i < 400; i++) {
+          rich(s); const was = m.making, before = { m: p.metal, e: p.energy };
+          s.step();
+          if (was || m.making) { ticks++; metal += before.m + p.incM * TICK - p.metal; energy += before.e + p.incE * TICK - p.energy; }
+          expect([name, i, p.incM, s.spotOwner(at.id), s.canPlace("mex", at.x, at.z)]).toEqual([name, i, other + (was === null && m.def === up ? up : DEFS.mex).makes!.metal, 0, false]);
+        }
+        expect([name, m.def.id, m.making, m.queue, m.hp, p.stats.built, s.byId.get(m.id) === m]).toEqual([name, "mex_2", null, [], up.hp, 1, true]);
+        expect([name, p.count]).toEqual([name, name.includes("400") ? UNIT_CAP : name === "with helpers" ? 5 : 2]);
+        // the last tick may cost a little more than what is left to do
+        expect([name, metal >= up.metal - 0.01, metal < up.metal * 1.04, energy >= up.energy - 0.1, energy < up.energy * 1.04]).toEqual([name, true, true, true, true]);
+        took[name] = ticks * TICK;
+      }
+      expect(Math.abs(took.alone! - up.work / DEFS.mex.grows!.power)).toBeLessThan(0.2);
+      expect(took["with helpers"]!).toBeLessThan(took.alone! * 0.4);
+      expect(up.makes!.metal).toBe(DEFS.mex.makes!.metal * 2);
+      expect([up.metal, up.energy, up.work / DEFS.mex.grows!.power, up.hp]).toEqual([260, 1200, 24, 1500]); // what players and models are told
+    });
+
+    test("a builder told to help just after the order stays for it, and is free when it is done", () => {
+      let e!: Unit;
+      const { s, m } = mine(0, (s, at) => { e = s.spawn("engineer", 0, at.x + 40, at.z, 1); }); // older than the extractor, so it looks at its order first
+      ask(s, m); s.issue(0, { c: "order", units: [e.id], order: { t: "repair", target: m.id } });
+      rich(s); run(s, 3); expect([e.id < m.id, e.job]).toEqual([true, { kind: "factory", id: m.id }]);
+      expect(until(s, () => { rich(s); return m.def === up; })).toBe(true);
+      run(s, 2); expect(e.orders).toEqual([]);
+    });
+
+    test("called off it gives back what is spent, and is the extractor it was", () => {
+      const { s, m, p } = mine();
+      ask(s, m); run(s, 60);
+      p.metal = p.energy = 5; // so there is room for all of it
+      const part = m.making!.progress; expect(part).toBeGreaterThan(0.2);
+      expect(ask(s, m, -1)).toBeNull();
+      expect([m.making, m.queue, m.def.id]).toEqual([null, [], "mex"]);
+      expect(p.metal - 5).toBeCloseTo(up.metal * part, 6); expect(p.energy - 5).toBeCloseTo(up.energy * part, 6);
+      run(s, 5); expect([m.making, p.incM]).toEqual([null, 2 + DEFS.mex.makes!.metal]);
+      const was = p.metal; ask(s, m); ask(s, m, -1); expect([m.queue, p.metal]).toEqual([[], was]); // not begun, so nothing was spent
+    });
+
+    test("its spot is free once it is destroyed, halfway or done, and all that was paid for it counts", () => {
+      for (const done of [false, true]) {
+        const { s, m, at } = mine();
+        ask(s, m); expect(until(s, () => { rich(s); return done ? m.def === up : (m.making?.progress ?? 0) > 0.5; })).toBe(true);
+        expect([s.spotOwner(at.id), s.canPlace("mex", at.x, at.z)]).toEqual([0, false]);
+        s["hurt"](m, 1e6, 1); s.step();
+        expect([done, s.spotOwner(at.id), s.canPlace("mex", at.x, at.z), s.players[1]!.stats.metalKilled]).toEqual([done, undefined, true, DEFS.mex.metal + (done ? up.metal : 0)]);
+      }
+    });
+
+    test("it takes no other order and says why, and nobody else's says more than that it is not yours", () => {
+      const { s, m } = mine(), foe = s.spawn("mex", 1, 900, 900, 1), deep = s.spawn(up.id, 1, 960, 900, 1), gone = s.spawn("mex", 0, 1020, 900, 1); gone.dead = true;
+      const all = (id: number) => [{ c: "repeat", factory: id, on: true }, { c: "rally", factory: id, x: 900, z: 900 }, { c: "produce", factory: id, def: up.id, count: 1 }, { c: "produce", factory: id, def: up.id, count: -1 }].map((c) => s.issue(0, c as Command)), units = (id: DefId) => `${id} makes no units`;
+      expect(ask(s, m, 1, "tank")).toBe("mex cannot build tank");
+      expect(all(m.id)).toEqual([units("mex"), units("mex"), null, null]);
+      for (const id of [foe.id, deep.id, gone.id, 9999]) expect(all(id)).toEqual(Array(4).fill("not your factory"));
+      expect([m.repeat, m.rally, m.queue, foe.queue]).toEqual([false, null, [], []]);
+      m.def = up; expect(all(m.id)).toEqual([units(up.id), units(up.id), "already a mex_2", "already a mex_2"]);
+      expect(ask(s, m, 1, "tank")).toBe("mex_2 cannot build tank");
+    });
+
+    test("an enemy who remembers it does not take its spot for free, whichever of the two he saw", () => {
+      for (const def of ["mex", "mex_2"] as const) {
+        const { s, m, at } = mine(1);
+        expect(s.spotLooksFree(0, at)).toBe(true); // nobody has seen it
+        m.def = DEFS[def]; const spy = s.spawn("scout", 0, at.x + 60, at.z, 1); run(s, 5);
+        spy.dead = true; run(s, 5);
+        expect([def, s.sees(0, m), s.players[0]!.ghosts.get(m.id)?.def.id, s.spotLooksFree(0, at)]).toEqual([def, false, def, false]);
+      }
+    });
+
+    test("a builder sent to put an extractor on a spot that has a deep one is done at once", () => {
+      const { s, m, at } = mine(), e = s.spawn("engineer", 0, at.x + 50, at.z, 1);
+      m.def = up;
+      expect(s.issue(0, { c: "order", units: [e.id], order: { t: "build", def: "mex", x: at.x, z: at.z } })).toBeNull();
+      run(s, 3); expect([e.orders, s.units.filter((u) => u.def.id === "mex").length]).toEqual([[], 0]);
+    });
+  });
+
   describe("a builder faces what it works on", () => {
     const off = (a: number, u: Unit, v: { x: number; z: number }) => Math.abs(angleDiff(a, Math.atan2(v.x - u.x, v.z - u.z)));
     /** Both sides have all they need. `u` stands with its back to what it is to work on. */
@@ -745,6 +848,20 @@ describe("the script's upgrades", () => {
     }
   });
 
+  test("a tower it only remembers does not stop the upgrade of a land factory", () => {
+    const t = base(), tower = near(t, "bastion", 350, true);
+    t.s.units = t.s.units.filter((u) => u.owner !== 0 || u.def.id !== "scout"); t.s["updateFog"]();
+    expect([t.s.detects(0, tower), t.p.ghosts.has(tower.id), t.asks()]).toEqual([false, true, "land_factory_2"]);
+  });
+
+  test("an enemy near either of two land factories stops the upgrade", () => {
+    for (const by of [0, 1, 2]) {
+      const t = base(), way = t.b.z < WORLD / 2 ? 1 : -1, g = t.s.spawn("land_factory", 0, WORLD / 2, t.f.z, 1), at = [null, t.f, g][by];
+      if (at) { const foe = t.s.spawn("tank", 1, at.x, at.z + 200 * way, 1); t.s.spawn("scout", 0, foe.x + 20, foe.z, 1); t.s["updateFog"](); expect(t.s.sees(0, foe)).toBe(true); }
+      expect([by, Math.abs(g.x - t.f.x) > 500, t.asks() === "land_factory_2"]).toEqual([by, true, !at]);
+    }
+  });
+
   /** An income of 2 from the commander and 3 for each extractor, and `who` is busy with a wreck that gives more on top. */
   const reclaiming = (level: Level, mexes: number, who: "commander" | "engineer" | null) => {
     const t = base(7, level);
@@ -1052,6 +1169,105 @@ describe("the script's upgrades", () => {
       for (const g of [...guns, joins]) expect([late, g.def.id, g.orders[0]?.t]).toEqual([late, g.def.id, "attackMove"]);
     }
   });
+
+  /** What `crewed` is without its loose extractors, and with three on metal spots, the nearest to home first. `from`: how many spots nearer home are left free. */
+  const mines = (level: Level = "normal", from = 0) => {
+    const t = base(0, level), spots = [...t.s.map.spots].sort((a, c) => Math.hypot(a.x - t.b.x, a.z - t.b.z) - Math.hypot(c.x - t.b.x, c.z - t.b.z)).slice(from, from + 3);
+    const ms = [2, 0, 1].map((i) => { const m = t.s.spawn("mex", 0, spots[i]!.x, spots[i]!.z, 1); t.s["spotTaken"].set(spots[i]!.id, m.id); return m; }), [far, near, mid] = ms as [Unit, Unit, Unit];
+    Object.assign(t.p, { incM: 60 });
+    /** the extractors with an upgrade on order after the script's next look */
+    const look = () => { t.s["updateFog"](); t.s.tick += { easy: 40, normal: 10, hard: 5 }[level]; t.ai.tick(); return [near, mid, far].map((m) => +(m.queue.length > 0 || !!m.making)).join(""); };
+    return { ...t, near, mid, far, look };
+  };
+
+  test("it upgrades one extractor at a time, the nearest to home first", () => {
+    for (const level of ["easy", "normal", "hard"] as const) {
+      const t = mines(level);
+      expect([level, t.look(), t.look()]).toEqual([level, "100", "100"]);
+      t.near.queue = []; t.near.making = { def: "mex_2", progress: 0.9 }; expect(t.look()).toBe("100");
+      t.near.making = null; t.near.def = DEFS.mex_2; expect([t.look(), t.look()]).toEqual(["010", "010"]);
+      t.mid.queue = []; t.mid.def = DEFS.mex_2; expect(t.look()).toBe("001");
+      t.far.queue = []; t.far.def = DEFS.mex_2; expect(t.look()).toBe("000");
+    }
+  });
+
+  test("it upgrades none without the income, while the building crawls, or beside an armed enemy", () => {
+    const orders = (set: (t: ReturnType<typeof mines>) => void) => { const t = mines(); set(t); return t.look(); };
+    for (const level of ["easy", "normal", "hard"] as const) expect([level, ...[24.9, 25].map((incM) => { const t = mines(level); t.p.incM = incM; return t.look(); })]).toEqual([level, "000", "100"]);
+    expect(orders((t) => { t.p.wreckM = 48; })).toBe("000"); // from a wreck, and gone in a moment
+    expect(orders((t) => { t.p.eff = 0.8; })).toBe("000");
+    /** `far` from the nearest, on the side away from the next */
+    const foe = (id: DefId, far: number) => orders((t) => { const way = Math.atan2(t.near.x - t.mid.x, t.near.z - t.mid.z), u = t.s.spawn(id, 1, t.near.x + Math.sin(way) * far, t.near.z + Math.cos(way) * far, 1); t.s.spawn("scout", 0, u.x + 20, u.z, 1); });
+    expect([foe("tank", 325), foe("tank", 335), foe("engineer", 325)]).toEqual(["010", "100", "100"]);
+  });
+
+  /** The first extractor the script orders an upgrade for, with these enemies `off` from the nearest and too far from the others. `now`: how much it knows of them. */
+  const besideAt = (off: number, now: "seen" | "radar" | "remembered", ...ids: DefId[]) => {
+    const t = mines("normal", 3), far = (m: Unit, p: { x: number; z: number }) => Math.hypot(m.x - p.x, m.z - p.z), at: { x: number; z: number }[] = [];
+    t.s["updateFog"]();
+    for (let way = 0; way < 6.28; way += 0.02) { const p = { x: t.near.x + Math.sin(way) * off, z: t.near.z + Math.cos(way) * off }; if (Math.min(p.x, p.z) > 10 && Math.max(p.x, p.z) < WORLD - 10 && far(t.mid, p) > 345 && far(t.far, p) > 345 && !ids.some((_, i) => t.s.sees(0, { owner: 1, x: p.x + i, z: p.z }))) at.push(p); }
+    const { x, z } = at.sort((a, c) => far(t.b, a) - far(t.b, c))[0]!, us = ids.map((id, i) => t.s.spawn(id, 1, x + i, z, 1)), spy = now === "radar" ? undefined : t.s.spawn("scout", 0, x + 20, z, 1);
+    if (now === "radar") t.s.spawn("radar", 0, t.near.x, t.near.z, 1);
+    t.s["updateFog"]();
+    if (now === "remembered") { t.s["hurt"](spy!, 1e9, 1); t.s.units = t.s.units.filter((u) => u !== spy); t.s["updateFog"](); }
+    for (const u of us) expect([t.s.sees(0, u), t.s.detects(0, u)]).toEqual([now === "seen", now !== "remembered"]);
+    return { "100": "nearest", "010": "next" }[t.look()];
+  };
+  const beside = (now: "seen" | "radar" | "remembered", ...ids: DefId[]) => besideAt(280, now, ...ids);
+
+  test("beside an extractor one or two dots on the radar stop no upgrade, whatever they are, and three do", () => {
+    expect((["tank", "jotun", "engineer", "scout", "fighter"] as const).map((id) => [id, beside("radar", id), beside("radar", id, id), beside("radar", id, id, id)])).toEqual((["tank", "jotun", "engineer", "scout", "fighter"] as const).map((id) => [id, "nearest", "nearest", "next"]));
+  });
+
+  test("an armed building it remembers stops the upgrade of an extractor beside it, also when nothing detects it now", () => {
+    expect((["bastion", "laser_tower", "aa_tower", "solar"] as const).map((id) => [id, besideAt(150, "remembered", id)])).toEqual([["bastion", "next"], ["laser_tower", "next"], ["aa_tower", "nearest"], ["solar", "nearest"]]);
+  });
+
+  test("a tower stops the upgrade of an extractor only where it can hit it, and what can move stops it from further off", () => {
+    for (const now of ["seen", "remembered"] as const) {
+      expect([now, besideAt(250, now, "laser_tower"), besideAt(150, now, "laser_tower")]).toEqual([now, "nearest", "next"]);
+      expect([now, ...[179, 183].map((off) => besideAt(off, now, "laser_tower")), ...[289, 293].map((off) => besideAt(off, now, "bastion"))]).toEqual([now, "next", "nearest", "next", "nearest"]); // it aims at the edge of the slab
+    }
+    expect([besideAt(250, "seen", "tank"), besideAt(325, "seen", "tank"), besideAt(325, "radar", "tank", "tank", "tank")]).toEqual(["next", "next", "next"]);
+    const s = new Sim(7, [{ name: "a" }, { name: "b" }]), p = s.map.spots[5]!, hit = (off: number) => { s.units = []; const m = s.spawn("mex", 0, p.x, p.z, 1); s.spawn("laser_tower", 1, p.x + off, p.z, 1); run(s, 30); return m.hp < m.def.hp; };
+    expect([hit(179), hit(183)]).toEqual([true, false]);
+  });
+
+  test("only what can hurt an extractor stops its upgrade: nothing that just hits aircraft, and no scout", () => {
+    const stops = (...ids: DefId[]) => ids.filter((id) => beside("seen", id) === "next");
+    expect(stops("fighter", "flak", "aa_tower", "scout", "engineer")).toEqual([]);
+    expect(stops("raider", "tank", "bomber", "bastion", "commander")).toEqual(["raider", "tank", "bomber", "bastion", "commander"]);
+  });
+
+  test("a deep extractor counts as one: for how many builders it wants, and it gets a tower as far out", () => {
+    for (const def of ["mex", "mex_2"] as const) {
+      const t = crewed("normal", 0, 0), put = (n: number) => { for (let i = 0; i < n; i++) t.s.spawn(def, 0, t.b.x, t.b.z, 1); };
+      for (const u of t.s.units) if (u.def.id === "mex") u.dead = true;
+      t.s.units = t.s.units.filter((u) => !u.dead); put(24);
+      t.p.incM = 10; // too little for an upgrade, which would come first
+      let made = 0; for (let i = 0; i < 200; i++) if (t.asks() === "engineer") { made++; t.s.spawn("engineer", 0, t.b.x + 30, t.b.z, 1); }
+      expect([def, made]).toEqual([def, 9]);
+      const out = t.s.map.spots.map((p) => ({ p, d: Math.hypot(p.x - t.b.x, p.z - t.b.z) })).filter(({ d }) => d > 300).sort((a, b) => a.d - b.d)[0]!.p, lone = t.s.spawn(def, 0, out.x, out.z, 1);
+      let tower: Order | undefined;
+      for (let i = 0; i < 60 && !tower; i++) { t.p.metal = 400; for (const u of t.s.units) if (u.owner === 0 && u.def.id === "engineer") u.orders = []; t.look(); tower = t.s.units.flatMap((u) => u.orders).find((o) => o.t === "build" && o.def === "laser_tower"); }
+      expect([def, !!tower && Math.hypot((tower as { x: number }).x - lone.x, (tower as { z: number }).z - lone.z) < 130]).toEqual([def, true]);
+    }
+  });
+
+  test("its builders leave the extractors to themselves", () => {
+    const t = crewed(), m = t.s.spawn("mex", 0, t.b.x + 60, t.b.z, 1);
+    m.making = { def: "mex_2", progress: 0.1 }; t.f.making = { def: "tank", progress: 0.1 };
+    for (let i = 0; i < 200; i++) { t.look(); expect([i, t.at(m), t.at()]).toEqual([i, 0, 5]); }
+  });
+
+  test("in a match both sides upgrade extractors, and never two at a time", () => {
+    for (const level of ["easy", "normal", "hard"] as const) {
+      const s = new Sim(9, ["A", "B"].map((name) => ({ name, incomeMul: levelIncome(level) }))), ai = [0, 1].map((p) => new SkirmishAI(s, p, level)), busy = (p: number) => s.units.filter((u) => u.owner === p && (u.making?.def === "mex_2" || u.queue.some((q) => q.def === "mex_2"))).length, deep = (p: number) => s.units.filter((u) => u.owner === p && u.def.id === "mex_2").length;
+      let most = 0;
+      while (!s.over && s.tick < 9000 && ![0, 1].every((p) => deep(p) >= 3)) { ai.forEach((a) => a.tick()); most = Math.max(most, busy(0), busy(1)); s.step(); s.fx.length = 0; }
+      expect([level, most, deep(0) >= 3, deep(1) >= 3]).toEqual([level, 1, true, true]);
+    }
+  }, 30000);
 
   test("when the upgraded factory falls, it builds a new one and upgrades that too", () => {
     const s = duel(3), ai = new SkirmishAI(s, 0, "normal"), two = () => s.units.find((u) => u.owner === 0 && u.def.id === "land_factory_2"), step = () => { boss(s, 1).hp = 1e9; ai.tick(); s.step(); s.fx.length = 0; return !!two(); };

@@ -703,6 +703,14 @@ describe("route preview", () => {
     }
   });
 
+  test("one sent to help an extractor is shown on its way from the moment the upgrade is ordered, not only when it has begun", () => {
+    const s = duel(), r = routes(s), q = free(s, 1100, 380), e = s.spawn("engineer", 0, q.x, q.z, 1), at = free(s, 1500, 380), m = s.spawn("mex", 0, at.x, at.z, 1), shown = () => r.plan(0, [e], [], true).stops.map((p) => [p.t, p.x, p.z]);
+    order(s, [e], { t: "repair", target: m.id });
+    expect(shown()).toEqual([]); // nothing to do there
+    m.queue = [{ def: "mex_2", n: 1 }]; expect(shown()).toEqual([["repair", m.x, m.z]]);
+    m.queue = []; m.making = { def: "mex_2", progress: 0.5 }; expect(shown()).toEqual([["repair", m.x, m.z]]);
+  });
+
   test("one who cannot get there does not spoil it for the others, and goes on from where it is", () => {
     const [s, there, here] = shoal(90), r = routes(s), main = s.nav.field(Nav.cell(here.x, here.z)), spot = s.map.spots.find((q) => Math.hypot(q.x - here.x, q.z - here.z) > 400 && s.nav.reachable(main, q.x, q.z))!, q = free(s, spot.x + 40, spot.z), b = s.spawn("engineer", 0, q.x, q.z, 1);
     for (const p of s.players) Object.assign(p, { metal: 1e6, energy: 1e6 });

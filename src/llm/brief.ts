@@ -14,7 +14,7 @@ export function buildBrief(sim: Sim, me: number, style: string): string {
   const factories = DEF_IDS.filter((id) => DEFS[id].cls === "building" && DEFS[id].build).map((id) => `${id} makes: ${DEFS[id].build!.options.filter((o) => !DEFS[o].from).join(", ")}.`).join(" ");
   const upgrades = DEF_IDS.flatMap((id) => (DEFS[id].from ? [`A finished ${DEFS[id].from} becomes a ${id} with {"do":"produce","who":"#31","what":"${id}"}.`] : [])).join(" ");
 
-  const up = DEFS.land_factory_2, rows: string[] = [];
+  const up = DEFS.land_factory_2, deep = DEFS.mex_2, rows: string[] = [];
   for (let r = 0; r < 16; r++) {
     let s = String(r + 1).padStart(2) + " ";
     for (let c = 0; c < 16; c++) {
@@ -40,7 +40,7 @@ UNITS AND STRUCTURES (cost, stats)
 ${units}
 Builders (commander, engineer) can build: ${DEFS.engineer.build!.options.join(", ")}.
 ${factories}
-${upgrades} The upgrade goes through the queue, and the factory makes nothing while it runs. Builders can assist. It is taken once, also with repeat on, and keeps the queue. Cancelling it gives back what it has cost so far, but only as much as your storage has room for, so most of the energy is usually lost.
+${upgrades} An upgrade goes through the queue. A factory makes nothing while its upgrade runs, but an extractor goes on mining, and several can be upgraded with one order that names them all, by id or by metal spot. The line EXTRACTORS in the report has both. Builders can assist. An upgrade is taken once, also with repeat on, and keeps the queue. Cancelling it gives back what it has cost so far, but only as much as your storage has room for: usually most of the energy of an extractor's upgrade, and less than half of a land factory's.
 Raiders are cheap map control and kill undefended extractors. For the same metal, heavy_tank beats tank, and bastion beats heavy_tank. sniper behind tanks beats heavy_tank, but loses to an army of tanks only. Artillery outranges towers but needs tanks in front; together they beat an army of tanks only, but lose to heavy_tank in fights below about 8000 M a side. Aircraft ignore terrain. Units fire on their own at anything in range.
 
 MAP ${16}x${16} sectors, ${CELL * 8} units each, columns ${LETTERS[0]}-${LETTERS[15]} west to east, rows 1-16 north to south.
@@ -57,7 +57,7 @@ Each order: {"do":KIND,"who":...,"what":...,"where":...,"count":N,"type":...,"qu
 Places ("where"): a sector "F7", a metal spot "m12", a unit or building "#31", or "home". M7 is a sector, m7 a metal spot.
 Who: ids "#5" or "#5,#8", a squad name, "idle" (idle builders), "builders", or "army" (all squads and the reserve).
 - build: who=builder, what=structure, where=place. {"do":"build","who":"#5","what":"mex","where":"m4"}. A free legal position near the place is chosen for you. Several orders for the same unit or squad in one reply are carried out one after the other. The first one replaces what it was doing, unless you add "queue":true.
-- produce: who=factory id, what=unit or upgrade, count. repeat: who=factory id, what="on" or "off" (keeps cycling the queue). cancel: who=factory, what=unit or upgrade, count.
+- produce: who=factory id, what=unit or upgrade, count. For the upgrade of extractors, who="#5,m17" (ids and metal spots) or "all". Without who, count is how many buildings take an upgrade, nearest home first. cancel: the same fields as produce. repeat: who=factory id, what="on" or "off" (keeps cycling the queue).
 - rally: who=factory id or "all", where. New combat units join the squad "reserve".
 - squad: move units between squads. who=source squad or ids, what=target squad name, optional count and type. {"do":"squad","who":"reserve","what":"alpha","type":"raider","count":6}
 - attack: who=squad, where. Moves there and fights everything on the way. move: goes there without stopping to fight (use it to retreat). patrol: who, where.
@@ -65,5 +65,5 @@ Who: ids "#5" or "#5,#8", a squad name, "idle" (idle builders), "builders", or "
 - assist: who=builder, what="#id" of a building, factory or unit to help build or repair. reclaim: who=builder, where=place with wrecks (gives metal). stop: who.
 
 ADVICE
-Orders stay in force between turns, so only send changes. Queue 2-4 builds per builder and put factories on repeat, because you cannot react every second. Never leave builders idle or factories empty. Opening that works: commander builds 3 mex near home, 2 solar, land_factory, more solar; factory makes 2-3 engineers, then raiders and tanks. Send engineers to take metal spots away from the enemy. In test matches between scripts, upgrading a land_factory paid when it began at an income of about 28 M/s with some army standing; it costs ${up.metal} M and stops that factory for ${up.work / DEFS.land_factory.build!.power} seconds, less with builders helping. Keep the commander near home. Scout or build a radar before you commit an army, attack in groups of 8 or more, and keep attacking when you are ahead. At most 12 orders per turn. Answer quickly.`;
+Orders stay in force between turns, so only send changes. Queue 2-4 builds per builder and put factories on repeat, because you cannot react every second. Never leave builders idle or factories empty. Opening that works: commander builds 3 mex near home, 2 solar, land_factory, more solar; factory makes 2-3 engineers, then raiders and tanks. Send engineers to take metal spots away from the enemy. In test matches between scripts, upgrading a land_factory paid when it began at an income of about 28 M/s with some army standing; it costs ${up.metal} M and stops that factory for ${up.work / DEFS.land_factory.build!.power} seconds, less with builders helping. Upgrading extractors paid from an income of about 25 M/s, one at a time and the one nearest home first, with no armed enemy near it; four at a time was no better. An extractor upgrade costs ${deep.metal} M and earns it back in about ${Math.round(deep.metal / (deep.makes!.metal - DEFS.mex.makes!.metal))} seconds. Keep the commander near home. Scout or build a radar before you commit an army, attack in groups of 8 or more, and keep attacking when you are ahead. At most 12 orders per turn. Answer quickly.`;
 }
