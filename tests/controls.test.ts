@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Scene3D } from "../src/render/scene.ts";
 import { ALL, BOTH } from "../src/render/sight.ts";
-import { CELL, DEFS, SIZES, wasOnce, type DefId } from "../src/sim/defs.ts";
+import { CELL, DEFS, SIZES, wasOnce, type DefId, type SizeName } from "../src/sim/defs.ts";
 import { MAX_ORDERS, Sim, type Unit } from "../src/sim/sim.ts";
 
 /** Something to listen to and shout at, instead of a browser. */
@@ -39,7 +39,7 @@ async function hands(s: Sim, sel: Unit[], side = 0) {
     click(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 2, ...more })); win.emit("pointerup", at(p, { button: 2, ...more })); },
   };
 }
-const setup = (id: DefId = "engineer") => { const s = new Sim(7, [{ name: "A" }, { name: "B" }]), b = s.commander(0)!, p = s.nav.center(s.nav.nearestFree(b.x + 60, b.z + 60)), e = s.spawn(id, 0, p.x, p.z, 1); s.step(); return { s, e }; };
+const setup = (id: DefId = "engineer", size?: SizeName) => { const s = new Sim(7, [{ name: "A" }, { name: "B" }], size), b = s.commander(0)!, p = s.nav.center(s.nav.nearestFree(b.x + 60, b.z + 60)), e = s.spawn(id, 0, p.x, p.z, 1); s.step(); return { s, e }; };
 /** An extractor that holds its metal spot, as one built in a match does. */
 const mex = (s: Sim, owner: number, p: { id: string; x: number; z: number }, def: DefId = "mex") => { const m = s.spawn(def, owner, p.x, p.z, 1); (s as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
 const far = (s: Sim) => s.commander(1)!;
@@ -709,10 +709,11 @@ test("a click on the map unmarks text, which would hold back a model's next repo
 });
 
 describe("through the eyes of the other side", () => {
+  const SIZED = ["normal", "large"] as const;
   const press = (key: string, more = {}) => win.emit("keydown", { key, code: "", shiftKey: false, altKey: false, target: {}, preventDefault() {}, ...more });
 
-  test("one can look, but not give orders, and back on one's own side nothing is left of it", async () => {
-    const { s, e } = setup(), h = await hands(s, [e]), foe = far(s), g = s.nav.center(s.nav.nearestFree(foe.x + 60, foe.z)), tank = s.spawn("tank", 1, g.x, g.z, 1);
+  test.each(SIZED)("one can look, but not give orders, and back on one's own side nothing is left of it, on a %s map", async (size) => {
+    const { s, e } = setup("engineer", size), h = await hands(s, [e]), foe = far(s), g = s.nav.center(s.nav.nearestFree(foe.x + 60, foe.z)), tank = s.spawn("tank", 1, g.x, g.z, 1);
     expect([h.c.me, h.c.eyes, h.c.views, h.c.unitAt(foe.x, foe.z)]).toEqual([0, 0, [0, 1], null]);
     h.c.startPlace("solar"); h.c.look(1);
     expect(h.c.overlay).toMatchObject({ viewer: 1, plans: true, place: null });
@@ -727,7 +728,7 @@ describe("through the eyes of the other side", () => {
     }
     // a box takes that side's army, and a group remembers it
     h.c.select([]); s.spawn("tank", 0, g.x + 20, g.z, 1);
-    h.c["scene"].cam.bounds = () => ({ x0: 0, x1: 2048, z0: 0, z1: 2048 });
+    h.c["scene"].cam.bounds = () => ({ x0: 0, x1: s.map.size.world, z0: 0, z1: s.map.size.world });
     canvasBox(h, { x: g.x - 90, z: g.z - 90 }, { x: g.x + 90, z: g.z + 90 });
     expect(h.c.selection).toEqual([tank]);
     press("1", { code: "Digit1", altKey: true }); press("v");
@@ -761,11 +762,11 @@ describe("through the eyes of the other side", () => {
     }
   });
 
-  test("after the match one can look at everything, and draw a box there", async () => {
-    const { s, e } = setup(), h = await hands(s, [e]), b = s.commander(0)!;
+  test.each(SIZED)("after the match one can look at everything, and draw a box there, on a %s map", async (size) => {
+    const { s, e } = setup("engineer", size), h = await hands(s, [e]), b = s.commander(0)!;
     s.over = { winner: 0 }; h.c.look(-1);
     expect([h.c.views, h.c.me, h.c.eyes, h.c.selection]).toEqual([[-1, 0, 1], 0, 0, [e]]);
-    h.c["scene"].cam.bounds = () => ({ x0: 0, x1: 2048, z0: 0, z1: 2048 });
+    h.c["scene"].cam.bounds = () => ({ x0: 0, x1: s.map.size.world, z0: 0, z1: s.map.size.world });
     canvasBox(h, { x: b.x - 20, z: b.z - 20 }, { x: b.x + 20, z: b.z + 20 });
     expect(h.c.selection).toEqual([b]);
     const seen: number[] = [];

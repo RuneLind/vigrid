@@ -6,6 +6,7 @@ import { CRANE, SWAY } from "../src/render/kit.ts";
 import { unitMaterial } from "../src/render/material.ts";
 import { Scene3D } from "../src/render/scene.ts";
 import { shared } from "../src/render/terrain.ts";
+import type { SizeName } from "../src/sim/defs.ts";
 import { Sim } from "../src/sim/sim.ts";
 import { card } from "./card.ts";
 import { alone } from "./glsl.ts";
@@ -32,6 +33,17 @@ test("the finished shaders ask how something changes from pixel to pixel only wh
   expect([...Object.values(ONE_SIZE).map((u) => u.value!), scene["sun"].shadow.map!.depthTexture!].map((t) => t.generateMipmaps)).toEqual([false, false, false, false]);
   expect([[...new Set(all.flatMap((s) => s.match(/\bv(Inst|Shape|Col) = [^;]*/g) ?? []))].sort(), [...brings].sort()]).toEqual([["vCol = aCol", "vInst = iInfo", "vShape = aSiz.w"], ["aCol true", "aSiz true", "iInfo true"]]);
   expect(pixel.some((s) => s.includes("if (holo && mod("))).toBe(true); // what is not built yet is drawn see-through
+}, 30000);
+
+test("each match has the size of its own map in its shaders, and a picture of the marks that the graphics card can do", () => {
+  const seen = (size: SizeName, most?: number) => {
+    const { canvas, shaders } = card(most), sim = new Sim(7, [{ name: "a" }, { name: "b" }], size), scene = new Scene3D(canvas, sim), { gl } = scene, draw = gl.render.bind(gl);
+    gl.render = (s, cam) => { gl.compile(s, cam); draw(s, cam); };
+    for (const dist of [200, 3000]) { scene.cam.jump(1024, 1024, dist); scene.render(1, 0.1, { viewer: 0, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, plans: false, next: [] }); }
+    const all = shaders.join("\n"), of = (what: RegExp) => [...new Set([...all.matchAll(what)].map((m) => Number(m[1])))];
+    return [of(/#define WORLD ([\d.]+)/g), of(/fract\(p\/([\d.]+)-/g), (scene["traces"].marks as unknown as { rt: { width: number } }).rt.width];
+  };
+  expect([seen("large"), seen("normal"), seen("large", 16384), seen("normal", 2048)]).toEqual([[[3072], [192], 4096], [[2048], [128], 4096], [[3072], [192], 6144], [[2048], [128], 2048]]);
 }, 30000);
 
 test("an upgrade lifts the cranes of a factory in the shader, and nothing else that sways", () => {

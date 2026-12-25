@@ -2,10 +2,10 @@
 import { modelName } from "../llm/choices.ts";
 import { sectorOf } from "../llm/places.ts";
 import type { LlmOrder } from "../llm/schema.ts";
-import { SIZES, type DefId, type Size } from "../sim/defs.ts";
+import type { DefId, Size } from "../sim/defs.ts";
 import { shortOf } from "../sim/short.ts";
 import type { Command, Player } from "../sim/sim.ts";
-import type { Contestant, Economy, Fate, Line, MatchInfo, TypeInfo, readLog } from "./log.ts";
+import { sizeOf, type Contestant, type Economy, type Fate, type Line, type MatchInfo, type TypeInfo, type readLog } from "./log.ts";
 
 type Of<E extends Line["e"]> = Extract<Line, { e: E }>;
 type Got = Fate["got"];
@@ -233,12 +233,12 @@ export function momentOf(s: Story, tick: number): Moment[] {
   });
 }
 
-/** Throws when the lines are not those of a match. What is in them has been checked by `readLog`. */
+/** Throws when the lines are not those of a match, or its map has a size this game does not have. What is in them has been checked by `readLog`. */
 export function tell({ lines, whole }: ReturnType<typeof readLog>): Story {
   const first = lines[0];
   if (first?.e !== "match") throw new Error("this is not the log of a match");
   const info = first, end = lines.find((l) => l.e === "end"), over = lines.find((l) => l.e === "over");
-  const sides: Side[] = first.players.map((p) => ({ ...p, called: called(p), unheard: [], cost: null, unpriced: 0, tokens: null })), units = new Map<number, Life>(), s = { info, size: SIZES.normal, units };
+  const sides: Side[] = first.players.map((p) => ({ ...p, called: called(p), unheard: [], cost: null, unpriced: 0, tokens: null })), units = new Map<number, Life>(), s = { info, size: sizeOf(first), units };
   const turns: Turn[] = [], orders: OrderRow[] = [], losses: Life[] = [], open = new Map<string, Turn>(), turnOf = (side: number, turn: number) => open.get(`${side} ${turn}`);
   const born = (l: Thing & { tick: number }) => { let u = units.get(l.id); if (!u) units.set(l.id, (u = { id: l.id, side: l.side, types: [{ tick: l.tick, type: l.type }] })); return u; };
   // The first recordings counted only the orders that could be read when they said which one a command came from. They also knew less of each type.

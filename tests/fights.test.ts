@@ -4,6 +4,7 @@ import type { DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 
 const SCRIPT = Bun.resolveSync("../scripts/fights.ts", import.meta.dir);
+/** On the normal map, like the script itself: it looks for open land in the middle of that one. */
 const stage = (seed: number) => { const sim = new Sim(seed, [{ name: "a" }, { name: "b" }]); return { sim, jarls: [0, 1].map((p) => sim.commander(p)!) }; };
 
 describe("the test battles", () => {

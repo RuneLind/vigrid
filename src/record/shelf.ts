@@ -1,7 +1,7 @@
 import type { Recorder } from "./recorder.ts";
 import { LAST, Sender, type Who } from "./sender.ts";
 
-interface Kept { rec: Recorder; seed: number; sender: Sender | null }
+interface Kept { rec: Recorder; who: Who; sender: Sender | null }
 
 /** The recordings of this page: the last one can be saved until the server has all of it, and older ones are still sent to their end. */
 export class Shelf {
@@ -14,7 +14,7 @@ export class Shelf {
   begin(rec: Recorder, who: Who, served: boolean): void {
     const sender: Sender | null = served ? new Sender(rec, who, () => { this.sending.delete(sender!); this.changed(); }) : null;
     if (sender) this.sending.add(sender);
-    this.last = { rec, seed: who.seed, sender };
+    this.last = { rec, who, sender };
     this.changed();
   }
   /** The match is over, or somebody left it. */

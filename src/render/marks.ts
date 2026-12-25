@@ -9,7 +9,7 @@ const LAST = 150;
 
 /**
  * What the fight leaves on the ground: tracks, footprints and burnt earth. They are painted into one
- * picture of the whole map, two dots to a unit (see `dot` in `Size`), which the ground shader lays over its own colours. So
+ * picture of the whole map, two dots to a unit (see `dot` in `Size`) or as many as the graphics card allows, which the ground shader lays over its own colours. So
  * they follow every slope, and old marks cost nothing. Red is pressed ground, green is burnt ground.
  */
 export class Marks {
@@ -26,8 +26,14 @@ export class Marks {
   private steps = 0;
   private fresh = true;
 
-  constructor({ world, dot }: Size) {
-    this.rt = new THREE.WebGLRenderTarget((world / dot) * 2, (world / dot) * 2, { format: THREE.RGFormat, depthBuffer: false, generateMipmaps: false });
+  /** how wide a dot is, compared with the half unit that the edges below are made for */
+  private coarse: number;
+
+  /** @param most dots along an edge that the graphics card can do */
+  constructor({ world, dot }: Size, most = Infinity) {
+    const wide = Math.min((world / dot) * 2, most);
+    this.coarse = (world / wide) * 2;
+    this.rt = new THREE.WebGLRenderTarget(wide, wide, { format: THREE.RGFormat, depthBuffer: false, generateMipmaps: false });
     const quad = new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0]);
     this.g.setAttribute("position", new THREE.BufferAttribute(quad, 3));
     for (const [n, at] of [["aA", this.a], ["aB", this.b], ["aC", this.c]] as const) this.g.setAttribute(n, at.setUsage(THREE.DynamicDrawUsage));
@@ -37,9 +43,10 @@ export class Marks {
         void main(){ vP = position.xy; vH = aA.zw; vK = aB.yzw; vC = aC; vec2 f = vec2(sin(aB.x), cos(aB.x)), p = position.xy*aA.zw;
           gl_Position = vec4((aA.xy + vec2(f.y, -f.x)*p.x + f*p.y)/${(world / 2).toFixed(1)} - 1., 0., 1.); }`,
       fragmentShader: /* glsl */ `varying vec2 vP, vH; varying vec3 vK; varying vec2 vC; ${NOISE}
+        const float wide = ${this.coarse.toFixed(4)};
         void main(){
           vec2 p = vP*vH; float m = 0., burnt = 0.;
-          if (vK.x < .5) m = 1. - smoothstep(vC.y*.5 - .25, vC.y*.5 + .35, abs(abs(p.x) - vC.x));
+          if (vK.x < .5) m = 1. - smoothstep(vC.y*.5 - .25*wide, vC.y*.5 + .35*wide, abs(abs(p.x) - vC.x));
           else if (vK.x < 1.5) { float a = atan(vP.y, vP.x), r = length(vP) + (vnoise(vec2(a*2.2 + 9., vK.z)) - .5)*.36 + (vnoise(vP*5. + vK.z) - .5)*.3; burnt = 1. - smoothstep(.15, .85, r); m = burnt*.8; }
           else { // a round pad with toes around it: four on a big foot, three in front and one behind on a small one
             float big = step(4., vH.x), a = atan(vP.x, vP.y), r = length(vP), toe = big > .5 ? abs(fract(a/1.5708) - .5)*1.5708 : min(abs(abs(a) - .62), min(abs(a), 3.1416 - abs(a)));
@@ -65,7 +72,7 @@ export class Marks {
   /** Two belts or rows of wheels, `off` from the middle and `width` wide, from one place to the next. */
   track(a: { x: number; z: number }, b: { x: number; z: number }, off: number, width: number): void {
     const dx = b.x - a.x, dz = b.z - a.z;
-    this.add((a.x + b.x) / 2, (a.z + b.z) / 2, off + width, Math.hypot(dx, dz) / 2 + 0.6, Math.atan2(dx, dz), TRACK, 0.75, off, width);
+    this.add((a.x + b.x) / 2, (a.z + b.z) / 2, off + Math.max(width, width / 2 + 0.35 * this.coarse), Math.hypot(dx, dz) / 2 + 0.6 * this.coarse, Math.atan2(dx, dz), TRACK, 0.75, off, width);
   }
   foot(x: number, z: number, heading: number, w: number, l: number): void { this.add(x, z, w, l, heading, FOOT, 0.85); }
   scorch(x: number, z: number, r: number, strength: number): void { this.add(x, z, r, r, x + z, SCORCH, strength); }

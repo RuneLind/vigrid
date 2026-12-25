@@ -1,4 +1,4 @@
-import { CELL, DEFS, OVERCHARGE, TICK, UNIT_CAP, WRECK_SHARE, offers, wasOnce, oneOf, worth, type DefId, type SizeName, type UnitDef, type WeaponKind } from "./defs.ts";
+import { CELL, DEFS, OVERCHARGE, TICK, UNIT_CAP, USUAL, WRECK_SHARE, offers, wasOnce, oneOf, worth, type DefId, type SizeName, type UnitDef, type WeaponKind } from "./defs.ts";
 import { generateMap, heightAt, SEA, type GameMap, type MetalSpot } from "./map.ts";
 import { Nav } from "./nav.ts";
 import { Rng } from "./rng.ts";
@@ -153,7 +153,7 @@ export class Sim {
   /** the one that stands in each ring of units that follow each other */
   private anchors = new Set<Unit>();
 
-  constructor(readonly seed: number, players: { name: string; incomeMul?: number }[], size: SizeName = "normal") {
+  constructor(readonly seed: number, players: { name: string; incomeMul?: number }[], size: SizeName = USUAL) {
     this.map = generateMap(seed, size);
     const { world, cols } = this.map.size;
     this.world = world; this.cols = cols; this.gw = world / GRID;

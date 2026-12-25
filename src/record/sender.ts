@@ -1,3 +1,4 @@
+import type { SizeName } from "../sim/defs.ts";
 import type { Recorder } from "./recorder.ts";
 
 /** ms from one piece to the next */
@@ -12,7 +13,7 @@ const TRIES = 120;
 /** What the server says after each piece: what it has of the log and of the drawing, and whether it has closed the recording. */
 export interface Answer { has: [number, number]; done: boolean }
 /** Only for the name of the folder. */
-export interface Who { seed: number; players: string[] }
+export interface Who { seed: number; /** of the map */ size: SizeName; players: string[] }
 
 /**
  * Sends a recording to the server while it grows. Nothing here can disturb the match: a server that is gone is tried
@@ -32,10 +33,10 @@ export class Sender {
   private who: string;
 
   /** @param settled is called once, when the server has it all or never will */
-  constructor(private rec: Recorder, { seed, players }: Who, private settled: () => void = () => {}) {
+  constructor(private rec: Recorder, { seed, size, players }: Who, private settled: () => void = () => {}) {
     // not randomUUID: a page opened over http from another machine does not have it
     const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
-    this.who = String(new URLSearchParams([["key", key], ["seed", String(seed)], ...players.map((p) => ["player", p])]));
+    this.who = String(new URLSearchParams([["key", key], ["seed", String(seed)], ["size", size], ...players.map((p) => ["player", p])]));
     this.timer = setInterval(() => void this.flush(), PAUSE);
     void this.flush();
   }

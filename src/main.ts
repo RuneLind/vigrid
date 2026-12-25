@@ -5,11 +5,12 @@ import { Controls } from "./input/controls.ts";
 import type { WheelPrefs } from "./input/wheel.ts";
 import { GAPS, modelName } from "./llm/choices.ts";
 import { LlmDriver } from "./llm/driver.ts";
+import { mapTag } from "./record/log.ts";
 import { pack } from "./record/pack.ts";
 import { Recorder } from "./record/recorder.ts";
 import { Shelf } from "./record/shelf.ts";
 import { Scene3D, TEAM, prepare } from "./render/scene.ts";
-import { TICK } from "./sim/defs.ts";
+import { SIZES, TICK, USUAL, isSize, type SizeName } from "./sim/defs.ts";
 import { generateMap } from "./sim/map.ts";
 import { Sim } from "./sim/sim.ts";
 import { clock } from "./ui/clock.ts";
@@ -20,7 +21,7 @@ import { $, Hud, drawMap, el, mmss } from "./ui/hud.ts";
 
 type Who = "you" | "script" | "llm";
 interface Side { who: Who; level: Level; model: string; effort: string; style: string; gap: number }
-interface Setup { sides: [Side, Side]; seed: number; wait: boolean }
+interface Setup { sides: [Side, Side]; seed: number; size: SizeName; wait: boolean }
 
 /** The code this page was made from. Bun's development server changes a page piece by piece, and then nobody knows. */
 const VERSION = import.meta.hot ? "unknown" : version();
@@ -31,7 +32,8 @@ const save = (k: string, v: unknown) => localStorage.setItem(`${KEY}.${k}`, JSON
 const prefs = load<WheelPrefs & SoundPrefs>("prefs", { scroll: "pan", zoomSpeed: 1, volume: 0.7, muted: false });
 const sound = new Sound(prefs);
 const side = (who: Who): Side => ({ who, level: "normal", model: "claude-opus-5-6", effort: "low", style: "", gap: 5 });
-const setup: Setup = load("setup", { sides: [side("you"), side("llm")], seed: 7, wait: false } as Setup);
+const setup: Setup = load("setup", { sides: [side("you"), side("llm")], seed: 7, size: USUAL, wait: false } as Setup);
+if (!isSize(setup.size)) setup.size = USUAL; // of another version of the game
 let llm: { provider: string | null; models: string[]; efforts: string[] } = { provider: null, models: [], efforts: [] };
 let served = true; // false on a static host such as GitHub Pages, where nothing can run an LLM
 let match: Match | null = null;
@@ -74,7 +76,7 @@ function sidesForm(): void {
 function changed(): void { save("setup", setup); sidesForm(); }
 
 function preview(): void {
-  const cv = $<HTMLCanvasElement>("preview"), c = cv.getContext("2d")!, m = generateMap(setup.seed), k = 512 / m.size.world;
+  const cv = $<HTMLCanvasElement>("preview"), c = cv.getContext("2d")!, m = generateMap(setup.seed, setup.size), k = 512 / m.size.world;
   drawMap(c, m, 512);
   c.fillStyle = "#e7d08c"; c.strokeStyle = "#0c1115"; c.lineWidth = 2;
   for (const s of m.spots) { c.beginPath(); c.arc(s.x * k, s.z * k, 4.5, 0, 7); c.fill(); c.stroke(); }
@@ -118,13 +120,13 @@ class Match {
     const old = $("world"), canvas = old.cloneNode() as HTMLCanvasElement;
     old.replaceWith(canvas);
     const names = s.sides.map(nameOf);
-    this.sim = new Sim(s.seed, s.sides.map((p, i) => ({ name: names[i]!, incomeMul: p.who === "script" ? levelIncome(p.level) : 1 })));
+    this.sim = new Sim(s.seed, s.sides.map((p, i) => ({ name: names[i]!, incomeMul: p.who === "script" ? levelIncome(p.level) : 1 })), s.size);
     this.history = new History(this.sim);
     this.rec = new Recorder(this.sim, {
       version: VERSION, seed: s.seed, wait: s.wait,
       players: s.sides.map((p, i) => ({ name: names[i]!, incomeMul: this.sim.players[i]!.incomeMul, ...(p.who === "you" ? { who: "person" } : p.who === "script" ? { who: "script", level: p.level } : { who: "model", model: p.model, effort: p.effort, gap: p.gap, style: p.style }) })),
     });
-    shelf.begin(this.rec, { seed: s.seed, players: s.sides.map((p) => (p.who === "script" ? `script-${p.level}` : p.who === "llm" ? p.model : "you")) }, served);
+    shelf.begin(this.rec, { seed: s.seed, size: this.sim.map.size.name, players: s.sides.map((p) => (p.who === "script" ? `script-${p.level}` : p.who === "llm" ? p.model : "you")) }, served);
     const me = s.sides.findIndex((p) => p.who === "you");
     s.sides.forEach((p, i) => {
       if (p.who === "script") this.scripts.push(new SkirmishAI(this.sim, i, p.level));
@@ -137,7 +139,7 @@ class Match {
     this.hud = new Hud(this.sim, this.scene, this.ctl, this.drivers, names, this.history);
     this.hud.resize();
     const at = this.sim.map.starts[Math.max(0, me)]!;
-    if (me >= 0) { this.scene.cam.jump(at.x, at.z, 2400); this.scene.cam.flyTo(at.x, at.z, 360); this.ctl.select([this.sim.commander(me)!.id]); }
+    if (me >= 0) { this.scene.cam.jump(at.x, at.z, this.sim.map.size.opening); this.scene.cam.flyTo(at.x, at.z, 360); this.ctl.select([this.sim.commander(me)!.id]); }
     canvas.focus();
     this.raf = requestAnimationFrame((t) => this.frame(t));
   }
@@ -204,7 +206,7 @@ function start(): void {
 async function saveRecording(): Promise<void> {
   const kept = shelf.offer;
   if (!kept) return;
-  const a = el("a", { href: URL.createObjectURL(new Blob([await pack(kept.rec)])), download: `vigrid-map${kept.seed}-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.vigrid` }) as HTMLAnchorElement;
+  const a = el("a", { href: URL.createObjectURL(new Blob([await pack(kept.rec)])), download: `vigrid-${mapTag(kept.who.seed, kept.who.size)}-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.vigrid` }) as HTMLAnchorElement;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }
@@ -215,6 +217,10 @@ $("open-matches").onclick = () => { $("menu").hidden = true; matches.show(); };
 $("reroll").onclick = () => { setup.seed = 1 + Math.floor(Math.random() * 99999); $<HTMLInputElement>("seed").value = String(setup.seed); changed(); preview(); };
 $<HTMLInputElement>("seed").value = String(setup.seed);
 $("seed").onchange = () => { setup.seed = Math.min(99999, Math.max(1, Math.round(Number($<HTMLInputElement>("seed").value) || 7))); $<HTMLInputElement>("seed").value = String(setup.seed); changed(); preview(); };
+const sizes = $<HTMLSelectElement>("size");
+sizes.replaceChildren(...Object.values(SIZES).map((s) => el("option", { value: s.name, textContent: s.called })));
+sizes.value = setup.size;
+sizes.onchange = () => { setup.size = sizes.value as SizeName; changed(); preview(); };
 $("pause").onclick = () => match?.togglePause();
 $("slower").onclick = () => match?.setSpeed(-1);
 $("faster").onclick = () => match?.setSpeed(1);

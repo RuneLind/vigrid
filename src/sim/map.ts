@@ -1,4 +1,4 @@
-import { CELL, HSTEP, SIZES, type Size, type SizeName } from "./defs.ts";
+import { CELL, HSTEP, SIZES, USUAL, type Size, type SizeName } from "./defs.ts";
 import { Rng, makeNoise } from "./rng.ts";
 
 export const SEA = 0;
@@ -36,7 +36,7 @@ export function heightAt(m: Pick<GameMap, "size" | "heights">, x: number, z: num
  * has the better ground. Retries with a gentler terrain until both starts and
  * every metal spot are on one connected piece of land.
  */
-export function generateMap(seed: number, size: SizeName = "normal"): GameMap {
+export function generateMap(seed: number, size: SizeName = USUAL): GameMap {
   for (let attempt = 0; attempt < 12; attempt++) {
     const m = tryMap(seed, SIZES[size], attempt);
     if (m) return m;

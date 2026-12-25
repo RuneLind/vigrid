@@ -58,6 +58,13 @@ describe("the server", () => {
     expect(readdirSync(dir).length).toBe(4);
   });
 
+  test("a folder says the size of a map that is not a normal one. A page that sends none is an old one, and its map is normal", () => {
+    const dir = place(), to = new Recordings(dir), send = (key: string, more: [string, string][]) => { const p = q(key, 0, 0, 1); for (const m of more) p.append(...m); return to.add(p, bytes("x")).status; };
+    expect([send("1".repeat(32), []), send("2".repeat(32), [["size", "normal"]]), send("3".repeat(32), [["size", "large"]])]).toEqual([200, 200, 200]);
+    for (const bad of ["huge", "", "Large", "constructor", "__proto__", "../large"]) expect([bad, send(A, [["size", bad]])]).toEqual([bad, 400]);
+    expect(readdirSync(dir).map((f) => f.replace(/^[\d-]+_[\d-]+_/, "")).sort()).toEqual(["map7-large_a_vs_b", "map7_a_vs_b", "map7_a_vs_b_2"]);
+  });
+
   test("a piece that comes twice is written once, and one that is missing is noticed", async () => {
     const dir = place(), to = new Recordings(dir), add = async (...a: [log: number, drawing: number, length: number, body: string, last?: string]) => { const r = to.add(q(A, a[0], a[1], a[2], a[4]), bytes(a[3])); return [r.status, await r.json()]; };
     expect(await add(9, 9, 1, "j")).toEqual([409, { has: [0, 0], done: false }]); // nothing is known of this one
@@ -135,7 +142,7 @@ describe("the page", () => {
     let calls = 0;
     globalThis.fetch = (async (url: string, init: RequestInit) => { const res = serve(to, url, init); if (++calls === 2) throw new Error("the answer was lost"); return res; }) as unknown as typeof fetch;
     let settled = 0;
-    const s = new Sender(rec, { seed: 7, players: ["A", "B"] }, () => settled++);
+    const s = new Sender(rec, { seed: 7, size: "normal", players: ["A", "B"] }, () => settled++);
     await settle(); // nothing to send yet
     add(long, "123"); await s.flush(); // fails on the way
     expect(s.state).toBe("sending");
@@ -150,7 +157,7 @@ describe("the page", () => {
     const dir = place(), to = new Recordings(dir), { r, rec, add } = growing(), last: boolean[] = [], long = "x".repeat(1_500_000);
     globalThis.fetch = (async (url: string, init: RequestInit) => { last.push(url.includes("last=1")); return serve(to, url, init); }) as unknown as typeof fetch;
     add(long, long); r.done = true;
-    const s = new Sender(rec, { seed: 7, players: ["A", "B"] });
+    const s = new Sender(rec, { seed: 7, size: "normal", players: ["A", "B"] });
     await settle(); await s.flush();
     expect([s.state, last]).toEqual(["kept", [false, false, true]]);
     expect([kept(dir, "log.jsonl") === long, kept(dir, "drawing.bin") === long]).toEqual([true, true]);
@@ -159,7 +166,7 @@ describe("the page", () => {
   test("gives up on a server that has more than there is", async () => {
     const dir = place(), to = new Recordings(dir), { r, rec, add } = growing();
     globalThis.fetch = (async (url: string, init: RequestInit) => serve(to, url, init)) as unknown as typeof fetch;
-    add("one ", "ab"); const s = new Sender(rec, { seed: 7, players: ["A", "B"] });
+    add("one ", "ab"); const s = new Sender(rec, { seed: 7, size: "normal", players: ["A", "B"] });
     await settle(); appendFileSync(join(only(dir), "log.jsonl"), "somebody wrote this");
     add("two ", "cd"); await s.flush(); r.done = true; await s.flush();
     expect(s.state).toBe("refused"); // or it would wait for good
@@ -169,14 +176,14 @@ describe("the page", () => {
     let calls = 0, settled = 0;
     const some = () => { const g = growing(); g.add("x"); return g.rec; };
     globalThis.fetch = (async () => { calls++; return new Response("", { status: 413 }); }) as unknown as typeof fetch;
-    const a = new Sender(some(), { seed: 1, players: [] }, () => settled++);
+    const a = new Sender(some(), { seed: 1, size: "normal", players: [] }, () => settled++);
     await settle(); await a.flush();
     expect([a.state, calls, settled]).toEqual(["refused", 1, 1]);
     const no = (status: number) => () => Response.json({ has: [0, 0], done: false }, { status });
     for (const answer of [() => { throw new Error("gone"); }, no(409), no(502), no(200), () => new Response("<html>")]) {
       calls = 0;
       globalThis.fetch = (async () => { calls++; return answer(); }) as unknown as typeof fetch;
-      const b = new Sender(some(), { seed: 1, players: [] });
+      const b = new Sender(some(), { seed: 1, size: "normal", players: [] });
       await settle();
       for (let i = 0; i < 130; i++) { expect(b.state).toBe(i < 119 ? "sending" : "refused"); await b.flush(); }
       expect(calls).toBe(120); // ten minutes, one every 5 s
@@ -187,7 +194,7 @@ describe("the page", () => {
     const to = new Recordings(place()), { rec, add } = growing();
     let calls = 0;
     globalThis.fetch = (async (url: string, init: RequestInit) => { if (++calls % 2) throw new Error("busy"); return serve(to, url, init); }) as unknown as typeof fetch;
-    const s = new Sender(rec, { seed: 1, players: ["A", "B"] });
+    const s = new Sender(rec, { seed: 1, size: "normal", players: ["A", "B"] });
     await settle();
     for (let i = 0; i < 300; i++) { add("x"); await s.flush(); } // 150 failures, each after a success
     expect([s.state, calls > 290]).toEqual(["sending", true]);
@@ -197,7 +204,7 @@ describe("the page", () => {
   test("a page that closes sends one last request, of no more than 64 KB", async () => {
     const dir = place(), to = new Recordings(dir), { rec, add } = growing(), last: RequestInit[] = [];
     globalThis.fetch = (async (url: string, init: RequestInit) => { if (init.keepalive) last.push(init); return serve(to, url, init); }) as unknown as typeof fetch;
-    const s = new Sender(rec, { seed: 7, players: ["A", "B"] });
+    const s = new Sender(rec, { seed: 7, size: "normal", players: ["A", "B"] });
     await settle(); add("a", "b"); await s.flush();
     add("log", "d".repeat(100_000)); s.leave(); s.leave(); await settle();
     expect(last.map((i) => (i.body as Uint8Array).length)).toEqual([60_000]);
@@ -218,7 +225,7 @@ describe("whatever goes wrong, the server ends up with all of it, once", () => {
       if (lose(url, call)) throw new Error("the answer was lost");
       return res;
     }) as unknown as typeof fetch;
-    w.s = new Sender(g.rec, { seed: 7, players: ["A", "B"] });
+    w.s = new Sender(g.rec, { seed: 7, size: "normal", players: ["A", "B"] });
     await settle();
     return w;
   };
@@ -326,7 +333,7 @@ describe("whatever goes wrong, the server ends up with all of it, once", () => {
     const dir = place(), to = new Recordings(dir), { rec, add } = growing();
     add("one ", "ab");
     globalThis.fetch = ((url: string, init: RequestInit) => (init.keepalive ? Promise.resolve(serve(to, url, init)) : new Promise(() => {}))) as unknown as typeof fetch;
-    const s = new Sender(rec, { seed: 7, players: ["A", "B"] });
+    const s = new Sender(rec, { seed: 7, size: "normal", players: ["A", "B"] });
     s.leave(); await settle();
     expect(whole({ dir, s }).slice(1)).toEqual([1, "one ", "ab"]);
   });
@@ -336,11 +343,11 @@ test("a page that closes leaves no empty folder of an older match that the serve
   const dir = place(), to = new Recordings(dir), shelf = new Shelf(() => {}), a = growing(), b = growing(), late: number[] = [];
   let down = true;
   globalThis.fetch = (async (url: string, init: RequestInit) => { if (down) throw new Error("nobody there"); if (init.keepalive) late.push((init.body as Uint8Array).length); return serve(to, url, init); }) as unknown as typeof fetch;
-  a.add("one ", "ab"); shelf.begin(a.rec, { seed: 1, players: ["A", "B"] }, true); a.r.done = true; shelf.ended(); await settle();
-  b.add("two ", "d".repeat(100_000)); shelf.begin(b.rec, { seed: 2, players: ["A", "B"] }, true); await settle();
+  a.add("one ", "ab"); shelf.begin(a.rec, { seed: 1, size: "normal", players: ["A", "B"] }, true); a.r.done = true; shelf.ended(); await settle();
+  b.add("two ", "d".repeat(100_000)); shelf.begin(b.rec, { seed: 2, size: "large", players: ["A", "B"] }, true); await settle();
   down = false; shelf.leave(); await settle();
   expect(late).toEqual([60_000, 0]);
-  expect(readdirSync(dir).map((f) => f.replace(/^.*_map/, "map"))).toEqual(["map2_a_vs_b"]);
+  expect(readdirSync(dir).map((f) => f.replace(/^.*_map/, "map"))).toEqual(["map2-large_a_vs_b"]);
 });
 
 describe("a folder is finished", () => {
@@ -385,7 +392,7 @@ describe("over the wire", () => {
     expect(existsSync(dir)).toBe(false);
     const { rec } = play(20, 200, true), Origin = base;
     globalThis.fetch = ((url: string, init: RequestInit) => real(base + url, { ...init, headers: { Origin } })) as unknown as typeof fetch;
-    const s = new Sender(rec!, { seed: 20, players: ["A", "B"] });
+    const s = new Sender(rec!, { seed: 20, size: "normal", players: ["A", "B"] });
     for (let i = 0; i < 400 && s.state === "sending"; i++) await settle();
     expect(s.state).toBe("kept");
     for (const [part, t] of [["log.jsonl", rec!.log], ["drawing.bin", rec!.drawing]] as const) expect(new Uint8Array(gunzipSync(readFileSync(join(only(dir), `${part}.gz`))))).toEqual(t.from());

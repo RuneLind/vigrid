@@ -34,6 +34,11 @@ describe("a recorded match", () => {
     expect(r.samples).toBeGreaterThan(700);
   }, 60_000);
 
+  test("the same on a large map, which is also the one that was played", () => {
+    const r = check(7, 3000, undefined, undefined, "large");
+    expect([r.faults, r.size, r.seed]).toEqual([[], "large", 7]);
+  }, 60_000);
+
   test("the same with orders that no script gives: several kinds in a factory, called off, on repeat, and long rows of orders of every kind", () => {
     const seen = { queue: 0, orders: new Set<string>(), refused: 0 };
     const also = (sim: Sim) => {

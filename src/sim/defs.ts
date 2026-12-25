@@ -5,27 +5,34 @@ export const CELL = 16; // nav / footprint cell
 export const HSTEP = 8; // from one height of the land to the next
 
 /**
- * How large a map can be. `world`: its edge in units, a multiple of 256, so that a sector has whole cells. `spots`: metal
+ * How large a map can be, the usual size first. `called`: its name in the menu. `world`: its edge in units, a multiple of 256, so that a sector has whole cells. `spots`: metal
  * spots at most. `tries`: how often it looks for a place for one. `dot`: how many units one dot in the pictures of the land
- * is wide: 1, 2, 4 or 8. They take memory by the area, so a very large map may want them coarser.
+ * is wide: 1, 2, 4 or 8. They take memory by the area, so a very large map may want them coarser. `minutes`: how long
+ * scripts/llm-match.ts plays when it is not told.
  */
 const TABLE = {
-  normal: { world: 2048, spots: 28, tries: 900, dot: 1 },
+  normal: { called: "Normal", world: 2048, spots: 28, tries: 900, dot: 1, minutes: 12 },
+  large: { called: "Large", world: 3072, spots: 50, tries: 2000, dot: 1, minutes: 25 },
 };
 export type SizeName = keyof typeof TABLE;
 export type Size = ReturnType<typeof sized>;
+/** What whoever says no size means: a setup, a log or a page from before there was a choice. */
+export const USUAL: SizeName = "normal";
 /** With all that follows from it. Nobody asks which size a map has: what depends on it is a number here, or is worked out from one. */
 function sized(name: SizeName) {
-  const t = TABLE[name], long = t.world / TABLE.normal.world, area = long ** 2;
+  const t = TABLE[name], long = t.world / TABLE[USUAL].world, area = long ** 2;
   return {
     name, ...t,
     /** cells along an edge */ cols: t.world / CELL, /** heights along an edge, but for the last */ grid: t.world / HSTEP,
     /** tries for bushes and for stones */ bushes: 7000 * area, stones: 15000 * area,
     /** camera distance at which all of it is on the screen, and the one from which on one looks at the map as a whole */ farthest: 2750 * long, overview: 1500 * long,
+    /** where the camera begins when it flies down to the commander */ opening: 2400 * long,
     /** turns a model gets. A forgotten tab must not talk to it all night */ turns: 1500 * long,
   };
 }
 export const SIZES = Object.fromEntries((Object.keys(TABLE) as SizeName[]).map((k) => [k, sized(k)])) as Record<SizeName, Size>;
+/** Is it the name of a size? For what comes from outside: a file, an address, or what the browser has kept. */
+export const isSize = (name: unknown): name is SizeName => typeof name === "string" && Object.hasOwn(TABLE, name);
 
 export type DefId =
   | "commander" | "engineer" | "scout" | "raider" | "tank" | "artillery" | "flak" | "heavy_tank" | "sniper" | "engineer_2" | "jotun"

@@ -8,6 +8,7 @@ const turn = (a: number, b: number, k: number) => { let d = (b - a) % (Math.PI *
 type Seen = { feet: Vector3[]; body: Vector3; /** how high each foot is above where it stands */ high: number[]; /** how much higher the body is than the match has it */ up: number };
 
 /** A unit on legs, drawn 60 times a second as in the game. `each` gets every picture. */
+/** On normal map 7, where a ridge and a mountain lie beside the commander. */
 function walker(id: "commander" | "jotun") {
   const s = new Sim(7, [{ name: "a" }, { name: "b" }]), c = s.commander(0)!, u: Unit = id === "commander" ? c : s.spawn(id, 0, c.x + 70, c.z + 20, 1), g = new Gait(s), l = model(id).legs!;
   let acc = 0, apart = 0;

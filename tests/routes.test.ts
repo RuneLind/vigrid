@@ -5,6 +5,7 @@ import { DEFS, OVERCHARGE, type DefId } from "../src/sim/defs.ts";
 import { Rng } from "../src/sim/rng.ts";
 import { Sim, type Order, type Unit } from "../src/sim/sim.ts";
 
+/** On the normal map: the places in the tests were chosen on its land. */
 const duel = (seed = 7) => new Sim(seed, [{ name: "A" }, { name: "B" }]);
 const free = (s: Sim, x: number, z: number) => s.nav.center(s.nav.nearestFree(x, z));
 const routes = (s: Sim) => { const r = new Routes(s); r.budget = Infinity; return r; };

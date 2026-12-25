@@ -2,19 +2,20 @@ import { describe, expect, test } from "bun:test";
 import * as THREE from "three";
 import type { Kind } from "../src/render/plants.ts";
 import { Terrain, shared } from "../src/render/terrain.ts";
-import { SIZES } from "../src/sim/defs.ts";
+import { SIZES, type SizeName } from "../src/sim/defs.ts";
 import { heightAt } from "../src/sim/map.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { Sim } from "../src/sim/sim.ts";
 import { things, type Thing } from "./measure.ts";
 
+/** The seeds in most of these tests were chosen on the normal map: where a wood or a slope is, is another matter on a large one. */
 const WORLD = SIZES.normal.world;
 const ALL = { x0: 0, x1: WORLD, z0: 0, z1: WORLD };
 type View = typeof ALL;
 
 /** The land of a match, and what is drawn on it. */
-function land(seed = 7) {
-  const s = new Sim(seed, [{ name: "a" }, { name: "b" }]), t = new Terrain(s.map);
+function land(seed = 7, size?: SizeName) {
+  const s = new Sim(seed, [{ name: "a" }, { name: "b" }], size), t = new Terrain(s.map);
   /** @param passed seconds of the match since the last time */
   const look = (view: View = ALL, dist = 300, passed = 0): Thing[] => {
     t.update(0, s.nav, dist, view, passed);
@@ -120,17 +121,22 @@ describe("what grows and lies on the land", () => {
 });
 
 describe("the land", () => {
-  test("is drawn once everywhere in the picture, with room for the shadows of mountains, finest where it is steep", () => {
-    const { s, t } = land(), squares = t.group.children[0]!.children as THREE.Mesh<THREE.InstancedBufferGeometry>[], SIDE = 64;
-    for (const [dist, half, finest] of [[90, 60, 0], [300, 200, 1], [700, 480, 2], [2200, 1400, 3]] as const) for (const [x, z] of [[1024, 1024], [200, 1800]] as const) {
+  test.each(["normal", "large"] as const)("is drawn once everywhere in the picture, with room for the shadows of mountains, finest where it is steep, on a %s map", (size) => {
+    const { s, t } = land(7, size), { world } = s.map.size, squares = t.group.children[0]!.children as THREE.Mesh<THREE.InstancedBufferGeometry>[], SIDE = 64;
+    for (const [dist, half, finest] of [[90, 60, 0], [300, 200, 1], [700, 480, 2], [2200, 1400, 3]] as const) {
+      let level = 0;
+      for (const [x, z] of [[world / 2, world / 2], [200, world - 248]] as const) {
       const view = { x0: x - half, x1: x + half, z0: z - half, z1: z + half }, seen = new Map<string, number>();
       t.update(0, s.nav, dist, view);
       squares.forEach((m, q) => { const at = m.geometry.getAttribute("aAt"); for (let i = 0; i < m.geometry.instanceCount; i++) { const k = `${at.getX(i)} ${at.getY(i)}`; expect(seen.has(k)).toBe(false); seen.set(k, q); } });
-      for (let j = 0; j < WORLD / SIDE; j++) for (let i = 0; i < WORLD / SIDE; i++) if ((i + 1) * SIDE > view.x0 - 100 && i * SIDE < view.x1 && (j + 1) * SIDE > view.z0 - 100 && j * SIDE < view.z1) expect(seen.has(`${i * SIDE} ${j * SIDE}`)).toBe(true);
+      for (let j = 0; j < world / SIDE; j++) for (let i = 0; i < world / SIDE; i++) if ((i + 1) * SIDE > view.x0 - 100 && i * SIDE < view.x1 && (j + 1) * SIDE > view.z0 - 100 && j * SIDE < view.z1) expect(seen.has(`${i * SIDE} ${j * SIDE}`)).toBe(true);
       const cost = squares.reduce((n, m) => n + (m.geometry.instanceCount * m.geometry.index!.count) / 3, 0); expect([dist, cost < 650_000]).toEqual([dist, true]);
       const steep = (k: string) => { const [a, b] = k.split(" ").map(Number) as [number, number]; let most = 0; for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) most = Math.max(most, Math.abs(s.height(a + i * 8 + 8, b + j * 8) - s.height(a + i * 8, b + j * 8)) / 8); return most; }, flat: number[] = [];
       for (const [k, q] of seen) if (steep(k) > 0.8) expect([k, q]).toEqual([k, finest]); else if (steep(k) < 0.2) flat.push(q);
-      if (finest < 3) expect(flat.some((q) => q > finest)).toBe(true);
+        level += flat.length;
+        if (finest < 3 && flat.length) expect(flat.some((q) => q > finest)).toBe(true);
+      }
+      expect(level).toBeGreaterThan(0);
     }
   });
 

@@ -459,6 +459,31 @@ describe("a match without an end", () => {
   });
 });
 
+describe("the size of the map", () => {
+  const said = (p: { box: El }, what = ".map") => p.box.querySelectorAll(what).map((e) => e.textContent);
+  const with_ = (more: object) => ({ glance: { seed: 7, players: HEAD.players, length: 100, cost: null, ...more } });
+
+  test("stands in the list and in the line of facts when it is not a normal one", async () => {
+    const p = await served(with_({}), with_({ size: "normal" }), with_({ size: "large" }));
+    expect(said(p)).toEqual(["Map 7", "Map 7", "Map 7 (large)"]);
+    await p.open(2, jsonl([{ ...HEAD, size: "large" }, END])); expect(p.facts()).toContain(" · map 3 (large) · ");
+    for (const more of [{}, { size: "normal" }]) { const q = await served({}); await q.open(0, jsonl([{ ...HEAD, ...more }, END])); expect(q.facts()).toContain(" · map 3 · "); }
+  });
+
+  test("is refused with a reason in the list, and to who opens it all the same, when this game does not have it", async () => {
+    const p = await served(with_({ size: "huge" })), why = "the map has the size “huge”, which this version of the game does not have";
+    expect([said(p), p.box.querySelector(".won")!.textContent]).toEqual([["Map 7 (huge)"], `Cannot be opened: ${why}`]);
+    p.twice(5); p.of("/m0/log").send(jsonl([{ ...HEAD, size: "huge" }, END])); await p.until(() => p.says().includes("m0 cannot"));
+    expect([p.opened(), p.says().includes(`m0 cannot be opened: ${why}`)]).toEqual([false, true]);
+  });
+
+  test("is read from the name of a folder with nothing in it, of today and from before", async () => {
+    const p = await page();
+    await p.reply({ left: 0, matches: ["2026-12-05_21-14-03_map7_opus-5-6_vs_hard", "2026-12-05_21-14-03_map7-large_opus-5-6_vs_hard", "2026-12-05_21-14-03_map7_large_vs_large_2", "notes"].map((name) => ({ name, state: "unreadable" })) });
+    expect(said(p)).toEqual(["Map 7", "Map 7 (large)", "Map 7", ""]);
+  });
+});
+
 describe("what the models cost", () => {
   const answer = (side: number, turn: number, costUsd: number | null) => [{ tick: turn * 10, e: "report", side, turn, text: "r" }, { tick: turn * 10, e: "answer", side, turn, text: "{}", ms: 1, inTokens: 5, outTokens: 5, costUsd }];
   const SCRIPT = { name: "Script", who: "script", incomeMul: 1 }, cost = async (players: object[], ...lines: object[][]) => { const p = await served({}); await p.open(0, jsonl([{ ...HEAD, players }, ...lines.flat(), END])); return p.facts().split(" · ").slice(5).join(" · "); };

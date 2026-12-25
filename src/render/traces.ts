@@ -33,7 +33,7 @@ export class Traces {
   private dt = 0;
   private viewer = -1;
 
-  constructor(private sim: Sim, private fx: Particles, private woods: Woods | null = null) { this.gait = new Gait(sim); this.marks = new Marks(sim.map.size); }
+  constructor(private sim: Sim, private fx: Particles, private woods: Woods | null = null, most?: number) { this.gait = new Gait(sim); this.marks = new Marks(sim.map.size, most); }
   dispose(): void { this.marks.dispose(); }
 
   /** Call first in every frame. alpha: how far we are between the last two sim ticks. dt: real seconds, which go on while the match is paused. */

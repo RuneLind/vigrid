@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { play } from "../scripts/check-recording.ts";
 import { glance } from "../src/record/glance.ts";
-import { readLog, type Line } from "../src/record/log.ts";
+import { notOurs, readLog, type Line } from "../src/record/log.ts";
 import { tell } from "../src/record/story.ts";
 import { DEFS } from "../src/sim/defs.ts";
 import type { Matches } from "../src/ui/matches.ts";
@@ -21,7 +21,7 @@ const NOT = "this is not the log of a match", stats = { built: 1, lost: 1, kille
 const economy = (tick: number): Line => ({ tick, e: "economy", sides: [half, half] }), tank = { id: 3, type: "tank", side: 0 } as const, foe = { id: 2, type: "commander", side: 1 } as const, on = { x: 100, z: 200 };
 /** A small match with every kind of line and of order, and all the fields one can have. */
 const LOG: Line[] = [
-  { tick: 0, e: "match", format: 1, started: "2026-12-25T10:00:00.000Z", version: "v", seed: 3, wait: false, players: [{ name: "Haiku", who: "model", model: "claude-haiku-5-5", effort: "low", gap: 3, style: "hard", incomeMul: 1 }, { name: "easy", who: "script", level: "easy", incomeMul: 1 }], types: { commander: DEFS.commander, tank: DEFS.tank, mex: DEFS.mex, mex_2: DEFS.mex_2 } as never },
+  { tick: 0, e: "match", format: 1, started: "2026-12-25T10:00:00.000Z", version: "v", seed: 3, size: "large", wait: false, players: [{ name: "Haiku", who: "model", model: "claude-haiku-5-5", effort: "low", gap: 3, style: "hard", incomeMul: 1 }, { name: "easy", who: "script", level: "easy", incomeMul: 1 }], types: { commander: DEFS.commander, tank: DEFS.tank, mex: DEFS.mex, mex_2: DEFS.mex_2 } as never },
   { tick: 0, e: "started", id: 1, type: "commander", side: 0, ...on, built: 1 }, { tick: 0, e: "started", ...foe, ...on, built: 1 },
   { tick: 0, e: "selected", ms: 1, units: [1] }, { tick: 0, e: "camera", ms: 1, ...on, dist: 9 }, { tick: 0, e: "eyes", ms: 1, viewer: 0 }, { tick: 0, e: "paused", ms: 1, on: true }, { tick: 0, e: "speed", ms: 1, speed: 1 },
   { tick: 0, e: "brief", side: 0, text: "play" }, { tick: 1, e: "said", to: 0, text: "hello" }, { tick: 1, e: "conversation", side: 0, turn: 1, why: "it was long" }, { tick: 1, e: "report", side: 0, turn: 1, text: "all is well" },
@@ -83,7 +83,7 @@ describe("a log with a fault in it", () => {
           const said = through(text), got = readLog(text).lines.length;
           if (RAW.test(said) && !name.includes("orders.1.order")) wrong.push(`${name}: says “${said.match(new RegExp(`.{0,30}(${RAW.source}).{0,10}`))![0]}”`);
           if (got !== LOG.length && got !== i && !(/^(tick|e)$/.test(path[0]!) && got > i)) wrong.push(`${name}: ${got} lines, not ${i}`);
-        } catch (e) { if (i || (e as Error).message !== NOT) wrong.push(`${name}: ${(e as Error).message}`); }
+        } catch (e) { const why = path[0] === "size" && now === "x" ? notOurs(now) : NOT; if (i || (e as Error).message !== why) wrong.push(`${name}: ${(e as Error).message}`); }
       }
     });
     expect(tried).toBeGreaterThan(1500);

@@ -6,6 +6,7 @@ import { Nav } from "../src/sim/nav.ts";
 import { MAX_ORDERS, Sim, angleDiff, type Command, type Order, type Unit } from "../src/sim/sim.ts";
 
 const { world: WORLD, cols: COLS } = SIZES.normal;
+/** On the normal map. Seeds, places and times in the tests were chosen there: a fight in open land, a lake to walk around, a match where the script gets to a Forge. */
 const duel = (seed = 7) => new Sim(seed, [{ name: "A" }, { name: "B" }]);
 const run = (s: Sim, n: number) => { for (let i = 0; i < n; i++) s.step(); };
 const until = (s: Sim, f: () => boolean, max = 6000) => { let i = 0; while (!f() && i++ < max) s.step(); return f(); };
@@ -13,17 +14,18 @@ const boss = (s: Sim, p = 0) => s.commander(p)!;
 const free = (s: Sim, x: number, z: number) => s.nav.center(s.nav.nearestFree(x, z));
 
 describe("map", () => {
-  test("is fair, connected and repeatable for many seeds", () => {
-    for (let seed = 1; seed <= 25; seed++) {
-      const m = generateMap(seed);
+  test.each([["normal", 25], ["large", 8]] as const)("is fair, connected and repeatable for many seeds, on a %s map", (size, seeds) => {
+    const { world } = SIZES[size];
+    for (let seed = 1; seed <= seeds; seed++) {
+      const m = generateMap(seed, size);
       expect(m.spots.length).toBeGreaterThanOrEqual(18);
       for (let i = 0; i < m.blocked.length; i++) if (m.blocked[i] !== m.blocked[m.blocked.length - 1 - i]) throw new Error(`seed ${seed}: cell ${i} differs from its mirror`);
-      for (const s of m.spots) expect(m.spots.some((t) => t.x === WORLD - s.x && t.z === WORLD - s.z)).toBe(true);
+      for (const s of m.spots) expect(m.spots.some((t) => t.x === world - s.x && t.z === world - s.z)).toBe(true);
       const nav = new Nav(m.blocked), f = nav.field(nav.cell(m.starts[0]!.x, m.starts[0]!.z));
       for (const p of [...m.spots, m.starts[1]!]) expect(nav.reachable(f, p.x, p.z)).toBe(true);
     }
-    expect(generateMap(3).heights).toEqual(generateMap(3).heights);
-    expect(heightAt(generateMap(3), 500, 500)).not.toBe(heightAt(generateMap(4), 500, 500));
+    expect(generateMap(3, size).heights).toEqual(generateMap(3, size).heights);
+    expect(heightAt(generateMap(3, size), 500, 500)).not.toBe(heightAt(generateMap(4, size), 500, 500));
   });
 });
 

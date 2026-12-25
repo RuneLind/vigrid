@@ -207,7 +207,7 @@ export class Scene3D {
     this.routes = new Routes(sim);
     this.bands = new Bands((x, z) => sim.height(x, z));
     this.cover = new Cover(sim.map);
-    this.traces = new Traces(sim, this.fx, this.terrain.woods);
+    this.traces = new Traces(sim, this.fx, this.terrain.woods, this.gl.capabilities.maxTextureSize);
     this.guns = new Guns(sim);
     this.scene.add(this.terrain.group, this.cover.group, this.shade.mesh, this.beams.mesh);
     this.air.add(this.fx.mesh);

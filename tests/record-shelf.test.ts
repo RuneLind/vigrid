@@ -6,7 +6,7 @@ import { Shelf } from "../src/record/shelf.ts";
 const real = globalThis.fetch;
 afterEach(() => { globalThis.fetch = real; });
 const settle = () => new Promise((ok) => setTimeout(ok, 5));
-const who = { seed: 7, players: ["A", "B"] };
+const who = { seed: 7, size: "normal" as const, players: ["A", "B"] };
 /** A match that is being recorded, with `drawing` bytes drawn so far. */
 const match = (drawing = 0) => {
   const r = { log: new Trail(), drawing: new Trail(), ended: false, done: false };

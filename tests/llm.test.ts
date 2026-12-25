@@ -11,14 +11,17 @@ import { CELL, DEFS, DEF_IDS, SIZES, type DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 import { apiProvider, cliProvider } from "../server/providers.ts";
 
+/** Where a metal spot lies in the middle of a sector. */
+const IN_THE_MIDDLE = [["normal", 2, "F7"], ["large", 5, "F7"]] as const;
+/** The places and numbers in the tests are those of normal map 7. */
 const duel = () => new Sim(7, [{ name: "A" }, { name: "B" }]);
 
 describe("places", () => {
-  test("sectors, spots, ids and coordinates", () => {
-    const s = duel();
-    expect(sectorOf(0, 0, SIZES.normal)).toBe("A1"); expect(sectorOf(2047, 2047, SIZES.normal)).toBe("P16");
-    for (const n of ["A1", "f7", "P16"]) { const c = sectorCenter(n, SIZES.normal)!; expect(sectorOf(c.x, c.z, SIZES.normal)).toBe(n.toUpperCase()); }
-    expect(sectorCenter("Q3", SIZES.normal)).toBeNull(); expect(sectorCenter("A17", SIZES.normal)).toBeNull();
+  test.each(["normal", "large"] as const)("sectors, spots, ids and coordinates on a %s map", (name) => {
+    const s = new Sim(7, [{ name: "A" }, { name: "B" }], name), { size } = s.map, edge = size.world - 1;
+    expect(sectorOf(0, 0, size)).toBe("A1"); expect(sectorOf(edge, edge, size)).toBe("P16");
+    for (const n of ["A1", "f7", "P16"]) { const c = sectorCenter(n, size)!; expect(sectorOf(c.x, c.z, size)).toBe(n.toUpperCase()); }
+    expect(sectorCenter("Q3", size)).toBeNull(); expect(sectorCenter("A17", size)).toBeNull();
     expect(parsePlace(s, 0, "m3")).toEqual({ x: s.map.spots[2]!.x, z: s.map.spots[2]!.z });
     expect(parsePlace(s, 0, "840, 1200")).toEqual({ x: 840, z: 1200 });
     expect(parsePlace(s, 0, "nowhere")).toBeNull();
@@ -786,13 +789,13 @@ describe("orders", () => {
     expect(work(e)).toEqual(["mex", "mex"]);
   });
 
-  test("a spot that already has your extractor is not left for another", () => {
-    const s = new Sim(2, [{ name: "A" }, { name: "B" }]), c = new LlmCommander(s, 0), b = s.commander(0)!, mid = sectorCenter("F7", SIZES.normal)!, spot = s.spotAt(mid.x, mid.z, 24)!, e = s.spawn("engineer", 0, spot.x + 60, spot.z, 1);
+  test.each(IN_THE_MIDDLE)("a spot that already has your extractor is not left for another, on a %s map", (size, seed, where) => {
+    const s = new Sim(seed, [{ name: "A" }, { name: "B" }], size), c = new LlmCommander(s, 0), b = s.commander(0)!, mid = sectorCenter(where, s.map.size)!, spot = s.spotAt(mid.x, mid.z, 24)!, e = s.spawn("engineer", 0, spot.x + 60, spot.z, 1);
     const say = (where: string) => { c.report(); c.execute({ plan: "", orders: [{ do: "build", who: `#${e.id}`, what: "mex", where }] }); return [...c.failed]; };
-    expect(say("F7")).toEqual([]);
+    expect(say(where)).toEqual([]);
     for (let i = 0; i < 600 && s.spotOwner(spot.id) !== 0; i++) s.step();
     expect([s.spotOwner(spot.id), e.orders.length]).toEqual([0, 1]);
-    for (const where of ["F7", spot.id]) expect(say(where)).toEqual([`build mex by #${e.id} at ${where}: ${spot.id} already has your extractor`]);
+    for (const at of [where, spot.id]) expect(say(at)).toEqual([`build mex by #${e.id} at ${at}: ${spot.id} already has your extractor`]);
     expect([e.orders.length, b.orders.length]).toEqual([1, 0]);
   });
 
@@ -818,10 +821,10 @@ describe("orders", () => {
     expect(c.execute({ plan: "", orders: [by(b, "castle"), ...Array.from({ length: 30 }, () => ({ do: "stop" as const, who: "commander" }))] })).toEqual(Array(23).fill("stop by commander"));
   });
 
-  test("a sector with a metal spot in the middle is still a sector", () => {
-    const s = new Sim(2, [{ name: "A" }, { name: "B" }]), c = new LlmCommander(s, 0), b = s.commander(0)!, mid = sectorCenter("F7", SIZES.normal)!, spot = s.spotAt(mid.x, mid.z, 24)!, us = [40, 70].map((d) => s.spawn("engineer", 0, b.x + d, b.z + d, 1));
+  test.each(IN_THE_MIDDLE)("a sector with a metal spot in the middle is still a sector, on a %s map", (size, seed, where) => {
+    const s = new Sim(seed, [{ name: "A" }, { name: "B" }], size), c = new LlmCommander(s, 0), b = s.commander(0)!, mid = sectorCenter(where, s.map.size)!, spot = s.spotAt(mid.x, mid.z, 24)!, us = [40, 70].map((d) => s.spawn("engineer", 0, b.x + d, b.z + d, 1));
     const put = (where: string) => { c.execute({ plan: "", orders: us.map((u) => ({ do: "build" as const, who: `#${u.id}`, what: "mex", where })) }); return us.map((u) => s.spotAt((u.orders[0] as { x: number }).x, (u.orders[0] as { z: number }).z, 1)!.id); };
-    const [one, two] = put("F7");
+    const [one, two] = put(where);
     expect([one, two !== spot.id]).toEqual([spot.id, true]);
     expect(put(spot.id)).toEqual([spot.id, spot.id]);
   });

@@ -41,7 +41,7 @@ b, #speed, .n { font-variant-numeric: tabular-nums; }
 .row .go { margin-left: auto; padding: 9px 26px; font-size: 20px; }
 /* The server often has the recording a moment after the match: then these go away before they are seen. */
 #end-save, #menu-save { animation: appear .2s .4s backwards; } @keyframes appear { from { opacity: 0; } }
-.seed input { width: 92px; margin-left: 6px; }
+.seed input { width: 92px; margin-left: 6px; } .seed select { margin-left: 6px; }
 .preview canvas { width: 100%; max-width: 420px; aspect-ratio: 1; border: 1px solid var(--line); display: block; }
 .keys { display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; margin: 18px 0 0; }
 .keys dt { font-weight: 600; } .keys dd { margin: 0; color: var(--mute); }
@@ -59,7 +59,7 @@ b, #speed, .n { font-variant-numeric: tabular-nums; }
 .rows { position: relative; flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: 3px; background: #10171b; } .rows .tall { position: relative; } .none { padding: 10px 12px; color: var(--mute); }
 .rows [role=option] { position: absolute; left: 0; right: 0; display: grid; align-items: center; gap: 12px; padding: 0 10px; border-bottom: 1px solid #1a2329; cursor: pointer; white-space: nowrap; font-variant-numeric: tabular-nums; } .rows [role=option]:hover { background: #17212680; } .rows [role=option].on { background: #26343c; }
 .rows [role=option] > * { overflow: hidden; text-overflow: ellipsis; } .rows .time { border-left: 4px solid var(--c); padding-left: 7px; } .rows .link { color: var(--volt); } .rows .link:hover { text-decoration: underline; }
-.rows.matches [role=option] { grid-template-columns: 142px 74px minmax(0, 1.3fr) minmax(0, 1fr) 46px 62px 38px; font-size: 17px; } .matches .who b { border-bottom: 2px solid var(--c); } .matches .who .won { color: var(--volt); } .matches .long, .matches .cost { text-align: right; }
+.rows.matches [role=option] { grid-template-columns: 142px 122px minmax(0, 1.3fr) minmax(0, 1fr) 46px 62px 38px; font-size: 17px; } .matches .who b { border-bottom: 2px solid var(--c); } .matches .who .won { color: var(--volt); } .matches .long, .matches .cost { text-align: right; }
 .opened, .holder { display: flex; flex-direction: column; } .opened { height: 100%; gap: 8px; } .holder { flex: 1; min-height: 640px; }
 .opened > header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; } .opened h2 { flex: 1; font-size: 24px; min-width: 0; } .opened h2 span { border-bottom: 3px solid var(--c); } .opened > header p { flex: 0 0 100%; } .facts { color: var(--mute); }
 .match { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
