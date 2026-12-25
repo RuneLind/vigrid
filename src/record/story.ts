@@ -55,7 +55,7 @@ export interface Story {
   lines: Line[]; /** it has an end, and could be read to the last line */ whole: boolean; /** in ticks */ length: number; /** none: it has no end */ how?: Of<"end">["how"]; winner?: number;
   sides: Side[]; turns: Turn[]; orders: OrderRow[]; units: Map<number, Life>;
   /** in the order they went. Those that fell with their commander are not here */ losses: Life[];
-  tallies: Tally[]; graphs: { times: number[]; values: number[][][] };
+  tallies: Tally[]; graphs: { times: number[]; values: number[][][]; /** the last numbers are those of the end of the match */ ended: boolean };
 }
 
 /** The two sides, as the menu names them. */
@@ -138,24 +138,39 @@ function count(s: Pick<Story, "info" | "units">, lines: Line[], sides: number): 
 
 /** Ticks from one point of a graph to the next, as `History` in a match has it. */
 const EVERY = 20;
-/** The four graphs of a match, with the same numbers as `History` notes while it is played. */
+/**
+ * The four graphs of a match, with the numbers that `History` notes while it is played. That one stops when the match is
+ * decided. This goes on to the end, where the last point is:
+ * - metal: what came in over the last two seconds or a little more, as the end has all that was made.
+ * - energy: as it was last written down, a second ago at most.
+ * - both are 0 from the tick after a side's commander fell: nothing is left to make any, though the log goes on repeating the last number.
+ * - army: what stands at the end. None, when the commander fell.
+ * - destroyed: what the end says, so also a commander that fell in the last tick.
+ */
 function graph(s: Pick<Story, "info">, lines: Line[], sides: number): Story["graphs"] {
-  const times: number[] = [], values: number[][][] = Array.from({ length: 4 }, () => Array.from({ length: sides }, () => [])), army = Array<number>(sides).fill(0), made = Array<number>(sides).fill(0);
+  const times: number[] = [], values: number[][][] = Array.from({ length: 4 }, () => Array.from({ length: sides }, () => [])), army = Array<number>(sides).fill(0), noted = [{ tick: 0, made: Array<number>(sides).fill(0) }];
   const fights = (type: DefId) => { const t = s.info.types[type] as (Partial<TypeInfo> & { range?: number }) | undefined; return !!t && t.cls !== "building" && !!(t.weapon ?? t.range) && !t.build && type !== "commander"; }; // the first recordings had the range alone, and did not say who builds
-  const point = (l: { tick: number; sides: Economy[] }) => {
-    times.push(l.tick / 10);
-    for (let i = 0; i < sides; i++) {
-      const e = l.sides[i]!;
-      [((e.stats.metalMade - made[i]!) * 10) / EVERY, e.energyIn, army[i]!, e.stats.metalKilled].forEach((v, m) => values[m]![i]!.push(v));
-      made[i] = e.stats.metalMade;
-    }
+  let energy: number[] = [], over: Of<"over"> | undefined, ended = false;
+  const point = (tick: number, stats: Player["stats"][]) => {
+    const from = noted.findLast((n) => n.tick <= tick - EVERY) ?? noted[0]!, fallen = (i: number) => over && tick > over.tick && i !== over.winner;
+    times.push(tick / 10);
+    for (let i = 0; i < sides; i++) [fallen(i) ? 0 : ((stats[i]!.metalMade - from.made[i]!) * 10) / (tick - from.tick), fallen(i) ? 0 : energy[i]!, army[i]!, stats[i]!.metalKilled].forEach((v, m) => values[m]![i]!.push(v));
   };
   for (const l of lines) {
     if ((l.e === "finished" || l.e === "lost" || l.e === "fell") && fights(l.type)) army[l.side]! += (l.e === "finished" ? 1 : -1) * metalOf(s, l.type);
-    else if (l.e === "economy" && l.tick % EVERY === 0) point(l);
-    else if (l.e === "over") { if (times.at(-1) === l.tick / 10) { times.pop(); for (const m of values) for (const v of m) v.pop(); } break; } // all that the loser had is gone at once
+    else if (l.e === "over") over = l;
+    else if (l.e === "economy") {
+      const stats = l.sides.map((e) => e.stats);
+      energy = l.sides.map((e) => e.energyIn);
+      if (l.tick % EVERY === 0) point(l.tick, stats);
+      noted.push({ tick: l.tick, made: stats.map((e) => e.metalMade) });
+    } else if (l.e === "end") {
+      if (energy.length && times.at(-1) !== l.tick / 10) point(l.tick, l.stats); // one that was left in its first second has nothing to draw
+      ended = true;
+      break;
+    }
   }
-  return { times, values };
+  return { times, values, ended };
 }
 
 /** Throws when the lines are not those of a match. A log that stops in the middle is read as far as it goes. */
@@ -231,6 +246,17 @@ export function tell({ lines: read, whole }: { lines: Line[]; whole: boolean }):
     tallies: count(s, lines, sides.length), graphs: graph(s, lines, sides.length),
   };
 }
+/** The views of the page. */
+export type Tab = "Turns" | "Orders" | "Units";
+/** One loss or one refused order in the line of time. Each side has a lane for either. */
+export type Mark = { tick: number; lane: number; text: string } & ({ loss: Life; order?: undefined } | { order: OrderRow; loss?: undefined });
+export const marksOf = (s: Story): Mark[] => [
+  ...s.losses.map((loss) => ({ tick: loss.gone!.tick, lane: loss.side * 2, loss, text: `${unitName(s, loss.id, loss.gone!.tick)} of ${HOUSE[loss.side]} was lost to ${lostTo(s, loss.gone!, loss.side)}` })),
+  ...s.orders.filter((r) => kindOf(r) === "refused").map((order) => ({ tick: order.tick, lane: order.side * 2 + 1, order, text: `${HOUSE[order.side]} was refused “${orderText(s, order)}”: ${order.why ?? ""}` })),
+];
+/** The view a click on a mark leads to. It is the one that is open if that can show the thing itself, and else the one where the thing always is. */
+export const leadsTo = ({ loss, order }: Mark, open: Tab): Tab => (loss ? "Units" : open === "Turns" && order.turn?.asked[order.place!] ? "Turns" : "Orders");
+
 /** What a player is called on the page. The script names itself in short. */
 export const called = (p: Pick<Contestant, "name" | "who" | "level" | "model">): string => (p.who === "script" ? `Script AI (${p.level ?? p.name})` : p.who === "model" ? modelName(p.model ?? p.name) : p.name);
 

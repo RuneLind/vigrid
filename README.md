@@ -127,7 +127,7 @@ You can save the recording as a file yourself for as long as the server has not 
 
 "Recordings" in the menu lists all recorded matches: who played, who won, how long it took and what the models cost. A match that is still being played, or was cut off, can be read as far as it goes. "Open a file" opens a `.vigrid` file, also on the public page, and "Save as a file" makes one from a recording on the server.
 
-Under the four graphs is the whole match in one line, with a mark for each loss and each refused order. Click on it, or on a graph, to go to that moment. Below are three views:
+Under the four graphs is the whole match in one line, with a mark for each loss and each refused order. Click on a mark to open that very order or unit: in its turn when Turns is open, and else in Orders or Units. Click beside the marks, or on a graph, to go to that moment. Below are three views:
 
 - **Turns**, for LLM players: the report beside the answer, and what became of each order in it, with why. It has the time, tokens and price of each turn, the turns that failed, and what the model was told at the start. The left and right arrow keys go to the turn before and the next.
 - **Orders**: those of both sides in one list, whoever gave them, by side, by unit, and refused or not. An order from a model leads to its turn, and back.

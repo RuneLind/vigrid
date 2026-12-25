@@ -50,10 +50,14 @@ describe("the totals of the units are those of the last screen", () => {
     // those that fell stand apart, and the loser had some
     expect(s.tallies.map((t) => t.sum.fell)).toEqual([0, 1].map((side) => [...s.units.values()].filter((u) => u.side === side && u.gone?.how === "fell").length));
     expect(s.tallies[1 - s.winner!]!.sum.fell).toBeGreaterThan(0);
-    // the start, before the first step, is no point of a graph
-    const live = h!;
-    expect(s.graphs.times).toEqual(live.times);
-    s.graphs.values.forEach((m, i) => m.forEach((side, p) => side.forEach((v, k) => { if (Math.abs(v - live.values[i]![p]![k]!) > 0.11) throw new Error(`graph ${i} of side ${p} is ${v} and not ${live.values[i]![p]![k]} at ${live.times[k]} s`); })));
+    // the start, before the first step, is no point of a graph. Those of the match stop when it is decided, and these go on to the end
+    const live = h!, { times, values } = s.graphs, end = s.lines.find((l) => l.e === "end")!, loser = 1 - s.winner!;
+    expect(times.slice(0, live.times.length)).toEqual(live.times);
+    live.values.forEach((m, i) => m.forEach((side, p) => side.forEach((v, k) => { if (Math.abs(v - values[i]![p]![k]!) > 0.11) throw new Error(`graph ${i} of side ${p} is ${values[i]![p]![k]} and not ${v} at ${live.times[k]} s`); })));
+    const army = [0, 1].map((i) => sim.units.reduce((n, u) => n + (!u.dead && u.owner === i && u.def.weapon && !u.def.build && u.def.cls !== "building" ? u.def.metal : 0), 0)), last = values.map((m) => m.map((side) => side.at(-1)!));
+    expect([times.at(-1), last[2], last[3]]).toEqual([sim.tick / 10, army, end.stats.map((e) => e.metalKilled)]);
+    expect([last[0]![loser], last[1]![loser], last[2]![loser], last[1]![1 - loser]]).toEqual([0, 0, 0, Math.round(sim.players[1 - loser]!.incE * 10) / 10]);
+    expect(Math.abs(last[0]![1 - loser]! - sim.players[1 - loser]!.incM)).toBeLessThan(5);
   }, 60_000);
 
   test("a site, a blast, a unit in a factory, an upgrade and the commander", () => {
@@ -281,9 +285,39 @@ describe("the turns of a log", () => {
     expect([odd.units.size, typeName(odd, "constructor")]).toEqual([1, "constructor"]);
   });
 
-  test("the graphs end before the match is decided, when all that the loser had is gone at once", () => {
-    const economy = (tick: number, metalMade: number) => ({ tick, e: "economy", sides: [0, 1].map(() => ({ energyIn: 30, stats: { ...end.stats[0], metalMade } })) }), over = { tick: 40, e: "over", winner: 0 };
-    expect(of(economy(10, 5), economy(20, 10), economy(30, 20), economy(40, 50), economy(60, 60)).graphs).toMatchObject({ times: [2, 4, 6], values: [[[5, 20, 5], [5, 20, 5]], {}, {}, {}] });
-    expect(of(economy(20, 10), economy(40, 50), over, economy(60, 60)).graphs).toMatchObject({ times: [2], values: [[[5], [5]], [[30], [30]], [[0], [0]], [[0], [0]]] });
+  describe("the graphs go on to the end of the match, with the numbers that are true then", () => {
+    const economy = (tick: number, made: number, killed = 0) => ({ tick, e: "economy", sides: [0, 1].map((i) => ({ energyIn: 30 + i, stats: { ...end.stats[0], metalMade: made * (i + 1), metalKilled: i ? killed : 0 } })) });
+    const stop = (tick: number, made: number, killed: number, how = "over") => ({ ...end, tick, how, stats: [0, 1].map((i) => ({ ...end.stats[0], metalMade: made * (i + 1), metalKilled: i ? killed : 0 })) });
+    const tank = (id: number, side: number) => ({ tick: 1, e: "finished", id, type: "tank", side, x: 0, z: 0 }), fell = (tick: number, winner = 1) => [{ tick, e: "lost", id: 1, type: "commander", side: 0, x: 0, z: 0, built: 1 }, { ...tank(3, 0), tick, e: "fell", built: 1 }, { tick, e: "over", winner }], T = DEFS.tank.metal;
+    const from = (...lines: object[]) => of(tank(3, 0), tank(4, 1), ...lines).graphs, last = (g: Story["graphs"]) => [g.times.at(-1), ...g.values.map((m) => m.map((side) => side.at(-1)))];
+
+    test("each has as many points as there are times, and metal is per second", () => {
+      expect(from(economy(10, 5), economy(20, 10), economy(30, 20), economy(40, 50), economy(60, 60)).values[0]).toEqual([[5, 20, 5], [10, 40, 10]]);
+      const g = from(economy(10, 5), economy(20, 10), economy(30, 20), stop(35, 25, 7, "left"));
+      expect(g).toMatchObject({ times: [2, 3.5], ended: true });
+      expect(g.values.flat().map((v) => v.length)).toEqual(Array(8).fill(2));
+    });
+    test("decided in the last tick: what fell then counts, and the income is that of the last seconds", () => {
+      // from tick 10 to 35 there came 5 and 10 to 25 and 50: 8 and 16 per second
+      expect(last(from(economy(10, 5), economy(20, 10), economy(30, 20, 140), ...fell(35), stop(35, 25, 2640)))).toEqual([3.5, [8, 16], [30, 31], [0, T], [0, 2640]]);
+    });
+    test("decided some seconds before: the one whose commander fell has no income and no army, though the log repeats its energy", () => {
+      const after = [economy(50, 25, 2640), economy(60, 25, 2640), economy(70, 25, 2640)].map((e) => ({ ...e, sides: [e.sides[0], { ...e.sides[1], stats: { ...e.sides[1]!.stats, metalMade: e.tick } }] })), done = stop(74, 25, 2640);
+      done.stats[1]!.metalMade = 76;
+      const g = from(economy(20, 10), economy(30, 20), economy(40, 25, 140), ...fell(41), ...after, done);
+      expect(last(g)).toEqual([7.4, [0, (76 - 50) / 2.4], [0, 31], [0, T], [0, 2640]]);
+      expect([g.times, g.values[3]![1]]).toEqual([[2, 4, 6, 7.4], [0, 140, 2640, 2640]]); // it rises when the commander fell, not little by little until the end
+      expect(last(from(economy(20, 10), ...fell(23), stop(25, 11, 9))).slice(1, 3)).toEqual([[0, 8.8], [0, 31]]); // also before the next line of its economy, and though it still made some in those two seconds
+    });
+    test("nobody won: neither side has anything left", () => { expect(last(from(economy(20, 10), economy(30, 10), { tick: 31, e: "lost", id: 4, type: "tank", side: 1, x: 0, z: 0, built: 1 }, ...fell(31, -1), stop(33, 10, 0))).slice(2, 4)).toEqual([[0, 0], [0, 0]]); });
+    test("left, or at its limit: both have what they had. A match that ends on a point has it once", () => {
+      for (const how of ["left", "limit"]) expect(from(economy(20, 10), economy(30, 20), economy(40, 30, 5), stop(40, 30, 5, how))).toEqual({ times: [2, 4], values: [[[5, 10], [10, 20]], [[30, 30], [31, 31]], [[T, T], [T, T]], [[0, 0], [0, 5]]], ended: true });
+    });
+    test("answers that come after the end add nothing", () => { expect(from(economy(20, 10), stop(25, 10, 0, "left"), { tick: 90, e: "report", side: 0, turn: 1, text: "r" }).times).toEqual([2, 2.5]); });
+    test("no end: they go as far as the log does, also past the fall of a commander, and say that they have not ended", () => {
+      expect(from(economy(20, 10), economy(30, 10))).toMatchObject({ times: [2], ended: false });
+      expect(last(from(economy(20, 10), ...fell(23), economy(30, 10, 9), economy(40, 10, 9)))).toEqual([4, [0, 0], [0, 31], [0, T], [0, 9]]);
+    });
+    test("left in the first second, before anything is noted: there is nothing to draw", () => { expect(from(stop(0, 0, 0, "left")).times).toEqual([]); expect(from(stop(7, 1, 0, "left")).times).toEqual([]); });
   });
 });

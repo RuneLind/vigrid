@@ -1,6 +1,6 @@
 import { TEAM } from "../render/scene.ts";
 import { GAPS } from "../llm/choices.ts";
-import { HOUSE, crowd, filterOrders, filterTurns, kindOf, lastAt, lifeOf, lostTo, orderText, saidIn, typeAt, typeName, unitName, type Asked, type Count, type Filter, type Life, type OrderRow, type Story, type Turn, type TurnFilter } from "../record/story.ts";
+import { HOUSE, crowd, filterOrders, filterTurns, kindOf, lastAt, leadsTo, lifeOf, lostTo, marksOf, orderText, saidIn, typeAt, typeName, unitName, type Asked, type Count, type Filter, type Life, type Mark, type OrderRow, type Story, type Tab, type Turn, type TurnFilter } from "../record/story.ts";
 import type { DefId } from "../sim/defs.ts";
 import { sectorOf } from "../llm/places.ts";
 import { Graphs } from "./graphs.ts";
@@ -21,7 +21,6 @@ function select<V extends string>(label: string, options: [V, string][], set: (v
   return s;
 }
 
-type Tab = "Turns" | "Orders" | "Units";
 interface View { box: HTMLElement; /** goes to what was then */ go(tick: number): void; /** it is in sight again */ shown(): void }
 
 /** One recorded match: its graphs, a line of time, and three ways to read it. */
@@ -35,7 +34,7 @@ export class MatchView {
   private time: TimeLine;
 
   constructor(readonly s: Story) {
-    this.time = new TimeLine(s, (tick) => this.go(tick));
+    this.time = new TimeLine(s, (tick, mark) => (mark ? this.open(mark) : this.go(tick)));
     const go = (tick: number) => this.go(tick), seen = (tick: number) => this.time.mark(tick), plots = el("section", { className: "graphs", ariaLabel: "How each side did" });
     this.turns = new TurnsView(s, seen, (f) => { this.show("Orders"); this.orders.only(f); });
     this.orders = new OrdersView(s, seen, (t, place) => { this.show("Turns"); this.turns.open(t, place); }, (id) => this.unit(id));
@@ -55,6 +54,13 @@ export class MatchView {
   }
   private unit(id: number): void { this.show("Units"); this.units.open(id); }
   private go(tick: number): void { this.views[this.tab].go(tick); this.time.mark(tick); }
+  /** The very thing that a mark names. A filter that hides it is taken off. */
+  private open(m: Mark): void {
+    const to = leadsTo(m, this.tab);
+    this.show(to);
+    if (m.loss) this.units.losses(m.loss); else if (to === "Turns") this.turns.open(m.order.turn!, m.order.place); else this.orders.open(m.order);
+    this.time.mark(m.tick);
+  }
   private draw(): void { this.graphs.draw(); this.time.draw(); }
   /** An arrow key: to the next turn or the one before. */
   step(by: number): void { if (this.tab === "Turns") this.turns.step(by); }
@@ -63,25 +69,24 @@ export class MatchView {
 // ---------------------------------------------------------------- line of time
 
 const LANE = 13, LABEL = 128;
-/** All of the match in one line, with a mark for each loss and each refused order. Click, or use the arrow keys, to go to a moment. */
+/** All of the match in one line, with a mark for each loss and each refused order. Click on a mark to open what it is about, and elsewhere, or with the arrow keys, to go to a moment. */
 class TimeLine {
   readonly box: HTMLElement;
   private cv = el("canvas", {}) as HTMLCanvasElement;
   private tip = el("p", { className: "tip" });
   private now = 0;
-  private marks: { tick: number; lane: number; text: string }[];
+  private marks: Mark[];
+  /** What the pointer is at, as it was read out. A click opens that: its own place is in whole pixels, and many marks can share one. */
+  private aim: { tick: number; mark?: Mark } | undefined;
 
-  constructor(private s: Story, private pick: (tick: number) => void) {
-    this.marks = [
-      ...s.losses.map((l) => ({ tick: l.gone!.tick, lane: l.side * 2, text: `${unitName(s, l.id, l.gone!.tick)} of ${HOUSE[l.side]} was lost to ${lostTo(s, l.gone!, l.side)}` })),
-      ...s.orders.filter((r) => kindOf(r) === "refused").map((r) => ({ tick: r.tick, lane: r.side * 2 + 1, text: `${HOUSE[r.side]} was refused “${orderText(s, r)}”: ${r.why ?? ""}` })),
-    ];
+  constructor(private s: Story, private pick: (tick: number, mark?: Mark) => void) {
+    this.marks = marksOf(s);
     this.box = el("div", { className: "timeline", tabIndex: 0, role: "slider", ariaLabel: "Moment of the match", ariaValueMin: "0", ariaValueMax: String(Math.round(s.length / 10)) }, this.cv, this.tip);
     const from = (e: MouseEvent) => { const r = this.cv.getBoundingClientRect(); return Math.round(Math.min(1, Math.max(0, (e.clientX - r.left - LABEL) / (r.width - LABEL - 8))) * s.length); };
     const near = (e: MouseEvent) => { const r = this.cv.getBoundingClientRect(), t = from(e), lane = Math.floor((e.clientY - r.top) / LANE), within = (s.length / Math.max(1, r.width - LABEL)) * 4; return this.marks.filter((m) => m.lane === lane && Math.abs(m.tick - t) <= within).sort((a, b) => Math.abs(a.tick - t) - Math.abs(b.tick - t)); };
-    this.cv.onpointermove = (e) => { const [m, ...more] = near(e); this.say(m ? `${at(m.tick)} · ${m.text}${more.length ? `, and ${more.length} more here` : ""}` : at(from(e))); };
-    this.cv.onpointerleave = () => this.say();
-    this.cv.onclick = (e) => pick(near(e)[0]?.tick ?? from(e));
+    this.cv.onpointermove = (e) => { const [m, ...more] = near(e); this.aim = { tick: m?.tick ?? from(e), mark: m }; this.say(m ? `${at(m.tick)} · ${m.text}${more.length ? `, and ${more.length} more here` : ""}` : at(from(e))); };
+    this.cv.onpointerleave = () => { this.aim = undefined; this.say(); };
+    this.cv.onclick = (e) => { const [mark] = near(e), { aim = { tick: mark?.tick ?? from(e), mark } } = this; pick(aim.tick, aim.mark); };
     this.box.onkeydown = (e) => {
       const to = ({ ArrowLeft: this.now - 50, ArrowDown: this.now - 50, ArrowRight: this.now + 50, ArrowUp: this.now + 50, PageDown: this.now - 600, PageUp: this.now + 600, Home: 0, End: s.length } as Record<string, number>)[e.key];
       if (to === undefined || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -90,7 +95,7 @@ class TimeLine {
     };
     this.mark(0);
   }
-  private say(text = `At ${at(this.now)}. Point at a mark to read it, and click to go there`): void { this.tip.textContent = text; }
+  private say(text = `At ${at(this.now)}. Point at a mark to read it, and click to open it`): void { this.tip.textContent = text; }
   mark(tick: number): void { this.now = tick; this.box.setAttribute("aria-valuenow", String(Math.round(tick / 10))); this.box.setAttribute("aria-valuetext", at(tick)); this.say(); this.draw(); }
 
   draw(): void {
@@ -263,10 +268,10 @@ class UnitsView implements View {
     this.losses();
   }
   shown(): void { this.rows.paint(); }
-  private losses(): void { this.set("Lost, in the order it happened", this.s.losses, true); }
+  losses(chosen?: Life): void { this.set("Lost, in the order it happened", this.s.losses, true, chosen); }
   private set(title: string, list: Life[], all = false, chosen?: Life): void { this.title.textContent = title; this.all.hidden = all; this.list = list; this.rows.set(list, chosen); this.tell(chosen); if (all) this.mark(); }
   private mark(row?: HTMLElement): void { this.marked?.classList.remove("on"); this.marked = row; row?.classList.add("on"); }
-  go(tick: number): void { const { losses } = this.s; if (!losses.length) return; this.losses(); const i = lastAt(losses.map((l) => l.gone!), tick); this.rows.show(i); this.tell(losses[i]); }
+  go(tick: number): void { const { losses } = this.s; if (losses.length) this.losses(losses[lastAt(losses.map((l) => l.gone!), tick)]); }
   open(id: number): void { const u = this.s.units.get(id); if (u) this.ofType(u.side, typeAt(u), u); }
   /** All that were of a type for a time: an extractor is one also after it was upgraded. */
   private ofType(side: number, type: DefId, chosen?: Life): void {

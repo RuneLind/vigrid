@@ -60,8 +60,8 @@ export class Graphs {
   private at: number | null = null;
   private drawn = "";
 
-  /** @param pick is told which second of the match one clicks on, on the page of a match that is over. There the last numbers are those of the end */
-  constructor(private history: Pick<History, "times" | "values">, names: string[], root: HTMLElement = $("graphs"), private pick?: (second: number) => void) {
+  /** @param pick is told which second of the match one clicks on, on the page of a recorded match. `ended`: the last numbers are those of its end */
+  constructor(private history: Pick<History, "times" | "values"> & { ended?: boolean }, names: string[], root: HTMLElement = $("graphs"), private pick?: (second: number) => void) {
     const key = (i: number, ...kids: (Node | string)[]) => { const k = el("span", { className: "key" }, ...kids); k.style.setProperty("--c", TEAM[i]!); return k; };
     this.rows = MEASURES.map((m) => {
       const cv = el("canvas", { ariaLabel: `${m.name} of both sides over the match` }) as HTMLCanvasElement, now = names.map(() => el("b"));
@@ -86,7 +86,7 @@ export class Graphs {
     const last = times[n - 1]!;
     let k = n - 1;
     if (this.at !== null) { const t = this.at * last; k = times.findIndex((s) => s >= t); if (k > 0 && t - times[k - 1]! < times[k]! - t) k--; }
-    this.when.textContent = this.at === null ? (this.pick ? "at the end" : "now") : `at ${mmss(times[k]!)}`;
+    this.when.textContent = this.at === null && (!this.pick || this.history.ended) ? (this.pick ? "at the end" : "now") : `at ${mmss(times[k]!)}`;
     this.end.textContent = mmss(last);
     this.rows.forEach(({ cv, now }, i) => {
       const sides = values[i]!;

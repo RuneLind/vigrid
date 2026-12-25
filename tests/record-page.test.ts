@@ -1,0 +1,132 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readLog } from "../src/record/log.ts";
+import { tell } from "../src/record/story.ts";
+import { DEFS } from "../src/sim/defs.ts";
+import type { MatchView } from "../src/ui/match.ts";
+import { El } from "./page.ts";
+
+const browser = { devicePixelRatio: 1, document: { createElement: (t: string) => new El(t) }, ResizeObserver: class { observe() {} } };
+beforeAll(() => { Object.assign(globalThis, browser); });
+afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Record<string, unknown>)[k]; }); // other test files share this process
+
+const model = (name: string) => ({ name, who: "model", model: name, incomeMul: 1 }), PERSON = { name: "You", who: "person", incomeMul: 1 };
+const none = { built: 0, lost: 0, killed: 0, metalMade: 0, metalKilled: 0 }, end = (tick: number, stats = [none, none]) => ({ tick, e: "end", ms: 1, how: "over", winner: 0, stats });
+/** The page of a match, with lines of its log. */
+async function open(players: object[], ...lines: object[]): Promise<MatchView> {
+  const { MatchView } = await import("../src/ui/match.ts"), first = { tick: 0, e: "match", format: 1, started: "2026-12-25T10:00:00.000Z", version: "v", seed: 3, wait: false, players, types: DEFS };
+  return new MatchView(tell(readLog([first, ...lines].map((l) => JSON.stringify(l)).join("\n") + "\n")));
+}
+type Tab = "Turns" | "Orders" | "Units";
+const LANES = ["Fjord lost", "Fjord refused", "Ember lost", "Ember refused"];
+/** What one does on the page, and what one sees then. */
+function hand(v: MatchView, wide = 1400) {
+  const time = v["time"], cv = time["cv"] as unknown as El, tabs = v["tabs"] as unknown as Record<Tab, El>, at = (e: unknown, path: string) => (e as El).querySelector(path)?.textContent;
+  cv.clientWidth = wide;
+  const x = (tick: number) => 100 + 128 + (tick / v.s.length) * (wide - 128 - 8), y = (lane: string) => LANES.indexOf(lane) * 13 + 6;
+  const to = (tab: Tab) => tabs[tab].onclick!({});
+  /** Points at a moment in a lane, and reads what is said there. */
+  const point = (lane: string, tick: number, off = 0) => { cv.onpointermove!({ clientX: x(tick) + off, clientY: y(lane) }); return time["tip"].textContent!; };
+  /** A click has whole pixels, and a pointer that moves has parts of them. */
+  const click = (lane: string, tick: number, off = 0) => { cv.onclick!({ clientX: Math.floor(x(tick) + off), clientY: y(lane) }); return seen(); };
+  /** What the open view shows. */
+  const seen = (): string => {
+    const tab = (Object.keys(tabs) as Tab[]).find((t) => !v["views"][t].box.hidden)!, box = v["views"][tab].box as unknown as El;
+    if (tab === "Turns") return `${tab}: ${v["turns"]["page"].children[0]!.children[0]!.textContent}, order ${at(box, ".asked .on .text") ?? "none"}`;
+    if (tab === "Orders") { const row = v["orders"]["list"][v["orders"]["rows"]["chosen"]]; return `${tab}: ${at(box, ".rows .on .time")} ${at(box, ".rows .on .what")} of side ${row?.side}`; }
+    return `${tab}: ${at(box, ".rows .on .name")}, ${v["units"]["story"].children[0]!.textContent}`;
+  };
+  return { point, click, to, seen, now: () => time["now"] };
+}
+
+/** Fjord and Ember get a report in the same tick, and their orders are carried out in the same tick too. Each has some that are refused. */
+const refused = (what: string, why: string) => ({ order: { do: "build", what, where: "home" }, got: "refused", why });
+const answer = (side: number, turn: number, tick: number, orders: object[]) => [{ tick: tick - 5, e: "answer", side, turn, text: "{}", ms: 1, inTokens: 1, outTokens: 1, costUsd: null }, { tick, e: "orders", side, turn, orders }];
+const report = (side: number, turn: number, tick: number) => ({ tick, e: "report", side, turn, text: "r" });
+const TALK = [
+  report(0, 1, 10), report(1, 1, 10), ...answer(0, 1, 40, [{ order: { do: "stop" }, got: "taken" }, refused("castle", "no such type"), refused("tower", "no room")]), ...answer(1, 1, 40, [refused("moat", "no such type")]),
+  report(0, 2, 100), report(1, 2, 100), ...answer(1, 2, 140, [refused("gate", "no such type")]), ...answer(0, 2, 142, [refused("wall", "no such type")]),
+];
+/** Ember's commander (#2) falls, its blast takes three, and what is left of Ember falls with it. Before that, a tank of Ember. */
+const start = (id: number, type: string, side: number) => ({ tick: 0, e: "started", id, type, side, x: 100, z: 100, built: 1 });
+const lost = (tick: number, id: number, type: string, side: number, by: object, blast = false) => ({ tick, e: "lost", id, type, side, x: 100, z: 100, built: 1, by, ...(blast && { blast }) });
+const jarl = { id: 2, type: "commander", side: 1 }, foe = { id: 3, type: "tank", side: 0 };
+const UNITS = [start(1, "commander", 0), start(2, "commander", 1), start(3, "tank", 0), start(4, "tank", 0), start(5, "tank", 1), start(6, "solar", 1), start(7, "solar", 1), start(8, "tank", 1)];
+const FALL = [lost(150, 5, "tank", 1, foe), lost(900, 2, "commander", 1, foe), lost(900, 4, "tank", 0, jarl, true), lost(900, 3, "tank", 0, jarl, true), lost(900, 6, "solar", 1, jarl, true), lost(900, 7, "solar", 1, jarl, true), { ...start(8, "tank", 1), tick: 900, e: "fell" }, { tick: 900, e: "over", winner: 0 }];
+
+describe("a click on a mark in the line of time opens what its text names", () => {
+  const MODELS = [model("claude-haiku-5-5"), model("claude-sonnet-5-6")];
+
+  test("the turn of a refused order, of the right one of two models that got their reports in the same tick", async () => {
+    const h = hand(await open(MODELS, ...UNITS, ...TALK, ...FALL, end(950)));
+    expect(h.point("Fjord refused", 40)).toBe("0:04 · Fjord was refused “build castle at home”: no such type, and 1 more here");
+    expect(h.click("Fjord refused", 40)).toBe("Turns: Turn 1 of Haiku 5.5, order build castle at home");
+    expect(h.now()).toBe(40); // the line of time stands at the mark, not at the report
+    h.point("Ember refused", 40); expect(h.click("Ember refused", 40)).toBe("Turns: Turn 1 of Sonnet 5.6, order build moat at home");
+    h.point("Ember refused", 140); expect(h.click("Ember refused", 140)).toBe("Turns: Turn 2 of Sonnet 5.6, order build gate at home");
+    h.point("Fjord refused", 142); expect(h.click("Fjord refused", 142)).toBe("Turns: Turn 2 of Haiku 5.5, order build wall at home");
+  });
+
+  test("the row of that order while Orders is open, and also from Units, which has no orders", async () => {
+    const h = hand(await open(MODELS, ...UNITS, ...TALK, ...FALL, end(950)));
+    for (const from of ["Orders", "Units"] as const) {
+      h.to(from); h.point("Fjord refused", 40); expect(h.click("Fjord refused", 40)).toBe("Orders: 0:04 build castle at home of side 0");
+      h.to(from); h.point("Ember refused", 40); expect(h.click("Ember refused", 40)).toBe("Orders: 0:04 build moat at home of side 1");
+    }
+  });
+
+  test("the unit that was lost, of several in a tick with the blast of a commander, whatever view is open", async () => {
+    const h = hand(await open(MODELS, ...UNITS, ...TALK, ...FALL, end(950)));
+    for (const from of ["Units", "Turns", "Orders"] as const) {
+      h.to(from); expect(h.point("Ember lost", 900)).toBe("1:30 · Jarl #2 of Ember was lost to Huskarl #3 of Fjord, and 2 more here");
+      expect(h.click("Ember lost", 900)).toBe("Units: Jarl #2, Jarl #2 of Ember");
+      h.to(from); expect(h.point("Fjord lost", 900)).toBe("1:30 · Huskarl #4 of Fjord was lost to the blast of Jarl #2, and 1 more here");
+      expect(h.click("Fjord lost", 900)).toBe("Units: Huskarl #4, Huskarl #4 of Fjord");
+      h.to(from); h.point("Ember lost", 150); expect(h.click("Ember lost", 150)).toBe("Units: Huskarl #5, Huskarl #5 of Ember");
+    }
+  });
+
+  test("of two marks in one pixel, the one that is named, also when the click is a part of a pixel off", async () => {
+    // about ten ticks to a pixel, so the two stand 0.3 of a pixel from each other
+    const lines = [...UNITS, lost(5003, 5, "tank", 1, foe), lost(5006, 8, "tank", 1, foe), end(12_000)], h = hand(await open(MODELS, ...lines));
+    h.to("Units");
+    for (const off of [-0.9, -0.5, 0, 0.3, 0.6, 0.9]) {
+      const named = /Huskarl #\d/.exec(h.point("Ember lost", 5003, off))![0];
+      for (let twice = 0; twice < 2; twice++) expect([off, h.click("Ember lost", 5003, off)]).toEqual([off, `Units: ${named}, ${named} of Ember`]);
+    }
+    expect([h.point("Ember lost", 5003, 0.0).includes("#5"), h.point("Ember lost", 5006, 0.4).includes("#8")]).toEqual([true, true]);
+  });
+
+  test("an order of a person or a script has no turn, so it opens in Orders. So does one from a turn that was cut off", async () => {
+    const stop = (tick: number, side: number, more: object = {}) => ({ tick, e: "command", side, cmd: { c: "order", units: [side + 1], order: { t: "attack", target: 99 } }, refused: "no such target", ...more });
+    const h = hand(await open([PERSON, MODELS[1]!], ...UNITS, report(1, 1, 10), stop(200, 0), report(1, 2, 300), stop(320, 1, { from: { turn: 2, order: 0 } }), end(400)));
+    for (const from of ["Turns", "Orders", "Units"] as const) {
+      h.to(from); h.point("Fjord refused", 200); expect(h.click("Fjord refused", 200)).toBe("Orders: 0:20 Attack #99 of side 0");
+      h.to(from); h.point("Ember refused", 320); expect(h.click("Ember refused", 320)).toBe("Orders: 0:32 Attack #99 of side 1");
+    }
+  });
+
+  test("a filter that hides it is taken off, and one that does not stays", async () => {
+    const v = await open(MODELS, ...UNITS, ...TALK, ...FALL, end(950)), h = hand(v);
+    for (const [tab, view] of [["Turns", v["turns"]], ["Orders", v["orders"]]] as const) {
+      const { sidePick: pick, count: n } = view as unknown as { sidePick: El; count: El }, count = () => n.textContent;
+      h.to(tab); pick.value = "1"; pick.onchange!(); const few = count();
+      h.point("Ember refused", 140); expect(h.click("Ember refused", 140)).toContain("build gate at home"); expect([pick.value, count()]).toEqual(["1", few]);
+      h.point("Fjord refused", 142); expect(h.click("Fjord refused", 142)).toContain("build wall at home"); expect(pick.value).toBe(""); expect(count()).not.toBe(few);
+    }
+  });
+
+  test("where there is no mark it goes to the moment, in the view that is open", async () => {
+    const h = hand(await open(MODELS, ...UNITS, ...TALK, ...FALL, end(950)));
+    expect(h.point("Fjord lost", 60)).toBe("0:06");
+    expect(h.click("Fjord lost", 60)).toBe("Turns: Turn 1 of Sonnet 5.6, order none");
+    h.to("Orders"); h.point("Fjord lost", 120); expect(h.click("Fjord lost", 120)).toBe("Orders: 0:14 build gate at home of side 1");
+    h.to("Units"); h.point("Fjord lost", 500); expect(h.click("Fjord lost", 500)).toBe("Units: Huskarl #5, Huskarl #5 of Ember");
+  });
+});
+
+describe("what the graphs of a recorded match say when one does not point at them", () => {
+  const economy = (tick: number, killed: number) => ({ tick, e: "economy", sides: [0, 1].map((i) => ({ energyIn: 30, stats: { ...none, metalKilled: i ? killed : 0 } })) });
+  const numbers = (v: MatchView) => { const rows = v["graphs"]["rows"]; for (const r of rows) (r.cv as unknown as El).clientWidth = 274; v["graphs"].draw(); return [v["graphs"]["when"].textContent, rows[3]!.now.map((b) => b.textContent)]; };
+  test("those of the end, where there is one", async () => { expect(numbers(await open([PERSON, PERSON], economy(20, 140), economy(30, 140), end(35, [none, { ...none, metalKilled: 2640 }])))).toEqual(["at the end", ["0", "2640"]]); });
+  test("the last there are, with their time, in a recording that has no end", async () => { expect(numbers(await open([PERSON, PERSON], economy(20, 140), economy(30, 140)))).toEqual(["at 0:02", ["0", "140"]]); });
+});
