@@ -771,10 +771,10 @@ export class Sim {
 
   // ------------------------------------------------------------------ weapons
 
-  private acquire(u: Unit, r: number, buildings = false): number {
+  private acquire(u: Unit, r: number, buildings = false, below = false): number {
     let best = 0, score = Infinity;
     this.near(u.x, u.z, r + 45, (v) => {
-      if (v.owner === u.owner || !canHit(u, v) || (buildings && v.def.cls !== "building")) return;
+      if (v.owner === u.owner || !canHit(u, v) || (buildings && v.def.cls !== "building") || (below && !this.below(u, v))) return;
       const g = gap(u, v);
       if (g > r || (u.def.weapon!.minRange && g < u.def.weapon!.minRange)) return;
       if (!this.detects(u.owner, v)) return;
@@ -794,9 +794,14 @@ export class Sim {
     if (v && !forced) {
       if (gap(u, v) > keep || !this.detects(u.owner, v) || !canHit(u, v)) { v = undefined; u.target = 0; }
     } else if (!v) u.target = 0;
+    // what does less to units goes for a building in reach first, also with a unit in range
+    const wrecker = w.toUnits !== undefined && w.toUnits < w.damage;
+    if (wrecker && w.kind === "bomb" && !forced && (!roams || o?.t === "guard")) {
+      // on the way somewhere, or on guard, it flies to no target: only what a bomb would hit now counts
+      u.target = this.acquire(u, w.range, true, true) || this.acquire(u, w.range, false, true);
+      return this.stepBomber(u, this.get(u.target));
+    }
     if (!forced && (this.tick + u.id) % 4 === 0) {
-      // what does less to units goes for a building in reach first, also with a unit in range
-      const wrecker = w.toUnits !== undefined && w.toUnits < w.damage;
       if (wrecker && v?.def.cls !== "building") { const b = this.acquire(u, keep, true); if (b) { u.target = b; v = this.get(b); } }
       // something already in range beats something further out
       const inRange = v && gap(u, v) <= w.range && !(w.minRange && gap(u, v) < w.minRange);
@@ -818,9 +823,11 @@ export class Sim {
     this.fire(u, v);
   }
 
+  /** Whether a bomb dropped now would hit it. */
+  private below(u: Unit, v: Unit): boolean { return dist(v.x - u.x, v.z - u.z) <= u.def.weapon!.range + v.def.radius * 0.5; }
   private stepBomber(u: Unit, v: Unit | undefined): void {
     u.turret = u.heading;
-    if (!v || u.reload > 0 || dist(v.x - u.x, v.z - u.z) > u.def.weapon!.range + v.def.radius * 0.5) return;
+    if (!v || u.reload > 0 || !this.below(u, v)) return;
     u.reload = u.def.weapon!.reload;
     u.pass = 1.9;
     this.fire(u, v);
