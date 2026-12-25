@@ -1,41 +1,39 @@
 import { Folder, RECORDINGS } from "../src/record/folder.ts";
+import type { Answer } from "../src/record/sender.ts";
 
 /** Bytes of one match, before they are gzipped. A match that needs more is kept up to there. */
 export const MOST = 50 << 20;
-/** Matches being written at once. The one that has been quiet for longest makes room. */
+/** Matches remembered at once. The one that has been quiet for longest makes room, and is found on the disk if it goes on. */
 const OPEN = 20;
-const no = (status: number, error: string) => Response.json({ error }, { status });
 
 /** Takes in recordings, piece by piece. */
 export class Recordings {
   private open = new Map<string, Folder>();
   constructor(private under = RECORDINGS, private most = MOST) {}
 
-  /** A new match: `{ seed, players }`, both only for the name of its folder. */
-  begin(b: { seed?: unknown; players?: unknown }): Response {
-    const { seed, players } = b;
-    if (!Number.isSafeInteger(seed) || !Array.isArray(players) || players.length !== 2 || !players.every((p) => typeof p === "string" && p.length <= 100)) return no(400, "bad request");
-    const id = crypto.randomUUID();
-    this.open.set(id, new Folder(seed as number, players, this.under));
-    if (this.open.size > OPEN) this.open.delete(this.open.keys().next().value!);
-    return Response.json({ id });
-  }
-
   /**
    * More of a match: first `length` bytes of its log and then its drawing. `log` and `drawing` say where in the whole
-   * they belong, so a piece that comes twice, because its answer was lost, is written once.
+   * they belong, so a piece that comes twice, because its answer was lost, is written once. `key` is made by the page
+   * and says which match it is. It is only ever compared, and `seed` and `player` are only for the name of a new folder.
    */
   add(q: URLSearchParams, body: Uint8Array): Response {
-    const id = q.get("id") ?? "", f = this.open.get(id), num = (k: string) => Number(q.get(k) || NaN), at = [num("log"), num("drawing")], length = num("length");
-    if (!f) return no(410, "gone");
-    if (![...at, length].every((n) => Number.isSafeInteger(n) && n >= 0) || length > body.length) return no(400, "bad request");
-    const parts = [body.subarray(0, length), body.subarray(length)] as const;
-    if (at.some((n, i) => n > f.size[i]!)) return no(409, "a piece is missing before this one");
-    const fresh = parts.map((p, i) => p.subarray(f.size[i]! - at[i]!));
-    this.open.delete(id); this.open.set(id, f); // the last one heard from stands last
-    const full = f.size[0] + f.size[1] + fresh[0]!.length + fresh[1]!.length > this.most;
-    if (!full) fresh.forEach((p, i) => f.add(i as 0 | 1, p));
-    if (full || q.get("last")) { this.open.delete(id); f.finish(); }
-    return full ? no(413, "this match is too long to keep") : Response.json({ ok: true });
+    const key = q.get("key") ?? "", players = q.getAll("player"), num = (k: string) => Number(q.get(k) || NaN), seed = num("seed"), at = [num("log"), num("drawing")], length = num("length");
+    if (!/^[0-9a-f]{32}$/.test(key) || players.length !== 2 || players.some((p) => p.length > 100) || !Number.isSafeInteger(seed)
+      || ![...at, length].every((n) => Number.isSafeInteger(n) && n >= 0) || length > body.length) return Response.json({ error: "bad request" }, { status: 400 });
+    const answer = (status: number, { size: [a, b], done }: Pick<Folder, "size" | "done">) => Response.json({ has: [a, b], done } satisfies Answer, { status });
+    const f = this.open.get(key) ?? Folder.find(key, this.under) ?? (at.some(Boolean) ? null : Folder.make(seed, players, this.under, new Date(), key));
+    // remembered again below: after a failure only the disk knows what was written, and the last one heard from stands last
+    this.open.delete(key);
+    if (!f) return answer(409, { size: [0, 0], done: false });
+    if (f.done) return answer(200, f);
+    const ahead = at.some((n, i) => n > f.size[i]!), fresh = [body.subarray(0, length), body.subarray(length)].map((p, i) => p.subarray(f.size[i]! - at[i]!));
+    const full = !ahead && f.size[0] + f.size[1] + fresh[0]!.length + fresh[1]!.length > this.most;
+    if (!ahead) {
+      if (!full) fresh.forEach((p, i) => f.add(i as 0 | 1, p));
+      if (full || q.get("last")) { f.finish(); return answer(full ? 413 : 200, f); }
+    }
+    this.open.set(key, f);
+    if (this.open.size > OPEN) this.open.delete(this.open.keys().next().value!);
+    return answer(ahead ? 409 : 200, f);
   }
 }

@@ -61,8 +61,7 @@ const server = Bun.serve({
       try { return Response.json(await e.s.turn(b.report)); } finally { e.busy = false; e.used = Date.now(); }
     }),
     "/api/llm/close": post((b) => { drop(b.id); return Response.json({ ok: true }); }),
-    "/api/recording/open": post((b) => recordings.begin(b)),
-    "/api/recording/add": post((b: Uint8Array, req) => recordings.add(new URL(req.url).searchParams, b), async (req) => new Uint8Array(await req.arrayBuffer())),
+    "/api/recording": post((b: Uint8Array, req) => recordings.add(new URL(req.url).searchParams, b), async (req) => new Uint8Array(await req.arrayBuffer())),
   },
   fetch: () => new Response("not found", { status: 404 }),
 });
