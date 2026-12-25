@@ -6,7 +6,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { apiProvider, cliProvider, type Session } from "../server/providers.ts";
 import { LlmDriver } from "../src/llm/driver.ts";
-import { ReplySchema, parseReply, type TurnInfo } from "../src/llm/schema.ts";
+import { ReplySchema, parseReply, type TurnInfo, type Unread } from "../src/llm/schema.ts";
 import { readLog, type Line } from "../src/record/log.ts";
 import { Recorder } from "../src/record/recorder.ts";
 import { Sim } from "../src/sim/sim.ts";
@@ -74,7 +74,7 @@ describe("a model's side of the log", () => {
     const [first] = kind(lines, "orders");
     expect(first!.orders.map((o) => o.got)).toEqual(["unreadable", ...Array(24).fill("taken"), ...Array(5).fill("too many")]);
     expect(first!.orders[0]!.order).toEqual({ do: "dance", who: "#1" });
-    expect(kind(lines, "command").filter((l) => l.from!.turn === 1).map((l) => l.from!.order)).toEqual(Array.from({ length: 24 }, (_, i) => i));
+    expect(kind(lines, "command").filter((l) => l.from!.turn === 1).map((l) => l.from!.order)).toEqual(Array.from({ length: 24 }, (_, i) => i + 1)); // the first is the one it could not read
   }, 30_000);
 
   test("each new conversation, with the reason", async () => {
@@ -139,10 +139,16 @@ describe("a model's side of the log", () => {
 });
 
 test("unreadable orders keep their place", () => {
-  const unread: Parameters<typeof parseReply>[1] = [];
+  const unread: Unread[] = [];
   expect(parseReply('{"plan":"","orders":[null,{"do":"stop"},{"do":"dance"}]}', unread).orders).toEqual([{ do: "stop" }]);
   expect(unread.map((u) => [u.at, u.order])).toEqual([[0, null], [2, { do: "dance" }]]);
   expect(unread[1]!.why).toContain("do: ");
+});
+
+test("orders that are not a list are one unreadable order, and no orders at all are none", () => {
+  const read = (orders: unknown) => { const unread: Unread[] = []; return [parseReply(JSON.stringify({ plan: "p", orders }), unread), unread]; }, none = { plan: "p", orders: [] };
+  for (const orders of [{ do: "stop" }, "stop all", false]) expect(read(orders)).toEqual([none, [{ at: 0, order: orders, why: "orders is not a list" }]]);
+  for (const orders of [undefined, null, []]) expect(read(orders)).toEqual([none, []]);
 });
 
 test("with an API key: the text of an answer that cannot be read, and the same words to the model as from the SDK", async () => {

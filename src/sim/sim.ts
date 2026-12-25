@@ -290,9 +290,9 @@ export class Sim {
 
   // ----------------------------------------------------------------- commands
 
-  /** The only way anyone (human, script, LLM) changes the game. Returns an error text or null. `from` is only for `watch`. */
-  issue(player: number, cmd: Command, from?: From): string | null {
-    const took: number[] = [], answer = this.obey(player, cmd, took);
+  /** The only way anyone (human, script, LLM) changes the game. Returns an error text or null. `from` is only for `watch`, and `took` gets the units that have the order now. */
+  issue(player: number, cmd: Command, from?: From, took: number[] = []): string | null {
+    const answer = this.obey(player, cmd, took);
     this.watch?.({ e: "command", player, cmd, answer, took: !answer && "units" in cmd && took.length < new Set(cmd.units).size ? took : null, from });
     return answer;
   }

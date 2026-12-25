@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { check, play } from "../scripts/check-recording.ts";
 import { LlmCommander } from "../src/llm/commander.ts";
+import { parseReply, type Unread } from "../src/llm/schema.ts";
 import { readDrawing } from "../src/record/drawing.ts";
 import { readLog, type Line } from "../src/record/log.ts";
 import { pack, unpack } from "../src/record/pack.ts";
@@ -192,6 +193,7 @@ test("the list of shots may be emptied at any time, and each is written once", (
 
 test("what became of each order of a model, in its place", () => {
   const d = duel(), { s, rec } = d, b = s.commander(0)!, f = put(d, "land_factory", 0, 1024, 1024), c = new LlmCommander(s, 0), c2 = `#${b.id}`;
+  const unread: Unread[] = [{ at: 1, order: { do: "dance" }, why: "no such order" }];
   c.report();
   c.execute({ plan: "", orders: [
     { do: "stop", who: c2 },
@@ -200,15 +202,133 @@ test("what became of each order of a model, in its place", () => {
     { do: "squad", who: "army", what: "alpha" },
     { do: "produce", who: `#${f.id},#998`, what: "tank" },
     ...Array.from({ length: 21 }, () => ({ do: "stop" as const, who: c2 })),
-  ] });
-  rec.orders(0, c.turn, c.outcomes, [{ at: 1, order: { do: "dance" }, why: "no such order" }]);
+  ] }, unread);
+  rec.orders(0, c.turn, c.outcomes, unread);
   const [{ turn, orders }] = kind(read(rec), "orders") as [Extract<Line, { e: "orders" }>];
   expect(turn).toBe(1);
   expect(orders.slice(0, 6).map((o) => [o.got, o.why])).toEqual([
-    ["taken", undefined], ["unreadable", "no such order"], ["part", "nobody goes by #999"], ["part", "not your factory"],
+    ["taken", undefined], ["unreadable", "no such order"], ["part", "nobody goes by #999"], ["part", `not taken by ${c2}: not your factory`],
     ["refused", `nobody matches "army"`], ["part", `taken by #${f.id}, refused by #998: not your factory`],
   ]);
   expect(orders.slice(6).map((o) => o.got)).toEqual([...Array(19).fill("taken"), "too many", "too many"]);
   expect(kind(read(rec), "command").every((l) => l.from?.turn === 1)).toBe(true);
-  expect(kind(read(rec), "command").slice(0, 4).map((l) => l.from!.order)).toEqual([0, 1, 2, 2]);
+  expect(kind(read(rec), "command").slice(0, 4).map((l) => l.from!.order)).toEqual([0, 2, 3, 3]);
+});
+
+/** A match with one of each, and a way to give a model's answer to it. Gives the verdict on each order, as it is in the log. */
+function answers() {
+  const d = duel(), { s, rec } = d, b = s.commander(0)!, at = (def: DefId, x: number, owner = 0) => put(d, def, owner, b.x + x, b.z + 60), c = new LlmCommander(s, 0), n = (u: Unit) => `#${u.id}`;
+  const say = (orders: unknown) => {
+    const unread: Unread[] = [], r = parseReply(JSON.stringify({ plan: "", orders }), unread);
+    c.report(); c.execute(r, unread); rec.orders(0, c.turn, c.outcomes, unread);
+    const lines = read(rec), last = kind(lines, "orders").at(-1)!;
+    return { fates: last.orders, got: last.orders.map((o) => ("why" in o ? [o.got, o.why] : [o.got])), commands: kind(lines, "command").filter((l) => l.from!.turn === c.turn) };
+  };
+  return { ...d, c, b, n, say, one: (o: object) => say([o]).got[0], e: at("engineer", 20), e2: at("engineer", 40), t: at("tank", 60), t2: at("tank", 80), scout: at("scout", 100), foe: at("tank", 120, 1) };
+}
+const full = (u: Unit) => { u.orders = Array.from({ length: MAX_ORDERS }, () => ({ t: "move" as const, x: 1, z: 1 })); };
+
+test("a command says which order in the answer it came from, whatever else is in there", () => {
+  const { n, say, b, t, t2 } = answers(), who = n(b);
+  for (const orders of [
+    [{ do: "dance" }, { do: "stop", who }, { do: "move", who, where: "home" }],
+    [{ do: "stop", who }, null, "stop", { do: "squad", who: "reserve", what: "alpha" }, { do: "stop" }, 7, { do: "attack", who: `${n(t)},${n(t2)}`, where: "M7" }, { do: "dance" }, { do: "move", who: "alpha", where: "home" }, { do: "dance" }],
+    Array.from({ length: 60 }, (_, i) => (i % 3 ? { do: i % 2 ? "stop" : "move", who, where: "M7" } : { do: "dance", count: i })),
+  ]) {
+    const { fates, commands } = say(orders);
+    expect(fates.map((f) => f.order)).toEqual(orders);
+    expect(commands.length).toBeGreaterThan(1);
+    for (const { cmd, from } of commands) expect((fates[from!.order]!.order as { do: string }).do).toBe(cmd.c === "stop" ? "stop" : cmd.c === "order" && cmd.order.t === "attackMove" ? "attack" : "move");
+    expect(new Set(commands.map((l) => l.from!.order)).size).toBe(fates.filter((f) => f.got === "taken" && (f.order as { do: string }).do !== "squad").length);
+  }
+});
+
+describe("taken, in part, or refused", () => {
+  test("whom the commander itself leaves out", () => {
+    const { n, one, e, t, t2, scout, b, foe, s } = answers(), both = `${n(e)},${n(t)}`;
+    s.wrecks.set(9999, { id: 9999, def: t.def, x: b.x, z: b.z, heading: 0, metal: 50, full: 50 } as never);
+    expect(one({ do: "build", who: both, what: "solar", where: "home" })).toEqual(["part", `not taken by ${n(t)}: not a builder`]);
+    expect(one({ do: "assist", who: both, what: n(b) })).toEqual(["part", `not taken by ${n(t)}: not a builder`]);
+    expect(one({ do: "reclaim", who: both, where: "home" })).toEqual(["part", `not taken by ${n(t)}: not a builder`]);
+    expect(one({ do: "squad", who: both, what: "alpha" })).toEqual(["part", `not taken by ${n(e)}: not a fighting unit`]);
+    expect(one({ do: "squad", who: `${n(t)},${n(scout)}`, what: "alpha", type: "tank" })).toEqual(["part", `not taken by ${n(scout)}: not a tank`]);
+    expect(one({ do: "squad", who: `${n(t)},${n(t2)}`, what: "alpha", count: 1 })).toEqual(["part", `not taken by ${n(t2)}: beyond the 1 asked for`]);
+    expect(one({ do: "overcharge", who: `${n(b)},${n(t)}`, what: n(foe) })).toEqual(["part", `not taken by ${n(t)}: not the commander`]);
+    expect(one({ do: "focus", who: both, what: n(foe) })).toEqual(["part", `not taken by ${n(e)}: cannot do that`]);
+    for (const o of [{ do: "build", who: n(e), what: "solar", where: "home" }, { do: "assist", who: "builders", what: n(b) }, { do: "squad", who: "alpha", what: "beta" }, { do: "squad", what: "alpha", type: "tank", count: 1 }, { do: "overcharge", what: n(foe) }, { do: "overcharge", who: "commander", what: n(foe) }, { do: "focus", who: "army", what: n(foe) }, { do: "stop", who: `${n(e)} and ${n(t)}` }]) expect([o, one(o)]).toEqual([o, ["taken"]]);
+  });
+
+  test("a squad of a type that is not there, or of more than there are", () => {
+    const { one } = answers();
+    expect(one({ do: "squad", who: "reserve", what: "alpha", type: "tanke" })).toEqual(["part", 'no unit called "tanke", so all types were taken']);
+    expect(one({ do: "squad", who: "alpha", what: "beta", type: "tank", count: 5 })).toEqual(["part", "only 2 of 5"]);
+    expect(one({ do: "squad", who: "beta", what: "alpha", type: "bomber" })).toEqual(["refused", 'nobody matches "beta"']);
+  });
+
+  test("an order that nobody took, and a unit that took only some of the commands", () => {
+    const { n, one, e, e2, t, t2, foe, say } = answers(), move = { do: "move", where: "M7", queue: true }, room = "has no room for more orders";
+    expect(one({ do: "assist", who: n(e), what: n(e) })).toEqual(["refused", `not taken by ${n(e)}: cannot do that to itself`]);
+    expect(one({ do: "assist", who: `${n(e)},${n(e2)}`, what: n(e) })).toEqual(["part", `not taken by ${n(e)}: cannot do that to itself`]);
+    full(t); full(e);
+    expect(one({ ...move, who: n(t) })).toEqual(["refused", `not taken by ${n(t)}: ${room}`]);
+    expect(one({ ...move, who: `${n(t)},${n(t2)}` })).toEqual(["part", `not taken by ${n(t)}: ${room}`]);
+    const build = { do: "build", who: n(e), what: "solar", where: "home", count: 3 };
+    expect(one({ ...build, queue: true })).toEqual(["refused", `not taken by ${n(e)}: ${room}`]);
+    e.orders.pop();
+    expect(one({ ...build, queue: true })).toEqual(["part", `only 1 of 3; not taken by ${n(e)}: ${room}`]);
+    // the tank has an order from this answer already, so the two get a command each: one is refused, the other is not
+    const { got, commands } = say([{ do: "move", who: n(t), where: "M7" }, { do: "focus", who: `${n(t)},${n(e2)}`, what: n(foe) }]);
+    expect(commands.length).toBe(3);
+    expect(got).toEqual([["taken"], ["part", `not taken by ${n(e2)}: those units cannot attack`]]);
+  });
+
+  test("builders who have the metal spot on order already, and fewer buildings than were asked for", () => {
+    const { n, one, e, e2, s, b } = answers(), spot = s.map.spots.filter((m) => s.spotOwner(m.id) === undefined).sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))[0]!, mex = { do: "build", what: "mex", where: spot.id, queue: true };
+    expect(one({ ...mex, who: n(e) })).toEqual(["taken"]);
+    expect(one({ ...mex, who: `${n(e)},${n(e2)}` })).toEqual(["part", `not taken by ${n(e)}: has ${spot.id} on order already`]);
+    expect(one({ ...mex, who: n(e) })).toEqual(["refused", `${spot.id} is already on order`]);
+    expect(one({ do: "build", who: n(e), what: "solar", where: "home", count: 8 })).toEqual(["part", "only 6 of 8"]);
+    expect(one({ do: "build", who: n(e), what: "solar", where: "home", count: 6 })).toEqual(["taken"]);
+  });
+
+  test("factories", () => {
+    const d = answers(), { n, one, b, t } = d, f = put(d, "land_factory", 0, 1000, 1024), f2 = put(d, "land_factory", 0, 1100, 1024), two = `${n(f)},${n(f2)}`, make = { do: "produce", what: "tank" };
+    expect(one({ do: "repeat", who: `${n(f)},${n(b)},${n(f2)}`, what: "on" })).toEqual(["part", `not taken by ${n(b)}: not your factory; not taken by ${n(f2)}: not tried after that`]);
+    expect(one({ do: "rally", who: `${n(f)},${n(t)}`, where: "home" })).toEqual(["part", `not taken by ${n(t)}: not your factory`]);
+    expect(one({ do: "rally", who: "all", where: "home" })).toEqual(["taken"]);
+    expect(one({ do: "stop", who: `${n(t)},${n(f)}` })).toEqual(["part", `not taken by ${n(f)}: cannot do that`]);
+    for (const who of [undefined, n(f), two, `land_factory ${n(f)}`, "land factory"]) expect([who, one({ ...make, who })]).toEqual([who, ["taken"]]);
+    expect(one({ ...make, who: "all" })).toEqual(["part", `not taken by ${n(f2)}: only 1 picked`]);
+    expect(one({ ...make, who: "alpha" })).toEqual(["part", "nobody goes by alpha"]);
+    expect(one({ ...make, who: "air_factory" })).toEqual(["part", "nobody goes by air_factory"]);
+    expect(one({ ...make, who: `${n(f)},alpha` })).toEqual(["part", "nobody goes by alpha"]);
+    expect(one({ ...make, who: n(f), count: 60 })).toEqual(["part", `${n(f)} only 50 of 60`]);
+    f.queue = [{ def: "tank", n: 95 }];
+    expect(one({ ...make, who: two, count: 10 })).toEqual(["part", `${n(f)} only 4 of 10`]);
+    expect(one({ ...make, who: n(f) })).toEqual(["refused", `not taken by ${n(f)}: has no room for more tank`]);
+    f.queue = []; f2.queue = [{ def: "tank", n: 2 }];
+    expect(one({ do: "cancel", what: "tank", who: n(f) })).toEqual(["refused", `not taken by ${n(f)}: has no tank on order`]);
+    expect(one({ do: "cancel", what: "tank", who: two })).toEqual(["part", `not taken by ${n(f)}: has no tank on order`]);
+    expect(one({ do: "cancel", what: "tank", who: n(f2), count: 5 })).toEqual(["part", `${n(f2)} only 1 of 5`]);
+    const up = { do: "produce", what: "land_factory_2" };
+    expect(one({ ...up, who: "all" })).toEqual(["part", `not taken by ${n(f)}: only 1 picked`]);
+    expect(one({ ...up, who: "all", count: 60 })).toEqual(["part", `taken by only 1 of 50: ${n(f)}; not taken by ${n(f2)}: has land_factory_2 on order already`]);
+    expect(one({ ...up, do: "cancel", who: "factories", count: 2 })).toEqual(["taken"]);
+    expect(one({ do: "produce", what: "land_factory_2", who: n(f), count: 3 })).toEqual(["taken"]);
+    expect(one({ do: "produce", what: "land_factory_2", who: two })).toEqual(["part", `taken by ${n(f2)}, refused by ${n(f)}: land_factory_2 is already on order there`]);
+  });
+
+  test("all extractors, when one has the upgrade on order", () => {
+    const d = answers(), { n, one } = d, [a, m] = d.s.map.spots.slice(0, 2).map((p) => put(d, "mex", 0, p.x, p.z)) as [Unit, Unit], up = { do: "produce", what: "mex_2" };
+    expect(one({ ...up, who: n(a) })).toEqual(["taken"]);
+    expect(one({ ...up, who: "all" })).toEqual(["part", `not taken by ${n(a)}: has mex_2 on order already`]);
+    expect(one({ ...up, do: "cancel", who: n(m) })).toEqual(["taken"]);
+    expect(one({ ...up, do: "cancel", who: "all" })).toEqual(["taken"]);
+  });
+});
+
+test("orders that are not a list are in the log as they were", () => {
+  const { say } = answers();
+  for (const orders of [{ do: "stop" }, "stop all", 7]) expect(say(orders).fates).toEqual([{ order: orders, got: "unreadable", why: "orders is not a list" }]);
+  for (const none of [undefined, null, []]) expect(say(none).fates).toEqual([]);
 });
