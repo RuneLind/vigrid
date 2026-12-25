@@ -397,6 +397,9 @@ describe("a match without an end", () => {
     await p.open(0, jsonl([HEAD, ...rounds(2)])); expect(p.facts()).toStartWith("No end yet: 0:21 so far · map 3 · 25 Dec"); expect(p.facts()).not.toContain("long");
     const q = await served({}); await q.open(0, jsonl([HEAD, ...rounds(2), END])); expect(q.facts()).toContain(" · 15:00 long · ");
   });
+  test("but with a winner says how far it is recorded, and not that he has won so far", async () => {
+    const p = await served({}); await p.open(0, jsonl([HEAD, ...rounds(2), { tick: 230, e: "over", winner: 0 }])); expect(p.facts()).toMatch(/ won · map 3 · recorded up to 0:23 · 25 Dec/); expect(p.facts()).not.toContain("so far");
+  });
 });
 
 describe("what the models cost", () => {
@@ -410,6 +413,11 @@ describe("what the models cost", () => {
     expect(await cost(HEAD.players, answer(0, 1, 0.25), answer(0, 2, null), answer(1, 2, 0.5))).toBe("Fjord at least $0.25, Ember $0.50, at least $0.75 together");
     expect(await cost(HEAD.players, answer(0, 1, null), answer(1, 1, null))).toBe("Fjord price not known, Ember price not known");
     expect(await cost(HEAD.players, answer(0, 1, 0.25))).toBe("Fjord $0.25, Ember no answers, $0.25 together");
+  });
+  test("a turn that timed out may have cost something, and one that never came to the model did not", async () => {
+    const failed = (side: number, turn: number, more: object) => [{ tick: turn * 10, e: "report", side, turn, text: "r" }, { tick: turn * 10, e: "failed", side, turn, why: "no", ...more }], late = { ms: 90_000 }, ONE = [HEAD.players[0]!, SCRIPT];
+    expect([await cost(ONE, answer(0, 1, 0.25), failed(0, 2, late)), await cost(ONE, failed(0, 1, late)), await cost(HEAD.players, answer(0, 1, 0.25), failed(1, 1, late))]).toEqual(["at least $0.25", "price not known", "Fjord $0.25, Ember price not known, at least $0.25 together"]);
+    expect([await cost(ONE, answer(0, 1, 0.25), failed(0, 2, {})), await cost(ONE, failed(0, 1, {}))]).toEqual(["$0.25", ""]);
   });
   test("one model, as it was, and none", async () => {
     expect(await cost([HEAD.players[0]!, SCRIPT], answer(0, 1, 0.25))).toBe("$0.25"); expect(await cost([SCRIPT, HEAD.players[0]!], answer(1, 1, null))).toBe("price not known");

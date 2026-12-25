@@ -204,6 +204,16 @@ test("what a model was told at the start stands with its tokens and price in the
   const facts = (i: number) => { v["turns"]["draw"](v["turns"]["items"][i]); return texts(v["turns"]["page"], ".facts").at(-1); };
   expect([facts(0), facts(1)]).toEqual(["In the whole match: 1,500 tokens in, 40 out, $0.50", "In the whole match: at least 1,000 tokens in, 20 out, at least $0.25"]);
 });
+describe("the tokens and price of a model with a failed turn", () => {
+  const fail = (more: object) => [report(0, 2, 20), { tick: 30, e: "failed", side: 0, turn: 2, ...more }], GOOD = [report(0, 1, 10), { tick: 11, e: "answer", side: 0, turn: 1, text: "{}", ms: 1, inTokens: 1000, outTokens: 20, costUsd: 0.25 }];
+  const told = async (...lines: { tick: number }[]) => { const v = await open([model(HAIKU), PERSON], ...lines, end(50)); v["turns"]["draw"](v["turns"]["items"][0]); return texts(v["turns"]["page"], ".facts").at(-1)!.replace("In the whole match: ", ""); };
+  test("are not all known when it was asked and gave up waiting: that may have cost something", async () => {
+    for (const late of [{ why: "no answer within 90 s", ms: 90_000 }, { why: "Request timed out.", ms: 90_000, costUsd: null }]) expect([await told(...GOOD, ...fail(late)), await told(...fail(late))]).toEqual(["at least 1,000 tokens in, 20 out, at least $0.25", "tokens not known, price not known"]);
+  });
+  test("are as they were when the turn never came to the model", async () => {
+    for (const away of [fail({ why: "Failed to fetch" }), fail({ why: "gone" }), [{ tick: 30, e: "failed", side: 0, why: "Failed to fetch" }]]) expect([await told(...GOOD, ...away), await told(...away)]).toEqual(["1,000 tokens in, 20 out, $0.25", "no answers"]);
+  });
+});
 
 describe("an upgrade that was lost midway is not called something in a factory", () => {
   const gone = (id: number, type: string, making: string) => [start(id, type, 1), { ...lost(50, id, type, 1, foe), making: { type: making, built: 0.4 } }];
@@ -217,6 +227,14 @@ describe("an upgrade that was lost midway is not called something in a factory",
     const s = (await broken()).s, last = (id: number) => lifeOf(s, id).at(-1)!.text;
     expect([20, 22, 23].map((id) => last(id).replace(/.* in \w+, /, ""))).toEqual(["40% through the upgrade to Deep extractor", "40% through the upgrade to Level 2 land factory", "with Huskarl 40% made"]);
   });
+});
+
+test("what fell with its commander is not called destroyed, neither an upgrade nor a unit in a factory", async () => {
+  const gone = (id: number, type: string, making: string, e = "lost") => [start(id, type, 1), { ...lost(50, id, type, 1, foe), e, making: { type: making, built: 0.4 } }];
+  const v = await open([PERSON, PERSON], ...UNITS, ...gone(20, "mex", "mex_2"), ...gone(21, "mex", "mex_2", "fell"), ...gone(22, "land_factory", "tank"), ...gone(23, "land_factory", "tank", "fell"), ...gone(24, "land_factory", "land_factory_2", "fell"), ...gone(25, "air_factory", "fighter", "fell"), end(100));
+  const table = v["units"]["table"](1) as unknown as El, row = (type: string) => table.querySelectorAll("tr").find((r) => r.dataset.type === `1 ${type}`)!, to = (type: string) => texts(row(type), ".to")[0], gones = (type: string) => row(type).children.slice(3, 5).map((c) => c.textContent.split(" ")[0]);
+  expect(["mex_2", "tank", "land_factory_2", "fighter"].map(to)).toEqual(["1 destroyed and 1 fell during the upgrade to this", "1 half made in a factory that was destroyed, 1 in one that fell", "1 fell during the upgrade to this", "1 half made in a factory that fell"]);
+  expect(["mex", "land_factory", "air_factory"].map(gones)).toEqual([["1", "1"], ["1", "2"], ["", "1"]]); // as many as the words say
 });
 
 describe("what was said to a model after its last report", () => {
@@ -233,7 +251,7 @@ describe("what was said to a model after its last report", () => {
   });
   test("in a match without an end it may still get it, and then it stands with the report that brought it", async () => {
     const v = await models(...LINES);
-    expect(pages(v)["0 2"]).toEqual(["Said to it at 0:42. It had not got it yet when the recording stopped: “too late”"]);
+    expect(pages(v)["0 2"]).toEqual(["Said to it at 0:42. It had not got it yet, as far as the recording goes: “too late”"]);
     v.renew((await models(...LINES, report(0, 3, 450))).s);
     expect(pages(v)).toEqual({ "0 1": ["Said to it at 0:00: “hello”"], "0 3": ["Said to it at 0:42: “too late”"] });
   });
@@ -283,7 +301,7 @@ describe("the economy", () => {
   });
 });
 
-describe("in a match without an end, what was so when the recording stopped", () => {
+describe("in a match without an end, what was so as far as the recording goes: it may be paused, cut off or still being played", () => {
   const site = { ...start(9, "solar", 0), tick: 20, built: 0 }, note = { tick: 220, e: "economy", sides: [0, 1].map(() => ({ metal: 1, energy: 9, metalRoom: 9, energyRoom: 9, metalIn: 1, energyIn: 1, metalWanted: 0, energyWanted: 0, eff: 1, fromWrecks: 0, stats: { ...none, metalMade: 50 } })) };
   const see = async (...last: object[]) => {
     const v = await open([model(HAIKU), PERSON], start(1, "commander", 0), start(2, "commander", 1), site, { tick: 30, e: "finished", id: 3, type: "tank", side: 0, x: 1, z: 1 } as { tick: number }, report(0, 1, 50), note, ...(last as { tick: number }[]));
@@ -293,8 +311,8 @@ describe("in a match without an end, what was so when the recording stopped", ()
   };
   test("of units and sites, in the list and in the story, of the economy, the totals and the tokens", async () => {
     expect(await see()).toEqual({
-      units: [["still standing at 0:22", ["Still standing at 0:22, when the recording stopped."]], ["still standing at 0:22", ["Still standing at 0:22, when the recording stopped."]], ["not finished at 0:22", ["Not finished at 0:22, when the recording stopped."]]],
-      sums: ["Never short of metal or energy up to 0:22.", "50 metal gathered up to 0:22."], told: "Up to 0:22: no answers", totals: "Counted up to 0:22, when the recording stopped. The small numbers are metal, as much of it as was built.",
+      units: [["still standing at 0:22", ["Still standing at 0:22, as far as the recording goes."]], ["still standing at 0:22", ["Still standing at 0:22, as far as the recording goes."]], ["not finished at 0:22", ["Not finished at 0:22, as far as the recording goes."]]],
+      sums: ["Never short of metal or energy up to 0:22.", "50 metal gathered up to 0:22."], told: "Up to 0:22: no answers", totals: "Counted up to 0:22, as far as the recording goes. The small numbers are metal, as much of it as was built.",
     });
   });
   test("and in one with an end, the end", async () => {
@@ -319,6 +337,6 @@ describe("a turn whose answer was not used", () => {
   test("is not mixed up with a failed turn, one without a report, one still thinking and one cut off before its orders", async () => {
     const failed = { tick: 60, e: "failed", side: 0, turn: 1, why: "too slow", text: FOCUS };
     expect((await see(failed, end(80))).says).toEqual(["Nothing was ordered."]); expect((await see({ tick: 70, e: "failed", side: 0, why: "no conversation" }, end(80))).says).toEqual(["Nothing was ordered."]); expect((await see()).says).toEqual(["Nothing was ordered."]);
-    const cut = await see(said(FOCUS)); expect([cut.says, cut.rows]).toEqual([["The recording stops before they were carried out."], []]);
+    const cut = await see(said(FOCUS)); expect([cut.says, cut.rows]).toEqual([["They had not been carried out yet, as far as the recording goes."], []]);
   });
 });

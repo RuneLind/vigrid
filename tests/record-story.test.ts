@@ -72,7 +72,7 @@ describe("the totals of the units are those of the last screen", () => {
     step(3); rec.end("over");
     const s = read(rec), [mineSum, theirs] = s.tallies.map((t) => t.sum) as [Story["tallies"][0]["sum"], Story["tallies"][0]["sum"]];
     agrees(s);
-    expect(theirs).toMatchObject({ finished: 1, lost: 3, sites: 1, fell: 1, inFactory: 1, destroyed: 0 });
+    expect(theirs).toMatchObject({ finished: 1, lost: 3, sites: 1, fell: 1, inFactory: { lost: 1, fell: 0 }, destroyed: 0 });
     expect(mineSum).toMatchObject({ lost: 1, destroyed: 2, metal: { destroyed: DEFS.commander.metal + DEFS.solar.metal * 0.5 } });
     expect(s.winner).toBe(0);
     expect([...s.tallies[0]!.types.get("tank")!.to.values()]).toEqual([{ type: "commander", blast: true, n: 1 }]);

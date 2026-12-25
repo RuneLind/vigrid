@@ -161,7 +161,7 @@ export class Matches {
       if (on) { on.renew(s); from = { ...from!, playing: true }; } // it was only paused
       const view = on ?? new MatchView(s), names = s.sides.map((p) => p.called);
       this.title.replaceChildren(...names.flatMap((p, i) => { const e = el("span", { textContent: `${HOUSE[i]}: ${p}` }); e.style.setProperty("--c", `var(--${i ? "b" : "a"})`); return i ? [" against ", e] : [e]; }));
-      const how = ending(s, names, from?.playing), far = `${at(s.length)} ${s.how ? "long" : "so far"}`;
+      const how = ending(s, names, from?.playing), far = s.how ? `${at(s.length)} long` : s.winner === undefined ? `${at(s.length)} so far` : `recorded up to ${at(s.length)}`;
       this.facts.textContent = [how, `map ${s.info.seed}`, ...(how.endsWith(far) ? [] : [far]), when(s.info.started), `version ${s.info.version}`, ...bill(s)].join(" · ");
       this.warn.textContent = [note, s.how ? (s.whole ? "" : "What came after the end of the match cannot be read.") : from?.playing ? `This match was still being played when it was read. Here is all of it up to ${at(s.length)}.` : `This recording has no end. Here is all there is of it, up to ${at(s.length)}.`].filter(Boolean).join(" ");
       this.said.textContent = "";

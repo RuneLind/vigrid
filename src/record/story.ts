@@ -41,16 +41,18 @@ export interface Life {
   started?: number; finished?: number; factory?: number;
   gone?: { tick: number; how: "lost" | "fell"; x: number; z: number; built: number; by?: Thing; blast?: true };
 }
+/** How what it was in went: destroyed, or down with its commander. */
+interface Ends { lost: number; fell: number }
 /** The numbers of one type on one side. Those of metal go with the numbers of the same name. */
 export interface Count {
   finished: number; upgraded: number; lost: number; /** the part of `lost` that was never finished */ sites: number; fell: number;
   /** what these have destroyed of the enemy */ destroyed: number;
   metal: { finished: number; upgraded: number; lost: number; fell: number; destroyed: number };
-  calledOff: number; /** half made in a factory that was destroyed */ inFactory: number; /** upgrades to it that ended when the building was destroyed */ upgrading: number;
+  calledOff: number; /** half made in a factory that went */ inFactory: Ends; /** upgrades to it that ended with the building */ upgrading: Ends;
   /** what they were lost to */ to: Map<string, { type?: DefId; blast: boolean; n: number }>;
 }
 export interface Tally { types: Map<DefId, Count>; sum: Count; /** the last numbers the match itself had */ stats?: Player["stats"] }
-export interface Side extends Contestant { called: string; brief?: string; /** said to it after its last report */ unheard: Turn["heard"]; /** of the answers whose price is known. None: null */ cost: number | null; /** answers without one */ unpriced: number;
+export interface Side extends Contestant { called: string; brief?: string; /** said to it after its last report */ unheard: Turn["heard"]; /** of the answers whose price is known. None: null */ cost: number | null; /** answers without one, and turns that failed after the model was asked */ unpriced: number;
   tokens: { in: number; out: number; /** some answers do not say */ more: boolean } | null;
 }
 /** How long a side was short of one of the two, from when, and the lowest `eff` it had then. Ticks. */
@@ -117,7 +119,7 @@ function ruling(l: Of<"command">, s: Pick<Story, "info" | "units">): Pick<OrderR
   return { got: "refused", why: self === undefined || (cmd.c === "order" && cmd.queue && cmd.units.some(could)) ? "no room for more orders" : "a unit cannot do that to itself", took: [] };
 }
 
-const none = (): Count => ({ finished: 0, upgraded: 0, lost: 0, sites: 0, fell: 0, destroyed: 0, metal: { finished: 0, upgraded: 0, lost: 0, fell: 0, destroyed: 0 }, calledOff: 0, inFactory: 0, upgrading: 0, to: new Map() });
+const none = (): Count => ({ finished: 0, upgraded: 0, lost: 0, sites: 0, fell: 0, destroyed: 0, metal: { finished: 0, upgraded: 0, lost: 0, fell: 0, destroyed: 0 }, calledOff: 0, inFactory: { lost: 0, fell: 0 }, upgrading: { lost: 0, fell: 0 }, to: new Map() });
 
 /** Was it itself becoming what it was making? The log says "making" of an upgrade too. */
 const becoming = (s: Pick<Story, "info">, l: Of<"lost" | "fell">): boolean => !!l.making && s.info.types[l.making.type]?.from === l.type;
@@ -140,7 +142,7 @@ function count(s: Pick<Story, "info" | "units">, lines: Line[], sides: number): 
     case "calledOff": add(l.side, l.type, (c) => c.calledOff++); break;
     case "lost": case "fell": {
       const metal = l.built * (s.units.get(l.id)?.types ?? [l]).reduce((sum, t) => sum + metalOf(s, t.type), 0);
-      if (l.making) add(l.side, l.making.type, (c) => c[becoming(s, l) ? "upgrading" : "inFactory"]++);
+      if (l.making) add(l.side, l.making.type, (c) => c[becoming(s, l) ? "upgrading" : "inFactory"][l.e]++);
       if (l.e === "fell") { add(l.side, l.type, (c) => { c.fell++; c.metal.fell += metal; }); break; }
       const { by, blast = false } = l, key = `${blast} ${by?.type}`;
       add(l.side, l.type, (c) => { c.lost++; c.metal.lost += metal; if (l.built < 1) c.sites++; const to = c.to.get(key); if (to) to.n++; else c.to.set(key, { type: by?.type, blast, n: 1 }); });
@@ -257,7 +259,7 @@ export function tell({ lines, whole }: ReturnType<typeof readLog>): Story {
       if (!t) turns.push((t = { side: l.side, turn: l.turn, tick: l.tick, state: "none", asked: [], heard: [] }));
       const { text, ms, inTokens, outTokens, costUsd } = l, side = sides[l.side];
       Object.assign(t, { state: l.e === "answer" ? "answered" : "failed", back: l.tick, text, ms, inTokens, outTokens, costUsd }, l.e === "failed" && { why: l.why });
-      if (!side || (l.e === "failed" && text === undefined && inTokens == null && costUsd == null)) break; // nothing came back
+      if (!side || (l.e === "failed" && text === undefined && inTokens == null && costUsd == null && ms == null)) break; // it never came to the model. Only what was asked has a time, and may have cost something also when nothing came back
       if (typeof costUsd === "number") side.cost = (side.cost ?? 0) + costUsd; else side.unpriced++;
       const n = (side.tokens ??= { in: 0, out: 0, more: false });
       n.in += inTokens ?? 0; n.out += outTokens ?? 0; n.more ||= inTokens == null || outTokens == null;

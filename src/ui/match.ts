@@ -209,7 +209,7 @@ class TurnsView implements View {
     const p = this.s.sides[t.side]!, i = this.items.indexOf(t), steps = el("span", { className: "steps" }, button("Previous turn", () => this.step(-1), { title: "Previous turn (left arrow)", disabled: i <= 0 }), button("Next turn", () => this.step(1), { title: "Next turn (right arrow)", disabled: i < 0 || i >= this.items.length - 1 }));
     const said = (h: Turn["heard"], but = "") => h.map((m) => el("p", { className: "said", textContent: `Said to it at ${at(m.tick)}${but}: “${m.text}”` })), text = (cls: string, v: string) => el("pre", { className: cls, textContent: v, tabIndex: 0 });
     // what came after its last report stands with that one, or at the start when it had none
-    const last = this.s.turns.findLast((u) => u.side === t.side && u.report !== undefined), unheard = last !== ("start" in t ? undefined : t) ? [] : said(p.unheard, !this.s.how ? ". It had not got it yet when the recording stopped" : last ? ", after its last report, so it never got it" : ", but it never got a report, so it never got it");
+    const last = this.s.turns.findLast((u) => u.side === t.side && u.report !== undefined), unheard = last !== ("start" in t ? undefined : t) ? [] : said(p.unheard, !this.s.how ? ". It had not got it yet, as far as the recording goes" : last ? ", after its last report, so it never got it" : ", but it never got a report, so it never got it");
     if ("start" in t) {
       const n = p.tokens, least = n?.more ? "at least " : "", tokens = !n ? "no answers" : [n.in || n.out ? `${least}${whole(n.in)} tokens in, ${whole(n.out)} out` : "tokens not known", spent(p)].join(", ");
       const gap = GAPS.find(([k]) => k === String(p.gap))?.[1] ?? (p.gap === undefined ? "" : `every ${p.gap} seconds`);
@@ -222,7 +222,7 @@ class TurnsView implements View {
     const raw = t.text === undefined ? [] : told.length ? [el("details", {}, el("summary", { textContent: "The whole answer, word for word" }), text("raw", t.text))] : [text("raw", t.text)];
     const never = t.unused === undefined ? undefined : ordersIn(t.text), head = never?.length ? `Its orders were never given: ${t.unused}` : `What became of its orders${t.done === undefined ? "" : `, at ${at(t.done)}`}`;
     const orders = never?.map((text, n) => el("li", {}, el("span", { className: "nr", textContent: String(n + 1) }), el("span", { className: "text", textContent: text }), el("b", { className: "quiet", textContent: "Not given" }))) ?? t.asked.map((a, n) => this.order(t, a, n, n === place));
-    const none = t.state !== "answered" ? "Nothing was ordered." : t.unused !== undefined && !never ? `If there were orders in it, they were never given: ${t.unused}.` : t.unused === undefined && t.done === undefined ? "The recording stops before they were carried out." : "It gave no orders.";
+    const none = t.state !== "answered" ? "Nothing was ordered." : t.unused !== undefined && !never ? `If there were orders in it, they were never given: ${t.unused}.` : t.unused === undefined && t.done === undefined ? "They had not been carried out yet, as far as the recording goes." : "It gave no orders.";
     this.page.replaceChildren(
       teamed(el("header", {}, el("h3", { textContent: `${name} of ${sideName(this.s, t.side)}` }), steps, el("p", { className: "facts", textContent: facts.join(" · ") }),
         ...(t.fresh ? [el("p", { className: "fresh", textContent: `A new conversation began here: ${t.fresh}. It remembers only what is in the report.` })] : []), ...said(t.heard), ...unheard,
@@ -359,7 +359,7 @@ class UnitsView implements View {
     this.set(`${typeName(this.s, type)} of ${HOUSE[side]}`, this.were(side, type), chosen);
   }
 
-  /** Of one that is not gone: how it was at the end, or where the recording stops, which is not the end of the match. */
+  /** Of one that is not gone: how it was at the end, or as far as the recording goes: the match may go on. */
   private stood({ finished, started, types }: Life): string {
     const { s } = this, site = finished === undefined && started !== undefined && types[0]!.type !== "commander";
     return s.how ? (site ? "never finished" : "stood to the end") : `${site ? "not finished" : "still standing"} at ${at(s.length)}`;
@@ -377,7 +377,7 @@ class UnitsView implements View {
       ...(e.row ? [el("i", { className: kindOf(e.row), textContent: e.row.got === "taken" && !e.row.why ? "" : `${GOT[e.row.got]}${e.row.why ? `: ${e.row.why}` : e.row.took ? (e.row.took.includes(u.id) ? ", also by this one" : ", not by this one") : ""}` }), button(e.row.turn ? `Turn ${e.row.turn.turn}` : "Order", () => this.toOrder(e.row!))] : e.unit !== undefined && s.units.has(e.unit) ? [el("i"), button(`#${e.unit}`, () => onward(() => this.open(e.unit!), () => this.home()))] : []));
     const ol = el("ol", {}, ...events.slice(0, long ? Infinity : FIRST).map(item)), left = long ? [] : events.slice(FIRST), { gone } = u, stood = gone || s.how ? "" : this.stood(u);
     const more = button(`Show ${left.length} more`, () => onward(() => { more.remove(); this.long = true; ol.append(...left.map(item)); }, () => this.story));
-    this.story.replaceChildren(teamed(el("h5", { textContent: `${unitName(s, u.id)} of ${HOUSE[u.side]}` }), u.side), ...(gone ? [el("p", { className: "bad", textContent: `${gone.how === "fell" ? "Fell with its commander" : `Lost to ${lostTo(s, gone, u.side)}`} at ${at(gone.tick)} in ${sectorOf(gone.x, gone.z)}` })] : []), ...(stood ? [el("p", { className: "quiet", textContent: `${stood[0]!.toUpperCase()}${stood.slice(1)}, when the recording stopped.` })] : []), ol, ...(left.length ? [more] : []));
+    this.story.replaceChildren(teamed(el("h5", { textContent: `${unitName(s, u.id)} of ${HOUSE[u.side]}` }), u.side), ...(gone ? [el("p", { className: "bad", textContent: `${gone.how === "fell" ? "Fell with its commander" : `Lost to ${lostTo(s, gone, u.side)}`} at ${at(gone.tick)} in ${sectorOf(gone.x, gone.z)}` })] : []), ...(stood ? [el("p", { className: "quiet", textContent: `${stood[0]!.toUpperCase()}${stood.slice(1)}, as far as the recording goes.` })] : []), ol, ...(left.length ? [more] : []));
     this.story.scrollTop = 0;
   }
 
@@ -385,14 +385,14 @@ class UnitsView implements View {
     const { s } = this, { types, sum, stats } = s.tallies[side]!, p = s.sides[side]!, order = Object.keys(s.info.types), list = [...types].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0]));
     const cell = (n: number, metal: number, more = "") => el("td", {}, n ? el("b", { textContent: whole(n) }) : "", n && metal ? el("small", { textContent: ` ${whole(metal)}` }) : "", more ? el("small", { className: "quiet", textContent: ` ${more}` }) : "");
     const cells = (c: Count) => [cell(c.finished, c.metal.finished), cell(c.upgraded, c.metal.upgraded), cell(c.lost, c.metal.lost, c.sites ? `(${c.sites} not finished)` : ""), cell(c.fell, c.metal.fell), cell(c.destroyed, c.metal.destroyed)];
-    const to = (c: Count) => [[...c.to.values()].sort((a, b) => b.n - a.n).map((t) => `${t.type ? (t.blast ? "blast of " : "") + typeName(s, t.type) : "unknown"} ${t.n}`).join(", "), c.inFactory && `${c.inFactory} half made in a factory that was destroyed`, c.upgrading && `${c.upgrading} destroyed during the upgrade to this`, c.calledOff && `${c.calledOff} called off`].filter(Boolean).join("; ");
+    const to = ({ inFactory: made, upgrading: up, ...c }: Count, half = made.lost || made.fell) => [[...c.to.values()].sort((a, b) => b.n - a.n).map((t) => `${t.type ? (t.blast ? "blast of " : "") + typeName(s, t.type) : "unknown"} ${t.n}`).join(", "), half && `${half} half made in a factory that ${made.lost ? "was destroyed" : "fell"}${made.lost && made.fell ? `, ${made.fell} in one that fell` : ""}`, (up.lost || up.fell) && `${[up.lost && `${up.lost} destroyed`, up.fell && `${up.fell} fell`].filter(Boolean).join(" and ")} during the upgrade to this`, c.calledOff && `${c.calledOff} called off`].filter(Boolean).join("; ");
     const head = [["Type", ""], ["Built", "Finished buildings, and units that left a factory"], ["Upgraded", "Buildings that became this"], ["Lost", "Destroyed, also before it was finished"], ["Fell", "Went down with the commander. The end screen does not count these as lost"], ["Destroyed", "What these have destroyed of the enemy"], ["Lost to", ""]] as const;
     const built = sum.finished + sum.upgraded, off = stats && s.how && (stats.built !== built || stats.lost !== sum.lost || stats.killed !== sum.destroyed);
     return teamed(el("section", {}, el("h4", { textContent: `${HOUSE[side]}: ${p.called}` }), el("table", {},
       el("thead", {}, el("tr", {}, ...head.map(([textContent, title]) => el("th", { textContent, title, scope: "col" })))),
       el("tbody", {}, ...list.map(([type, c]) => { const row = el("tr", {}, el("th", { scope: "row" }, button(typeName(s, type), () => this.ofType(side, type))), ...cells(c), el("td", { className: "to", textContent: to(c) })); row.dataset.type = `${side} ${type}`; return row; })),
       el("tfoot", {}, el("tr", {}, el("th", { scope: "row", textContent: "All" }), ...cells(sum), el("td", { className: "to", textContent: `${whole(built)} built and upgraded` }))),
-    ), el("p", { className: off ? "warn" : "quiet", textContent: off ? `The end screen said ${stats.built} built, ${stats.lost} lost and ${stats.killed} destroyed, so something is missing in this recording.` : `${s.how ? "" : `Counted up to ${at(s.length)}, when the recording stopped. `}The small numbers are metal, as much of it as was built.` })), side);
+    ), el("p", { className: off ? "warn" : "quiet", textContent: off ? `The end screen said ${stats.built} built, ${stats.lost} lost and ${stats.killed} destroyed, so something is missing in this recording.` : `${s.how ? "" : `Counted up to ${at(s.length)}, as far as the recording goes. `}The small numbers are metal, as much of it as was built.` })), side);
   }
 }
 
@@ -410,7 +410,7 @@ type Cells = [string, (m: Moment) => string, title?: string][];
 const COUNTS: Cells = [["Built", (m) => (m.stats ? whole(m.stats.built) : "–")], ["Lost", (m) => (m.stats ? whole(m.stats.lost) : "–")], ["Destroyed", (m) => (m.stats ? whole(m.stats.killed) : "–")], ["Metal gathered", (m) => (m.stats ? whole(m.stats.metalMade) : "–")]];
 const NOW: Cells = [
   ["Metal in store", ({ now: e }) => (e ? `${whole(e.metal)} of ${whole(e.metalRoom)}` : "–")], ["Metal per second", ({ now: e }) => (e ? `+${rate(e.metalIn)}${e.fromWrecks ? `, ${rate(e.fromWrecks)} from wrecks` : ""}` : "–")], ["Metal wanted", ({ now: e }) => (e ? rate(e.metalWanted) : "–"), "Per second, to build all it is building at full speed"],
-  ["Energy in store", ({ now: e }) => (e ? `${whole(e.energy)} of ${whole(e.energyRoom)}` : "–")], ["Energy per second", ({ now: e }) => (e ? `+${rate(e.energyIn)}` : "–")], ["Energy wanted", ({ now: e }) => (e ? rate(e.energyWanted) : "–"), "Per second, to build all it is building at full speed"],
+  ["Energy in store", ({ now: e }) => (e ? `${whole(e.energy)} of ${whole(e.energyRoom)}` : "–")], ["Energy per second", ({ now: e }) => (e ? `+${rate(e.energyIn)}` : "–")], ["Energy wanted", ({ now: e }) => (e ? rate(e.energyWanted) : "–"), "Per second, to build all it is building at full speed, and for its fabricators"],
   ["Building speed", ({ now: e, short }) => (e ? `${Math.round(e.eff * 100)}%${short ? `, out of ${short}` : ""}` : "–")],
 ];
 /** What each side had, wanted and was short of, in the whole match and at a moment. */
