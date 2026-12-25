@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import * as THREE from "three";
 import { StrategicCamera } from "../src/render/camera.ts";
-import { ICON_WRECK, Sprites, iconUrl } from "../src/render/icons.ts";
+import { ICON_WRECK, Sprites, drawIcon, iconUrl } from "../src/render/icons.ts";
 import { Lines, Rings } from "../src/render/signs.ts";
 import { DEF_IDS, DEFS, type DefId } from "../src/sim/defs.ts";
 
@@ -55,6 +55,20 @@ test("the sheet of symbols has a place for each of them, the wreck last, and lev
   expect(new Set(at.map((p) => p.slice(0, 2).join())).size).toBe(at.length);
   for (const [x, y] of at) expect([x! > 0, x! < sheet.width, y! > 0, y! < sheet.height]).toEqual([true, true, true, true]);
   expect(drawn[DEF_IDS.indexOf("land_factory_2")]!).toBeGreaterThan(drawn[DEF_IDS.indexOf("land_factory")]!);
+});
+
+test("a heavy aircraft has a mark of its own in its triangle, and not only the bars of level 2 under it", () => {
+  /** The shapes of a symbol without those bars: a number of corners, or a dot. */
+  const mark = (id: DefId) => {
+    const shapes: (number | "dot")[] = [];
+    let corners = 0, done = false;
+    drawIcon(new Proxy({} as CanvasRenderingContext2D, { set: () => true, get: (_, k) => () => {
+      if (k === "restore") done = true; else if (done) return; // the bars come after the symbol
+      if (k === "beginPath") corners = 0; else if (k === "moveTo" || k === "lineTo") corners++; else if (k === "arc") shapes.push("dot"); else if (k === "stroke" && corners) shapes.push(corners);
+    } }), id);
+    return shapes.join();
+  };
+  for (const [heavy, light] of [["heavy_bomber", "bomber"], ["heavy_fighter", "fighter"], ["heavy_bomber", "heavy_fighter"]] as const) expect(mark(heavy)).not.toBe(mark(light));
 });
 
 /** The boxes round all that `f` fills with white, on every canvas it asks for. A box: left, right, top, bottom. */

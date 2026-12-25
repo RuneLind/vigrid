@@ -86,13 +86,14 @@ test.each([["land_factory", "land_factory_2", "tank"], ["air_factory", "air_fact
   const seen: [string, number[], number][] = [], part = (id: string, name: string) => (name === "turret" && id !== "tank" ? null : { put: (m: Matrix4, _c: Color, p: number) => { if (id !== "commander") seen.push([`${id} ${name}`, new Vector3().setFromMatrixPosition(m).toArray(), p]); } });
   const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part }), look = () => { seen.length = 0; draw(scene, -1); return seen.map(([what, , p]) => [what, p]); };
   f.making = { def: two, progress: 0.5 };
-  expect(look()).toEqual([[`${one} body`, 1.5], [`${two} extra`, 0.5]]); // over 1 the cranes rise, see `CRANE`
+  expect(look()).toEqual([[`${one} body`, 1.5], [`${two} extra`, 0.5]]); // over 1 cranes rise, see `CRANE`
   expect(seen[1]![1]).toEqual(seen[0]![1]);
   f.making = { def: made, progress: 0.5 }; expect(look()[0]).toEqual([`${one} body`, 1]);
-  // fully lifted they hang where those of the new factory do, so nothing jumps
   const cranes = (id: DefId, up: number) => { const g = model(id).body, p = g.getAttribute("position"), move = g.getAttribute("move"), out: string[] = []; for (let i = 0; i < p.count; i++) if (g.getAttribute("info").getW(i) === CRANE) out.push([p.getX(i), p.getY(i) + up * move.getX(i), p.getZ(i), move.getY(i), move.getZ(i), move.getW(i)].map((v) => v.toFixed(3)).join()); return out; };
-  expect([cranes(one, 1).length > 100, cranes(one, 1)]).toEqual([one === "land_factory", cranes(two, 0)]);
-  expect(cranes(two, 1)).toEqual(cranes(two, 0));
+  if (one === "land_factory") { // fully lifted they hang where those of the new factory do, so nothing jumps, and those rise no further
+    expect(cranes(one, 1).length).toBeGreaterThan(100);
+    expect([cranes(one, 1), cranes(two, 1)]).toEqual([cranes(two, 0), cranes(two, 0)]);
+  } else expect([one, two].map((id) => cranes(id, 0).length)).toEqual([0, 0]); // the air factory has none that move, at either level
   // nor does the paint: its plates are laid out by the same numbers
   const paint = (id: DefId, part: "body" | "extra") => { const g = model(id)[part]!, { start, count } = (g.userData.lod as { start: number; count: number }[])[3]!; return [...g.index!.array.slice(start, start + count)].map((i) => g.getAttribute("info").getZ(i)); }, added = paint(two, "extra"), whole = paint(two, "body").slice(-added.length);
   expect([added.length > 1000, added.filter((v, i) => v !== whole[i]).length]).toEqual([true, 0]);

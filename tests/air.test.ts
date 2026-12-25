@@ -44,15 +44,15 @@ function oneRun(s: Sim, team: Unit[], v: Unit): { broke: boolean; drops: number 
 }
 
 describe("a Fafnir", () => {
-  test("does about a sixth of its damage to anything that is not a building, a commander too", () => {
-    const w = DEFS.heavy_bomber.weapon!, s = duel(7), at = open(s), solar = s.spawn("solar", 1, at.x, at.z, 1), tank = s.spawn("heavy_tank", 1, at.x + 200, at.z, 1), jarl = s.commander(1)!;
+  test("does about a sixth of its damage to anything that is not a building, a commander too, and all of it to one still under construction", () => {
+    const w = DEFS.heavy_bomber.weapon!, s = duel(7), at = open(s), solar = s.spawn("solar", 1, at.x, at.z, 1), site = s.spawn("solar", 1, at.x, at.z + 200, 0.5), tank = s.spawn("heavy_tank", 1, at.x + 200, at.z, 1), jarl = s.commander(1)!;
     expect(Math.round(w.damage / w.toUnits!)).toBe(6);
-    s.step(); solar.hp = tank.hp = 1e5; jarl.hp = 1e5; jarl.x = at.x - 200; jarl.z = at.z;
-    for (const v of [solar, tank, jarl]) {
+    s.step(); solar.hp = site.hp = tank.hp = 1e5; jarl.hp = 1e5; jarl.x = at.x - 200; jarl.z = at.z;
+    for (const v of [solar, site, tank, jarl]) {
       const [f] = wing(s, ["heavy_bomber"], v, 1, 200) as [Unit], was = v.hp;
       s.players[0]!.ghosts.set(v.id, { id: v.id, def: v.def, owner: 1, x: v.x, z: v.z }); s.issue(0, { c: "order", units: [f.id], order: { t: "attack", target: v.id } });
       for (let i = 0; i < 100 && v.hp > was - 100; i++) s.step();
-      expect([v.def.id, Math.round(was - v.hp)]).toEqual([v.def.id, v === solar ? w.damage : w.toUnits!]);
+      expect([v.def.id, v.progress, Math.round(was - v.hp)]).toEqual([v.def.id, v === site ? 0.5 : 1, v === solar || v === site ? w.damage : w.toUnits!]);
       f.dead = true;
     }
   });
@@ -151,6 +151,15 @@ describe("over the same missile towers, with an ordinary order, Munins live at l
   for (const [metal, towers] of [[990, 4], [1320, 5], [1650, 7], [1980, 8], [2640, 10], [3300, 12]] as const) test(`${metal} metal over ${towers} towers`, () => {
     expect(lived("heavy_fighter", metal, towers) / lived("fighter", metal, towers)).toBeGreaterThanOrEqual(1.5);
   });
+});
+
+test("one missile of a Munin shoots down an undamaged Hugin", () => {
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const s = duel(seed), at = open(s), hugin = s.spawn("fighter", 1, at.x + 140, at.z, 1), missiles = new Set<number>();
+    s.spawn("heavy_fighter", 0, at.x, at.z, 1);
+    for (let i = 0; i < 300 && !hugin.dead; i++) { s.step(); for (const q of s.projectiles) if (q.owner === 0) missiles.add(q.id); }
+    expect([seed, hugin.dead, missiles.size]).toEqual([seed, true, 1]);
+  }
 });
 
 test("what drops bombs flies below what shoots, at both levels", () => {
