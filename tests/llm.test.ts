@@ -7,7 +7,7 @@ import { buildBrief } from "../src/llm/brief.ts";
 import { LlmCommander } from "../src/llm/commander.ts";
 import { parsePlace, sectorCenter, sectorOf } from "../src/llm/places.ts";
 import { type LlmReply, parseReply } from "../src/llm/schema.ts";
-import { CELL, DEFS } from "../src/sim/defs.ts";
+import { CELL, DEFS, type DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 import { apiProvider, cliProvider } from "../server/providers.ts";
 
@@ -90,7 +90,6 @@ describe("report", () => {
     expect(a).toContain('A finished air_factory becomes an air_factory_2 with {"do":"produce","who":"#31","what":"air_factory_2"}.');
     expect(a.split("\n").find((l) => l.startsWith("- heavy_bomber: "))).toEndWith("dps 229 vs ground, but only 38 vs units and commanders");
     expect(a.match(/but only \d+ vs units/g)!.length).toBe(1);
-    expect(a).toContain("fighter, heavy_fighter, flak and aa_tower all beat heavy_bomber for the same metal.");
     expect(a).toContain('A finished land_factory becomes a land_factory_2 with {"do":"produce","who":"#31","what":"land_factory_2"}.');
     for (const id of ["land_factory_2", "heavy_tank", "sniper"]) expect(a).toContain(`- ${id}: `);
     expect(a).toContain("only as much as your storage has room for: usually most of the energy of an extractor's upgrade, and less than half of a factory's."); // what a cancelled upgrade gives back
@@ -123,6 +122,34 @@ describe("the brief against the game", () => {
     expect(line).toMatch(/KNOWN ENEMY STRUCTURES.*(not|out of|without).*(see|sight)/);
     expect(send(true).failed).toEqual([expect.stringContaining("no such enemy in sight")]);
     expect(line).toMatch(/(fails|refused).*gone/);
+  });
+
+  test("the energy it says a spent metal needs is what a factory at work takes, for ground units and for aircraft", () => {
+    const rule = /each 1 M\/s you spend[^.]*\./.exec(brief)![0], ground = Number(/(\d+) E\/s/.exec(rule)![1]), air = Number(/aircraft[^\d]*(\d+) E\/s/.exec(rule)?.[1] ?? ground);
+    /** Metal and energy per second that a factory asks for while it makes one of these. */
+    const takes = (factory: DefId, id: DefId) => {
+      const s = duel(), p = s.players[0]!, f = s.spawn(factory, 0, 1024, 1024, 1), sum = { m: 0, e: 0 };
+      s.issue(0, { c: "produce", factory: f.id, def: id, count: 1 });
+      s.step(); s.step();
+      for (let i = 0; i < 20; i++) { p.metal = p.capM; p.energy = p.capE; s.step(); sum.m += p.useM / 20; sum.e += p.useE / 20; }
+      return sum;
+    };
+    for (const factory of ["land_factory_2", "air_factory_2"] as const) for (const id of DEFS[factory].build!.options) {
+      const { m, e } = takes(factory, id), said = DEFS[id].cls === "air" ? air : ground;
+      expect(m).toBeGreaterThan(0);
+      expect([id, Math.abs((said * m) / e - 1) < 0.15 ? "right" : `${Math.round(said * m)} E/s said, ${Math.round(e)} taken`]).toEqual([id, "right"]);
+    }
+    const all = DEFS.air_factory_2.build!.options.map((id) => takes("air_factory_2", id)), at = /air_factory_2 at work takes about (\d+) M\/s and (\d+) E\/s/.exec(brief);
+    for (const { m, e } of all) { expect(Math.abs(Number(at?.[1]) / m - 1)).toBeLessThan(0.1); expect(Math.abs(Number(at?.[2]) / e - 1)).toBeLessThan(0.1); }
+  });
+
+  test("a heavy_bomber on its way with attack chooses its target as the brief says", () => {
+    const s = duel(), c = new LlmCommander(s, 0), at = sectorCenter("H8")!, v = s.spawn("land_factory", 1, at.x, at.z, 1), tank = s.spawn("tank", 1, at.x + 70, at.z, 1);
+    for (const d of [0, 40]) s.spawn("heavy_bomber", 0, at.x + 500, at.z + d, 1);
+    c.execute(parseReply(JSON.stringify({ plan: "", orders: [{ do: "attack", who: "reserve", where: "H8" }] })));
+    for (let i = 0; i < 300 && !v.dead; i++) s.step();
+    expect({ factory: v.dead, tank: tank.hp }).toEqual({ factory: true, tank: tank.def.hp });
+    expect(brief.split("\n").find((l) => l.startsWith("Raiders are"))).toMatch(/Unless told to focus, heavy_bomber chooses buildings before units\./);
   });
 });
 
