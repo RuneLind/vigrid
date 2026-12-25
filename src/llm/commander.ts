@@ -5,7 +5,10 @@ import type { LlmOrder, LlmReply, Unread } from "./schema.ts";
 
 const RESERVE = "reserve";
 const isDef = (s: string): s is DefId => Object.hasOwn(DEFS, s);
-const tidyDef = (s = "") => s.trim().toLowerCase().replace(/[\s-]+/g, "_").replace(/s$/, (m, i: number, t: string) => (isDef(t) ? m : ""));
+const plain = (s: string) => s.trim().toLowerCase().replace(/[\s-]+/g, "_");
+/** Every type by its id and by the name a player sees, which the brief uses here and there. */
+const CALLED = new Map(DEF_IDS.flatMap((id) => [[id, id], [plain(DEFS[id].name), id]] as [string, DefId][]));
+const tidyDef = (s = ""): string => { const t = plain(s); return CALLED.get(t) ?? CALLED.get(t.replace(/s$/, "")) ?? t; };
 const count = <T,>(xs: T[], key: (x: T) => string) => { const m = new Map<string, number>(); for (const x of xs) m.set(key(x), (m.get(key(x)) ?? 0) + 1); return m; };
 const list = (m: Map<string, number>) => [...m].map(([k, n]) => `${n} ${k}`).join(", ");
 const label = (o: LlmOrder) => [o.do, o.count, o.type, o.what, o.who && `by ${o.who}`, o.where && `at ${o.where}`].filter(Boolean).join(" ");
@@ -176,7 +179,7 @@ export class LlmCommander {
     if (s === "idle") return us.filter((u) => u.def.build && u.def.cls !== "building" && !u.orders.length);
     if (s === "builders" || s === "engineers") return us.filter((u) => isEngineer(u.def));
     if (s === "army" || s === "all") return this.fighters(us);
-    return s === "commander" || (isDef(kind) && isEngineer(DEFS[kind])) ? us.filter((u) => u.def.id === kind) : null;
+    return isDef(kind) && (kind === "commander" || isEngineer(DEFS[kind])) ? us.filter((u) => u.def.id === kind) : null;
   }
 
   /** The items of a text, each read by `find`. One that gives nothing named nobody. */

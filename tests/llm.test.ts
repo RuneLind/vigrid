@@ -7,7 +7,7 @@ import { buildBrief } from "../src/llm/brief.ts";
 import { LlmCommander } from "../src/llm/commander.ts";
 import { parsePlace, sectorCenter, sectorOf } from "../src/llm/places.ts";
 import { type LlmReply, parseReply } from "../src/llm/schema.ts";
-import { CELL, DEFS, WORLD, type DefId } from "../src/sim/defs.ts";
+import { CELL, DEFS, DEF_IDS, WORLD, type DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 import { apiProvider, cliProvider } from "../server/providers.ts";
 
@@ -675,6 +675,7 @@ describe("orders", () => {
         [`${id(us.tank)}, engineer_2`, ["two", "three", "tank"]], [`engineer_2,${id(us.e)}`, ["e", "two", "three"]], ["engineer, engineer_2", ["e", "f", "two", "three"]], [`${id(us.b)}, engineers`, ["b", "e", "f", "two", "three"]],
         [`${id(us.two)} engineer_2`, ["two"]], [`${id(us.e)} engineer`, ["e"]], [`engineer ${id(us.e)}`, ["e"]], // one of them, written as in the report
         ["engineers", ["e", "f", "two", "three"]], ["builders", ["e", "f", "two", "three"]], ["commander", ["b"]], ["army", ["tank"]], ["idle", ["b", "e", "f", "two", "three"]],
+        ["Sindre", ["two", "three"]], ["brokks", ["e", "f"]], [`Jarl, ${id(us.tank)}`, ["b", "tank"]],
       ] as const) expect([who, go(who)]).toEqual([who, [...want]]);
     });
     test("none of them is nobody", () => {
@@ -683,12 +684,23 @@ describe("orders", () => {
     });
     test("is no name for a squad, and neither is any other word that means somebody already", () => {
       const { c, tell } = crew();
-      for (const what of ["engineers", "commander", "engineer", "engineer_2", "Engineer 2", "engineer_2s", "engineers,", "idle", "builders", "army", "all"]) expect([what, tell({ do: "squad", who: "reserve", what })]).toEqual([what, [`squad ${what} by reserve: needs a squad name`]]);
+      for (const what of ["engineers", "commander", "engineer", "engineer_2", "Engineer 2", "engineer_2s", "engineers,", "Sindre", "Brokk", "Jarl", "idle", "builders", "army", "all"]) expect([what, tell({ do: "squad", who: "reserve", what })]).toEqual([what, [`squad ${what} by reserve: needs a squad name`]]);
       expect(tell({ do: "squad", who: "reserve", what: "engineer guard" })).toEqual([]); expect([...c.squads.keys()]).toEqual(["engineer_guard"]);
     });
     test("the brief says so, and who has the commander among them", () => {
       expect(buildBrief(duel(), 0, "")).toContain('a builder type like "engineer_2" (all of that type), "idle" (idle builders, the commander too), "builders" (without the commander), or "army"');
     });
+  });
+
+  test("a type goes by its id or by the name on the screen, in any case and in the plural", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, tell = (o: LlmReply["orders"][number]) => { c.report(); c.execute({ plan: "", orders: [o] }); return c.failed.join(); };
+    // no factory stands, so the refusal says which type was understood
+    for (const id of DEF_IDS) for (const what of [id, `${id}s`, DEFS[id].name, DEFS[id].name.toUpperCase(), `${DEFS[id].name.toLowerCase()}s`]) expect([what, tell({ do: "produce", what })]).toEqual([what, expect.stringMatching(new RegExp(` (makes|to upgrade to) ${id}$`))]);
+    expect(tell({ do: "produce", what: "fusion planet" })).toContain('no unit called "fusion planet"');
+    const two = s.spawn("engineer_2", 0, b.x + 40, b.z + 40, 1), tank = s.spawn("tank", 0, b.x + 60, b.z + 40, 1);
+    expect([tell({ do: "build", who: "Sindre", what: "fusion plant", where: "home" }), two.orders]).toEqual(["", [expect.objectContaining({ t: "build", def: "fusion" })]]);
+    s.spawn("scout", 0, b.x + 80, b.z + 40, 1);
+    expect([tell({ do: "squad", what: "alpha", type: "Huskarls" }), [...c.squads.get("alpha")!]]).toEqual(["", [tank.id]]);
   });
 
   test("a metal spot asked for by name goes to each builder once", () => {
