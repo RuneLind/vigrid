@@ -42,6 +42,7 @@ export function parseReply(text: string, unread: Unread[] = []): LlmReply {
   if (a < 0 || b <= a) throw new Error("the reply holds no JSON object");
   const raw = JSON.parse(text.slice(a, b + 1)) as Record<string, unknown>;
   const orders = Array.isArray(raw.orders) ? raw.orders : [];
+  if (raw.orders != null && raw.orders !== orders) unread.push({ at: 0, order: raw.orders, why: "orders is not a list" });
   const good = orders.flatMap((o, at) => {
     const tidy = o && typeof o === "object" ? Object.fromEntries(Object.entries(o).flatMap(([k, v]) => (v === null ? [] : [[k, ["who", "what", "where", "type"].includes(k) ? (Array.isArray(v) ? v.join(",") : String(v)) : v]]))) : o;
     const r = OrderSchema.safeParse(tidy);

@@ -54,7 +54,7 @@ export class LlmDriver {
     if (this.ready) {
       const { reply: r, unread } = this.ready;
       this.ready = null;
-      this.brain.execute(r);
+      this.brain.execute(r, unread);
       this.rec?.orders(this.side, this.brain.turn, this.brain.outcomes, unread);
       if (r.plan) this.log.push({ kind: "plan", text: r.plan, at: this.sim.time });
       if (r.say) this.log.push({ kind: "say", text: r.say.slice(0, 300), at: this.sim.time });

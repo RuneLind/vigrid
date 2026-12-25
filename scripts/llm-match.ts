@@ -53,7 +53,7 @@ while (!sim.over && sim.tick < limit) {
       const answered = sim.tick + Math.round(r.ms / 100);
       l.next = Math.max(answered, sim.tick + gap);
       l.readyAt = answered;
-      l.apply = () => { const ok = l.c.execute(r.reply); rec.orders(i, turn, l.c.outcomes, r.unread); if (verbose && l.c.failed.length) console.log(`    REJECTED ${l.c.failed.join(" | ")}`); st.orders += r.reply.orders.length; st.rejected += r.reply.orders.length - ok.length; if (verbose) console.log(`${(sim.time / 60).toFixed(1)}m ${sides[i]} ${r.ms}ms | ${r.reply.plan}\n    ${ok.join(" | ")}${r.reply.say ? `\n    says: ${r.reply.say}` : ""}`); };
+      l.apply = () => { const ok = l.c.execute(r.reply, r.unread); rec.orders(i, turn, l.c.outcomes, r.unread); if (verbose && l.c.failed.length) console.log(`    REJECTED ${l.c.failed.join(" | ")}`); st.orders += r.reply.orders.length; st.rejected += r.reply.orders.length - ok.length; if (verbose) console.log(`${(sim.time / 60).toFixed(1)}m ${sides[i]} ${r.ms}ms | ${r.reply.plan}\n    ${ok.join(" | ")}${r.reply.say ? `\n    says: ${r.reply.say}` : ""}`); };
     } catch (e) { st.fails++; rec.failed(i, turn, String(e), (e as { turn?: Partial<TurnInfo> }).turn); l.c.fail(String(e)); l.readyAt = sim.tick + 30; if (verbose || st.fails < 4) console.log("turn failed:", String(e).slice(0, 200)); if (st.fails > 12) throw e; }
   }));
   for (const s of script) s?.tick();

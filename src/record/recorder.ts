@@ -35,8 +35,6 @@ export class Recorder {
   /** the report each model is thinking about, and the answer it has given that is not carried out yet, by side */
   private asked = new Map<number, number>();
   private open = new Map<number, number>();
-  /** who did not take an order of the answer now being carried out, by the place of the order */
-  private missed = new Map<number, number[]>();
   private decided = false;
   private view: { selected: Set<number>; x: number; z: number; dist: number; viewer: number; paused: boolean; speed: number; at: number } | undefined;
 
@@ -61,7 +59,6 @@ export class Recorder {
     switch (h.e) {
       case "command": {
         const { player: side, cmd, answer, took, from } = h;
-        if (from && took && "units" in cmd) this.missed.set(from.order, [...(this.missed.get(from.order) ?? []), ...cmd.units.filter((id) => !took.includes(id))]);
         return this.write({ e: "command", side, cmd, ...(answer !== null && { refused: answer }), ...(took && { took }), ...(from && { from }) });
       }
       case "started": return this.write({ e: "started", ...thing(h.u), ...at(h.u), built: r3(h.u.progress) });
@@ -130,14 +127,10 @@ export class Recorder {
     if (fresh && turn !== undefined) this.conversation(side, turn, fresh);
     this.write({ e: "failed", side, turn, why, ...info });
   }
-  /** An answer has been carried out. `unread`: the orders in it that could not be read. */
+  /** An answer has been carried out. `unread`: the orders in it that could not be read, the same as `execute` got. */
   orders(side: number, turn: number, outcomes: Outcome[], unread: Unread[]): void {
-    const all: Fate[] = outcomes.map((o, i) => {
-      const ids = this.missed.get(i), why = ids && [o.why, `not taken by ${ids.map((id) => `#${id}`).join(", ")}`].filter(Boolean).join("; ");
-      return why && o.got !== "refused" ? { ...o, got: "part", why } : o;
-    });
+    const all: Fate[] = [...outcomes];
     for (const { at, order, why } of unread) all.splice(at, 0, { order, got: "unreadable", why }); // in rising order, so each lands where it stood
-    this.missed.clear();
     this.open.delete(side);
     this.write({ e: "orders", side, turn, orders: all });
   }
