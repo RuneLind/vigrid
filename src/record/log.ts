@@ -67,7 +67,7 @@ type Entry =
   | { e: "over"; winner: number }
   | { e: "end"; ms: number; /** the match was decided, somebody left it, or it had come as far as it was to go */ how: "over" | "left" | "limit"; /** -1: nobody */ winner?: number; stats: Player["stats"][] };
 export type Line = { tick: number } & Entry;
-/** What became of an order in an answer. One that cannot be read is given as the model wrote it. */
+/** What became of an order in an answer. `why` can also stand with one that was "taken": then it is only a remark. One that cannot be read is given as the model wrote it. */
 export type Fate = Outcome | { order: unknown; got: "unreadable"; why: string };
 
 /** The lines of a log, as far as they can be read. `whole`: it is all there, up to the end of the match. */

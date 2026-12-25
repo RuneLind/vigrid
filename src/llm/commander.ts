@@ -15,12 +15,14 @@ const TYPE = "(mex|mex_2|extractors?)\\b", NAME = "(#?\\d+|m\\d+|[a-ln-p](1[0-6]
 const NAMED = `(${TYPE}\\s*)?${NAME}(\\s*\\b${TYPE}(?!\\s*${NAME})(\\s+${STATE})?)?`, NAMES = new RegExp(`^${NAMED}(([\\s,&+;/]|\\band\\b)+${NAMED})*$`, "i");
 
 /**
- * What became of one order in an answer: all it named did it, only some did, or nobody. For the recording: what the
- * model itself reads in its next report are the `problems`, which leave out much of this.
+ * What became of one order in an answer: "taken" when all units it named did it, "part" when only some did or fewer than
+ * asked for, "refused" when nobody did. `why` tells who did not and for what reason. It also has the words that were not
+ * understood: those change nothing about the verdict, so "taken" can have a `why` too. For the recording: what the model
+ * itself reads in its next report are the `problems`, which leave out much of this.
  */
 export interface Outcome { order: LlmOrder; got: "taken" | "part" | "refused" | "too many"; why?: string }
-/** Words for a factory that say nothing of which one. */
-const FACTORY = /^(and|or|any|all|every|each|the|my|factory|factories|plant|plants)$/;
+/** Words that name nobody, so that the log need not say they were not understood. */
+const LITTLE = /^(a|an|the|my|of|or|and|any|one|both|first|at|unit|units|squad)$/;
 /** Orders in one answer. The rest is left out. */
 const MOST = 24;
 
@@ -44,8 +46,8 @@ export class LlmCommander {
   outcomes: Outcome[] = [];
   /** the place of the order now being carried out, among all in the answer */
   private place = 0;
-  /** who that order named (true: by its own id), who took something of it, who did not and why, names that nobody goes by, and what else fell short */
-  private told = { named: new Map<number, boolean>(), did: new Set<number>(), missed: new Map<number, string>(), unknown: [] as string[], short: [] as string[] };
+  /** For the recording only. Of that order: whom it named, name by name (a spot without an extractor is there itself), the words nobody goes by, who did it, who did not and why, why others were left out, what else fell short, and what is only worth a remark */
+  private told!: ReturnType<LlmCommander["names"]>;
 
   constructor(private sim: Sim, readonly me: number) {}
 
@@ -144,26 +146,50 @@ export class LlmCommander {
     this.place = -1;
     for (const o of r.orders.slice(0, MOST)) {
       let err: string | null;
-      const before = this.problems.length;
       do this.place++; while (unread.some((u) => u.at === this.place));
-      this.told = { named: new Map(), did: new Set(), missed: new Map(), unknown: [], short: [] };
+      this.told = this.names(o);
       try { err = this.one(o); } catch (e) { err = e instanceof Error ? e.message : String(e); }
-      this.outcomes.push({ order: o, ...this.verdict(err, this.problems.slice(before).map((p) => p.slice(label(o).length + 2))) });
+      this.outcomes.push({ order: o, ...this.verdict(o, err) });
       if (err) this.problems.push(`${label(o)}: ${err}`); else done.push(label(o));
     }
     for (const order of r.orders.slice(MOST)) this.outcomes.push({ order, got: "too many" });
     return done;
   }
 
-  /** @param problems what the model is told of an order that went through */
-  private verdict(err: string | null, problems: string[]): Omit<Outcome, "order"> {
-    const { named, did, missed, unknown, short } = this.told;
+  /**
+   * Whom the text of an order names, read before it is carried out. An id, a metal spot and a squad count wherever they
+   * stand. A word for a group counts too, but not beside an id, where it only says what that is: "engineers #3, #4".
+   */
+  private names(o: LlmOrder) {
+    const { sim, me } = this, mine = this.mine(), names: (number | string)[][] = [], words: string[] = [], makes = ["produce", "cancel", "repeat", "rally"].includes(o.do), def = tidyDef(o.what);
+    const squad = (s: string) => this.fighters(mine).filter((u) => this.squadOf(u.id) === s), all = (us: Unit[]) => { if (us.length) names.push(us.map((u) => u.id)); };
+    const factories = () => mine.filter((u) => u.progress >= 1 && (o.do === "produce" || o.do === "cancel" ? isDef(def) && offers(u.def).includes(def) && !(o.do === "cancel" && DEFS[def].from && !onOrder(u, def)) : u.def.cls === "building" && u.def.build));
+    for (const item of (o.who ?? "").replace(/\bat\s+[a-p]\d+\b/gi, "").split(/[,;\n]|\s(?:and|&|\+)\s/i)) for (const part of item.split(/\s+/)) {
+      const text = part.replace(/^[^\w#]+|[^\w%]+$/g, ""), word = text.toLowerCase(), us = squad(part.toLowerCase()), ids = /^\d+$/.test(text) ? [text] : text.match(/(?<=#)\d+/g);
+      const spot = spotCalled(sim, text), group = makes && /^(all|every|each|factories)$/.test(word) ? factories() : makes && word === "idle" ? undefined : this.group(word);
+      if (us.length || squad(word).length) all(us.length ? us : squad(word));
+      else if (ids) names.push(...ids.map((id) => [Number(id)]));
+      else if (spot || (/^m\d+$/i.test(text) && !sectorCenter(text))) names.push([(spot && this.extractorAt(spot)?.id) ?? word]);
+      else if (group) { if (!/\b\d+\b/.test(item)) all(group); }
+      else if (/[a-z]/.test(word)) words.push(word);
+    }
+    return { names, words, did: new Set<number>(), missed: new Map<number | string, string>(), passed: new Map<number | string, string>(), short: [] as string[], remarks: [] as string[] };
+  }
+
+  private verdict(o: LlmOrder, err: string | null): Omit<Outcome, "order"> {
+    const { sim, me } = this, { names, words, did, missed, passed, short, remarks } = this.told, by = new Map<string, string[]>();
     if (err && !did.size) return { got: "refused", why: err };
-    for (const id of named.keys()) if (!did.has(id) && !missed.has(id)) missed.set(id, "not tried after that");
-    const by = new Map<string, number[]>();
-    for (const [id, why] of missed) by.set(why, [...(by.get(why) ?? []), id]);
-    const why = [...(err && !by.has(err) ? [err] : []), ...problems, ...short, ...(unknown.length ? [`nobody goes by ${unknown.join(", ")}`] : []), ...[...by].map(([w, ids]) => `not taken by ${ids.map((id) => `#${id}`).join(", ")}: ${w}`)].join("; ");
-    return { got: !did.size ? "refused" : why ? "part" : "taken", ...(why && { why }) };
+    const done = (id: number | string) => did.has(id as number);
+    for (const ids of names) for (const id of ids) {
+      if (done(id) || missed.has(id) || (o.do === "squad" && passed.has(id) && ids.some(done))) continue; // a squad order picks some of a squad by itself
+      const u = typeof id === "number" ? sim.get(id) : undefined;
+      missed.set(id, passed.get(id) ?? (typeof id === "string" ? "no extractor of this side there" : u?.owner !== me ? "no such unit on this side" : u.progress < 1 ? "still being built" : "did not get the order"));
+    }
+    for (const [id, why] of missed) { const k = `${done(id) ? "taken only in part" : "not taken"} by |: ${why}`; by.set(k, [...(by.get(k) ?? []), typeof id === "number" ? `#${id}` : id]); }
+    const less = [...(err && ![...missed.values()].includes(err) ? [err] : []), ...short, ...[...by].map(([k, ids]) => k.replace("|", ids.join(", ")))];
+    const kinds = [...did, ...missed.keys()].flatMap((id) => sim.get(id as number)?.def ?? []), odd = words.filter((w) => { const t = tidyDef(w); return !LITTLE.test(w) && !kinds.some((d) => d.id.split("_").includes(t) || (isDef(t) && wasOnce(d, t))); });
+    const why = [...less, ...(odd.length ? [`did not understand ${odd.map((w) => `"${w}"`).join(", ")}`] : []), ...remarks].join("; ");
+    return { got: !did.size ? "refused" : less.length ? "part" : "taken", ...(why && { why }) };
   }
 
   get failed(): readonly string[] { return this.problems; }
@@ -171,36 +197,35 @@ export class LlmCommander {
   /** Bad reply or timeout: tell the model next turn. */
   fail(text: string): void { this.problems.push(text); }
 
-  private who(sel = ""): Unit[] {
-    const us = this.find(sel), ids = new Set(sel.split(/[,\s]+/).map((s) => Number(s.replace("#", ""))));
-    for (const u of us) this.told.named.set(u.id, ids.has(u.id));
-    return us;
-  }
-  private find(sel: string): Unit[] {
-    const mine = this.mine().filter((u) => u.progress >= 1), s = sel.trim().toLowerCase();
+  /** The words for more than a squad. */
+  private group(s: string): Unit[] | undefined {
+    const mine = this.mine().filter((u) => u.progress >= 1);
     if (s === "idle") return mine.filter((u) => u.def.build && u.def.cls !== "building" && !u.orders.length);
     if (s === "builders" || s === "engineers") return mine.filter((u) => u.def.id === "engineer");
     if (s === "commander") return mine.filter((u) => u.def.id === "commander");
     if (s === "army" || s === "all") return this.fighters(mine);
-    const out = new Set<Unit>();
+  }
+  private who(sel = ""): Unit[] {
+    const mine = this.mine().filter((u) => u.progress >= 1), s = sel.trim().toLowerCase(), out = new Set<Unit>();
     for (const part of s.split(/[,\s]+/).filter(Boolean)) {
       const id = /^#?(\d+)$/.exec(part);
-      const us = id ? mine.filter((v) => v.id === Number(id[1])) : this.fighters(mine).filter((u) => this.squadOf(u.id) === part);
-      for (const u of us) out.add(u);
-      if (!us.length && !/^(and|[&+])$/.test(part)) this.told.unknown.push(part);
+      for (const u of id ? mine.filter((v) => v.id === Number(id[1])) : this.fighters(mine).filter((u) => this.squadOf(u.id) === part)) out.add(u);
     }
-    return [...out];
+    return this.group(s) ?? [...out];
   }
+
+  private extractorAt(spot: { id: string }): Unit | undefined { return this.mine().find((u) => wasOnce(u.def, "mex") && this.sim.spotAt(u.x, u.z)?.id === spot.id); }
 
   /** The extractors an upgrade is for, each as it was named. One that is not there has a reason instead of an id. None at all when no name was given. */
   private extractors(o: LlmOrder): "all" | { name: string; id?: number; why?: string }[] {
     const { sim } = this, who = o.who?.trim() ?? "", where = o.where?.trim().replace(/^home$/i, "") ?? "";
+    this.told.words = []; // what is not a name of one makes the whole text unreadable
     const read = (text: string, numbers: number) => {
       if (/^(all|(all\s+)?extractors|all\s+mex)$/i.test(text)) return "all";
       const names = NAMES.test(text) ? text.match(/#\d+|\b[a-p]?\d+\b(?!%)/gi)! : [];
       if (!names.length || names.filter((n) => /^\d/.test(n)).length > (/mex|extractor/i.test(text) ? 0 : numbers)) throw new Error(`cannot read "${text}": write ids and metal spots, like "#5, m17", or "all"`);
       return names.map((name) => {
-        const spot = spotCalled(sim, name), there = spot && this.mine().find((u) => wasOnce(u.def, "mex") && sim.spotAt(u.x, u.z) === spot);
+        const spot = spotCalled(sim, name), there = spot && this.extractorAt(spot);
         const why = spot ? "you have no extractor there" : sectorCenter(name) ? `that is a sector, metal spots are m1 to m${sim.map.spots.length}` : /^m/i.test(name) ? "no extractor of yours has that name" : undefined;
         return why && !there ? { name, why } : { name, id: there?.id ?? Number(name.replace("#", "")) };
       });
@@ -216,11 +241,11 @@ export class LlmCommander {
     const at = () => { const p = parsePlace(sim, me, o.where ?? ""); if (!p) throw new Error(`unknown place "${o.where ?? ""}"`); return p; };
     const need = (us: Unit[]) => { if (!us.length) throw new Error(`nobody matches "${o.who ?? ""}"`); return us.map((u) => u.id); };
     const target = () => { const m = /#?(\d+)/.exec(o.what ?? o.where ?? ""); if (!m) throw new Error("needs a target id"); return Number(m[1]); };
-    const { named: called, did, missed, unknown, short } = this.told; // for the recording only: nothing here may decide what is done
+    const { names, did, missed, passed, short, remarks } = this.told; // nothing here may decide what is done
     /** Those who are of use for this order. The others have been named for nothing. */
     const only = (us: Unit[], use: (u: Unit) => unknown, why: string) => us.filter((u) => { if (use(u)) return true; missed.set(u.id, why); return false; });
-    /** Those the order picks out itself, by type or number. Only who was named by id can miss it. */
-    const pickOut = (us: Unit[], use: (u: Unit, i: number) => boolean, why: string) => us.filter((u, i) => { if (use(u, i)) return true; if (called.get(u.id)) missed.set(u.id, why); else called.delete(u.id); return false; });
+    /** Those the order picks out itself, by type or number. */
+    const pickOut = (us: Unit[], use: (u: Unit, i: number) => boolean, why: string) => us.filter((u, i) => { if (use(u, i)) return true; passed.set(u.id, why); return false; });
     let through = 0;
     const give = (c: Command) => {
       const took: number[] = [], err = sim.issue(me, c, { turn: this.turn, order: this.place }, took);
@@ -230,7 +255,7 @@ export class LlmCommander {
         else missed.set(id, err ?? (c.c === "order" && c.queue && sim.get(id)!.orders.length >= MAX_ORDERS ? "has no room for more orders" : c.c === "order" && "target" in c.order && c.order.target === id ? "cannot do that to itself" : "cannot do that"));
       }
       else if (!err) did.add(c.factory);
-      else if (c.c !== "produce") missed.set(c.factory, err); // "produce" says itself who refused
+      else missed.set(c.factory, err);
       return err;
     };
     const send = (c: Command) => {
@@ -261,7 +286,7 @@ export class LlmCommander {
         for (let i = 0; i < all; i++) {
           const find = (planned?: ReturnType<typeof this.planned>) => sim.findPlacement(def, near.x, near.z, def === "mex" ? 260 : 340, planned);
           const p = exact ?? find(this.planned(us.filter(goes)));
-          if (!p && i) { this.problems.push(`${label(o)}: room for only ${i} of ${all} beside what is on order`); return null; }
+          if (!p && i) { const e = `room for only ${i} of ${all} beside what is on order`; this.problems.push(`${label(o)}: ${e}`); short.push(e); return null; }
           if (!p) return `no room for ${def} near ${o.where}${find() ? " beside what is on order" : ""}`;
           through = 0;
           const err = send({ c: "order", units: ids, order: { t: "build", def, x: p.x, z: p.z }, queue: o.queue || i > 0 });
@@ -284,26 +309,25 @@ export class LlmCommander {
           if (off && !right.length) return `no finished ${from} has ${def} on order`;
         }
         const pick = named !== "all" && !any ? named : (right.length ? right : able).slice(0, any ? (from ? n : 1) : undefined).map((f) => ({ name: `#${f.id}`, id: f.id, why: undefined }));
-        const words = from && wasOnce(DEFS[def], "mex") ? [] : o.who?.toLowerCase().match(/[a-z]\w*/g) ?? [], kinds = pick.flatMap(({ id }) => sim.get(id ?? 0)?.def ?? []); // extractors() has read them all
-        unknown.push(...words.filter((w) => { const t = tidyDef(w); return !FACTORY.test(w) && !kinds.some((d) => d.id.split("_").includes(w) || (isDef(t) && wasOnce(d, t))); }));
+        if (named === "all") names.push((off ? right : able).map((f) => f.id));
         const took: string[] = [], refused = new Map<string, string[]>(); // why, and who said so
         const refuse = (e: string, name: string) => refused.set(e, [...(refused.get(e) ?? []), name]), seen = new Set<number>();
         for (const { name, id, why } of pick) {
-          if (id === undefined) { refuse(why!, name); continue; }
+          if (id === undefined) { refuse(why!, name); missed.set(name.toLowerCase(), why!); continue; }
           if (seen.has(id)) continue;
           seen.add(id);
           const f = sim.get(id), soon = f?.owner === me && f.progress < 1 && offers(f.def).includes(def); // the sim would fill its queue
           const has = () => (f ? f.queue.reduce((s, q) => s + (q.def === def ? q.n : 0), +(f.making?.def === def)) : 0), had = has();
           const e = soon ? "still being built" : from && off && able.some((u) => u === f && !onOrder(u, def)) ? `${def} is not on order there` : send({ c: "produce", factory: id, def, count: off ? -n : n });
-          if (e) { refuse(e, name); continue; }
+          if (e) { refuse(e, name); missed.set(id, e); continue; }
           took.push(name);
           const moved = Math.abs(has() - had);
           if (from || moved >= wanted) continue; // an upgrade is taken once, whatever the count
           if (moved) short.push(`${name} only ${moved} of ${wanted}`);
           else { did.delete(id); missed.set(id, off ? `has no ${def} on order` : `has no room for more ${def}`); }
         }
-        if (named === "all" || (any && words.some((w) => /^(all|every|each|factories)$/.test(w)))) for (const f of from && off ? right : able) if (!seen.has(f.id)) missed.set(f.id, from && onOrder(f, def) ? `has ${def} on order already` : `only ${pick.length} picked`);
-        if (from && any && took.length === n && n < wanted) short.push(`only ${n} of ${wanted}`);
+        for (const f of able) if (!seen.has(f.id)) passed.set(f.id, from && onOrder(f, def) ? `has ${def} on order already` : `only ${pick.length} picked`);
+        if (from && any && took.length < wanted) short.push(`only ${took.length} of ${wanted}`);
         if (!refused.size) { if (any && from && took.length < n) this.problems.push(`${label(o)}: taken by only ${took.length} of ${n}: ${took.join(", ")}`); return null; }
         const why = [...refused].map(([e, names]) => `refused by ${names.join(", ")}: ${e}`).join(", ");
         if (!took.length) return why;
@@ -323,8 +347,8 @@ export class LlmCommander {
         const all = this.who(o.who || RESERVE), fit = new Set(this.fighters(all));
         let us = only(all, (u) => fit.has(u), "not a fighting unit");
         if (type && isDef(type)) us = pickOut(us, (u) => u.def.id === type, `not a ${type}`);
-        else if (type) short.push(`no unit called "${o.type}", so all types were taken`);
-        if (o.count) us = pickOut(us, (_, i) => i < n, `beyond the ${n} asked for`);
+        else if (type && !/^(all|any)$/.test(type)) remarks.push(`no unit called "${o.type}", so all types were taken`);
+        if (o.count) us = pickOut(us, (_, i) => i < n, `only ${n} taken`);
         if (o.count && us.length < wanted) short.push(`only ${us.length} of ${wanted}`);
         for (const id of need(us)) did.add(id);
         for (const s of this.squads.values()) for (const u of us) s.delete(u.id);
