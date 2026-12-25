@@ -17,7 +17,7 @@ bun run dev      # the same with hot reload
 ```
 
 To open it from another machine, name the host it is reached by:
-`HOST=0.0.0.0 ALLOW_HOST=my-machine.example.ts.net bun start`. Anyone who can reach that address can start LLM matches on your account.
+`HOST=0.0.0.0 ALLOW_HOST=my-machine.example.ts.net bun start`. Anyone who can reach that address can start LLM matches on your account, and fill your disk with recordings.
 
 `bun run build` writes the page without the server to `dist/`. GitHub Pages gets a new one on every push to `main` (`.github/workflows/pages.yml`).
 
@@ -110,6 +110,17 @@ bun scripts/llm-match.ts --a claude-sonnet-5-6 --b claude-haiku-5-5 --gap 0
 
 `--gap` is the least number of game seconds between reports. The other options are at the top of the script.
 
+## Recordings
+
+Every match in the browser and every `scripts/llm-match.ts` match is recorded, in a folder of its own under `recordings/`, such as `2026-12-05_21-14-03_map7_opus-5-6_vs_script-hard`. There is nothing to turn on. The recordings stay on the machine that runs the server, and are sent nowhere else. If you open the game from another machine, that is still where they end up. Once a match is over, its folder can be deleted.
+
+- `log.jsonl.gz` is for reading: one JSON object per line, each with its tick. The first line has the version of the game, which is the commit, with `-dirty` when anything in the repository had been changed or a file the game is made from was not in git, or "unknown" (packages in `node_modules` are not looked at), and all the numbers of every unit. Then come all orders and what became of them, the economy of both sides every second, what was built and lost and who did it, and what each side had found out. For an LLM it also has every report and every answer, word for word, with time, tokens and price. For a person it has what was selected, the camera and the pauses. `gzcat log.jsonl.gz | jq 'select(.e == "answer")'` shows the answers.
+- `drawing.bin.gz` is for playing the match back later: where everything was and what it did, twice a second, and every shot. Nothing shows it yet.
+
+The files are gzipped when the match ends. One that was cut off can be read up to there. `scripts/llm-match.ts` also finishes its recording when you stop it with Ctrl-C or it gives up after 13 failed turns. If it cannot save, the match goes on, and it says at the end whether the recording is whole. If the server is restarted during a match, the recording goes on in the same folder, and if its files are deleted, the page sends them again. The page keeps trying for ten minutes. The small file `.key` is how the server finds the folder again. A match takes a few hundred KB, and the server stops at 50 MB before gzipping. `RECORDINGS=some/folder` puts them somewhere else.
+
+You can save the recording as a file yourself for as long as the server has not confirmed that it has all of it: with "Save recording" when the match ends, or "Save last match" in the menu, until the next match begins. On the public page there is no server, so that is the only way to keep a recording there.
+
 ## Code
 
 | | |
@@ -117,9 +128,10 @@ bun scripts/llm-match.ts --a claude-sonnet-5-6 --b claude-haiku-5-5 --gap 0
 | `src/sim/` | the game itself: no browser, no clock, no `Math.random`. The same seed and orders give the same match |
 | `src/ai/` | the scripted opponent |
 | `src/llm/` | report, brief, reply format and order translation for LLM players |
+| `src/record/` | writes a match down, and reads it again. The log is described in `log.ts`, the drawing in `drawing.ts` |
 | `src/audio/` | the sounds, computed in code; what is heard, how loud and from which side |
 | `src/render/` | three.js: terrain, instanced models, strategic icons, particles, camera |
 | `src/input/`, `src/ui/` | touchpad, mouse and keyboard; panels, minimap and graphs |
 | `server/` | serves the page and holds the LLM sessions |
 
-`bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`. After a change to them, run `bun scripts/fights.ts`: armies of equal price fight it out, and it fails if a unit no longer beats what it is meant to beat.
+`bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`. After a change to them, run `bun scripts/fights.ts`: armies of equal price fight it out, and it fails if a unit no longer beats what it is meant to beat. After a change to the match itself or to the recorder, run `bun scripts/check-recording.ts`: it plays 20 maps and checks that a recording leaves the match as it was, gives the same match again, and holds all that happened and all that is drawn.
