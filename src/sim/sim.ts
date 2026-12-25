@@ -1,4 +1,4 @@
-import { CELL, COLS, DEFS, LAUNCH, OVERCHARGE, TICK, UNIT_CAP, WORLD, WRECK_SHARE, offers, wasOnce, oneOf, worth, type DefId, type UnitDef, type WeaponKind } from "./defs.ts";
+import { CELL, COLS, DEFS, OVERCHARGE, TICK, UNIT_CAP, WORLD, WRECK_SHARE, offers, wasOnce, oneOf, worth, type DefId, type UnitDef, type WeaponKind } from "./defs.ts";
 import { generateMap, heightAt, SEA, type GameMap, type MetalSpot } from "./map.ts";
 import { Nav } from "./nav.ts";
 import { Rng } from "./rng.ts";
@@ -23,8 +23,6 @@ export interface Unit {
   px: number; pz: number; py: number; pheading: number; pturret: number;
   hp: number; progress: number; dead: boolean;
   orders: Order[]; target: number; reload: number; overcharge: number; lastHit: number;
-  /** when an aircraft left its factory, and which way. Only the picture asks */
-  left: { tick: number; way: number } | null;
   ax: number; az: number; pass: number;
   hasGoal: boolean; gx: number; gz: number; fx: number; fz: number; stop: number; arrived: boolean;
   /** where the goal was when it last counted as a new one */
@@ -189,12 +187,12 @@ export class Sim {
   // ----------------------------------------------------------------- creation
 
   spawn(defId: DefId, owner: number, x: number, z: number, progress: number): Unit {
-    const def = DEFS[defId], y = this.height(x, z) + (def.cls === "air" ? LAUNCH : 0);
+    const def = DEFS[defId], y = this.height(x, z) + (def.cls === "air" ? 20 : 0);
     const u: Unit = {
       id: this.nextId++, def, owner, x, z, y, heading: 0, turret: 0, speed: 0,
       px: x, pz: z, py: y, pheading: 0, pturret: 0,
       hp: def.hp * Math.max(0.05, progress), progress, dead: false,
-      orders: [], target: 0, reload: 0, overcharge: 0, lastHit: -999, left: null, ax: x, az: z, pass: 0,
+      orders: [], target: 0, reload: 0, overcharge: 0, lastHit: -999, ax: x, az: z, pass: 0,
       hasGoal: false, gx: 0, gz: 0, fx: 0, fz: 0, stop: 0, arrived: false, fromX: 0, fromZ: 0, wx: 0, wz: 0, hasWay: false, stuck: 0, lastD: 1e9, way: 0, lastWay: 0,
       job: null, queue: [], repeat: false, making: null, rally: null, cells: null, spot: null,
     };
@@ -561,7 +559,6 @@ export class Sim {
     } else { x = f.x; z = f.z; }
     const u = this.spawn(def.id, f.owner, x, z, 1);
     u.heading = u.pheading = u.turret = u.pturret = a;
-    if (def.cls === "air") u.left = { tick: this.tick, way: a };
     p.stats.built++;
     this.fx.push({ k: "done", owner: p.id, x, z, def: def.id });
     if (f.rally) u.orders.push({ t: "move", x: f.rally.x + this.rng.range(-26, 26), z: f.rally.z + this.rng.range(-26, 26), fx: f.rally.x, fz: f.rally.z });
