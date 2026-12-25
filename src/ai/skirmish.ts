@@ -28,10 +28,11 @@ export const levelIncome = (l: Level) => LEVELS[l].income;
 
 /**
  * When a Sindre starts a fusion plant, and once that stands a Forge: `income`, metal per second; `metal`, what is in store. They cost matches when begun with little in store, or with the Forge first.
- * `flow`: metal per second that is enough whatever is in store. Who spends all it earns never has much there, and would never begin a Forge.
+ * `flow`: metal per second that is enough whatever is in store. Metal from wrecks counts here, as in `income`. Who spends all it earns never has much there, and would never begin a Forge.
  * `sindre`: metal per second without wrecks that is enough to make one. Made earlier it has little to do, and wins nothing. `room`: how far from home it looks for a place, because by then the base is full.
+ * A model is told these numbers too.
  */
-const BIG = { sindre: 40, income: 45, metal: 700, flow: 90, room: 600 };
+export const BIG = { sindre: 40, income: 45, metal: 700, flow: 90, room: 600 };
 /** Metal per second without what comes from wrecks, which is gone in a moment. */
 const lasting = (p: Player) => p.incM - p.wreckM;
 

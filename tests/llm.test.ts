@@ -84,7 +84,7 @@ describe("report", () => {
     expect(line()).toMatch(new RegExp(`^ENGINEERS #${two.id} engineer_2 ${at} building fusion at `));
   });
 
-  test("tells when a Sindre is attacked, or lost with half a Forge behind it", () => {
+  test("tells when a Sindre is attacked, or lost with an unfinished Forge behind it", () => {
     const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, two = s.spawn("engineer_2", 0, b.x + 40, b.z, 1);
     const at = s.findPlacement("forge", b.x + 80, b.z + 80)!; s.issue(0, { c: "order", units: [two.id], order: { t: "build", def: "forge", ...at } });
     s.issue(0, { c: "order", units: [b.id], order: { t: "move", x: b.x - 300 * Math.sign(b.x - WORLD / 2), z: b.z } }); // or he would go on with it
@@ -107,8 +107,8 @@ describe("report", () => {
     expect(a).toContain("land_factory_2 makes: engineer, scout, raider, tank, artillery, flak, heavy_tank, sniper, engineer_2.");
     expect(a).toContain("land_factory makes: engineer, scout, raider, tank, artillery, flak.");
     expect(a).toContain("forge makes: jotun.");
-    expect(a).toContain("Builders (commander, engineer, engineer_2) can build: mex, solar, land_factory, air_factory, laser_tower, aa_tower, bastion, radar, silo, fabricator. Only an engineer_2 can also start: fusion, forge. Any builder can assist one that has begun.\n");
-    expect(a).toContain("One engineer_2 is enough for a fusion and a forge. A fusion costs 2200 M and 9000 E, and gives as much as 22 solars.");
+    expect(a).toContain("Builders (commander, engineer, engineer_2) can build: mex, solar, land_factory, air_factory, laser_tower, aa_tower, bastion, radar, silo, fabricator. Only an engineer_2 can start: fusion, forge. Any builder can assist one that has begun. An engineer_2 builds 3 times as fast as an engineer.\n");
+    expect(a).toContain("One engineer_2 is enough for a fusion and a forge, and of little use before about 40 M/s. A fusion costs 2200 M and 9000 E, and gives as much as 22 solars.");
     expect(a).toContain("air_factory makes: fighter, bomber."); expect(a).toContain("air_factory_2 makes: fighter, bomber, heavy_fighter, heavy_bomber.");
     expect(a).toContain('A finished air_factory becomes an air_factory_2 with {"do":"produce","who":"#31","what":"air_factory_2"}.');
     expect(a.split("\n").find((l) => l.startsWith("- heavy_bomber: "))).toEndWith("dps 229 vs ground, but only 38 vs units and commanders");
@@ -120,6 +120,18 @@ describe("report", () => {
     expect(a).toContain('A finished mex becomes a mex_2 with {"do":"produce","who":"#31","what":"mex_2"}.');
     expect(a).toContain("The line EXTRACTORS in the report has both."); expect(a).toContain("It costs 700 M and 6000 E and stops that factory for 45 seconds, less if assisted."); expect(a).toContain("Upgrading extractors paid from an income of about 25 M/s,"); expect(a).toContain("an extractor goes on mining"); expect(a).toContain("An extractor upgrade costs 260 M and earns it back in about 87 seconds."); expect(a).not.toContain("mex makes:"); expect(a).not.toContain("mex_2 makes:");
   });
+});
+
+/** What was measured: a plant and then a Forge begun by this rule cost no matches. That an early plant alone costs any was not. */
+test("the brief says when a fusion plant and a Forge cost no matches, with the numbers the script plays by, and no more than that", () => {
+  const a = buildBrief(duel(), 0, "");
+  expect(a).toContain("A fusion and then a forge cost no matches when each was begun above 45 M/s with 700 M in store, or above 90 M/s whatever was in store. Begun with little in store, or with the forge first, they did. One jotun takes 52000 E.");
+  expect(a).not.toContain("begun earlier");
+});
+
+test("a Sindre's line says how much faster it builds than a Brokk, as the table has it", () => {
+  const { role, build } = DEFS.engineer_2, said = /\bbuilds (two|three|four) times as fast as the small builder\b/.exec(role)?.[1] ?? role;
+  expect(said).toBe(["two", "three", "four"][build!.power / DEFS.engineer.build!.power - 2]!);
 });
 
 describe("the brief against the game", () => {
@@ -675,7 +687,7 @@ describe("orders", () => {
       expect(tell({ do: "squad", who: "reserve", what: "engineer guard" })).toEqual([]); expect([...c.squads.keys()]).toEqual(["engineer_guard"]);
     });
     test("the brief says so, and who has the commander among them", () => {
-      expect(buildBrief(duel(), 0, "")).toContain('a builder type like "engineer_2" (all of that type), "idle" (idle builders and the commander), "builders" (without the commander), or "army"');
+      expect(buildBrief(duel(), 0, "")).toContain('a builder type like "engineer_2" (all of that type), "idle" (idle builders, the commander too), "builders" (without the commander), or "army"');
     });
   });
 

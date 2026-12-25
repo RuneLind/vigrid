@@ -120,7 +120,7 @@ const spec: Record<DefId, Spec> = {
     weapon: { kind: "laser", range: 270, damage: 1250, reload: 4, speed: 0, splash: 0, hits: "ground" },
   },
   engineer_2: {
-    name: "Sindre", role: "heavy builder: three times as fast as the level 1 builder, and the only one that can start a fusion plant or a Forge. Unarmed",
+    name: "Sindre", role: "heavy builder: builds three times as fast as the small builder, and is the only one that can start a fusion plant or a Forge. Unarmed",
     cls: "ground", level: 2, metal: 300, energy: 2500, work: 240, hp: 900, radius: 7.5, height: 12, speed: 34, turn: 2.6, vision: 180,
     build: { power: 15, range: 90, options: [...STRUCTURES, ...BIG_WORKS] },
   },
@@ -243,7 +243,7 @@ export const wasOnce = (d: UnitDef, id: DefId): boolean => d.id === id || (!!d.f
 
 /** A builder of either level, but not the commander. */
 export const isEngineer = (d: UnitDef): boolean => !!d.build && d.cls === "ground" && d.id !== "commander";
-/** Whether something that moves can start this building. Helping with one that has begun takes no more than any builder. */
+/** Whether something that moves can start this building. Any builder can help with one that has begun. */
 export const starts = (d: UnitDef, id: DefId): boolean => d.cls !== "building" && !!d.build?.options.includes(id);
 
 /** All that can be ordered in a building: what it makes, and what it can be upgraded to. */
