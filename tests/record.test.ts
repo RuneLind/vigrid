@@ -318,6 +318,18 @@ describe("taken, in part, or refused", () => {
     expect(one(fusion)).toEqual(["refused", takes]);
   });
 
+  test("a word for a group that has nobody in it named nobody", () => {
+    const d = answers(), { n, one, b, e, e2, t, foe } = d, move = { do: "move", where: "M7" };
+    const rows = (busy: boolean): [object, string[]][] => [
+      [{ ...move, who: `engineer_2, ${n(t)}` }, ["taken", nobody("engineer_2")]], [{ ...move, who: `${n(t)}, Sindre , gamma,` }, ["taken", nobody("Sindre", "gamma")]], [{ ...move, who: "engineer_2" }, ["refused", 'nobody matches "engineer_2"']],
+      [{ ...move, who: `idle, ${n(t)}` }, ["taken", ...(busy ? [nobody("idle")] : [])]], ...(busy ? [[{ ...move, who: "idle" }, ["refused", 'nobody matches "idle"']] as [object, string[]]] : []),
+      [{ do: "overcharge", who: "idle", what: n(foe) }, ["taken", `${busy ? `${nobody("idle")}; ` : ""}${picked(b)}`]], [{ do: "overcharge", who: "commander, idle", what: n(foe) }, ["taken", ...(busy ? [nobody("idle")] : [picked(b)])]],
+      [{ do: "build", what: "fusion", who: "gamma", where: "home" }, ["refused", 'nobody matches "gamma", and only an engineer_2 can start a fusion: a land_factory_2 makes one. Any builder can assist one that has begun']],
+    ];
+    const all = [false, true].flatMap((busy) => rows(busy).map(([o, want]) => ({ busy, o, want })));
+    expect(all.map(({ busy, o }) => { for (const u of [b, e, e2]) u.orders = busy ? [{ t: "move", x: 1, z: 1 }] : []; return { busy, o, want: one(o) }; })).toEqual(all);
+  });
+
   test("a squad of a type that is not there, or of more than there are", () => {
     const { one } = answers();
     expect(one({ do: "squad", who: "reserve", what: "alpha", type: "tanke" })).toEqual(["taken", 'no unit called "tanke", so all types were taken']);

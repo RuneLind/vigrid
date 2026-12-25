@@ -189,7 +189,8 @@ export class LlmCommander {
   private who(sel = ""): Unit[] {
     const { sim, me } = this, { ids, missed } = this.told, mine = this.mine().filter((u) => u.progress >= 1);
     // a fixed word stands alone between the commas: "#9 engineer_2" is one unit, written as in the report
-    const named = sel.split(",").flatMap((some) => this.fixed(some, mine) ?? this.items(some, (item) => {
+    const group = (word: string) => { const us = this.fixed(word, mine); if (us && !us.length) this.told.nobody.add(word.trim()); return us; };
+    const named = sel.split(",").flatMap((some) => group(some) ?? this.items(some, (item) => {
       const id = Number(/^#?(\d+)$/.exec(item)?.[1] ?? NaN), u = mine.find((v) => v.id === id);
       if (Number.isNaN(id)) return this.fighters(mine).filter((v) => this.squadOf(v.id) === item.toLowerCase());
       ids.add(id);
@@ -265,8 +266,11 @@ export class LlmCommander {
         const def = tidyDef(o.what);
         if (!isDef(def) || DEFS[def].cls !== "building") return `no structure called "${o.what}"`;
         if (DEFS[def].from) return `${def} is an upgrade: tell a ${DEFS[def].from} to produce it`;
-        const near = at(), us = only(only(this.who(o.who), (u) => u.def.build && u.def.cls !== "building", "not a builder"), (u) => starts(u.def, def), `cannot start ${oneOf(def)}`, byId);
-        if (!us.length && DEF_IDS.some((id) => DEFS[id].build && DEFS[id].cls !== "building" && !starts(DEFS[id], def))) return this.takes(def);
+        const near = at(), named = this.who(o.who), us = only(only(named, (u) => u.def.build && u.def.cls !== "building", "not a builder"), (u) => starts(u.def, def), `cannot start ${oneOf(def)}`, byId);
+        if (!us.length && DEF_IDS.some((id) => DEFS[id].build && DEFS[id].cls !== "building" && !starts(DEFS[id], def))) {
+          const wrong = o.who?.trim() && !named.length && ![...byId].some((id) => sim.get(id)?.owner === me); // one still being made is somebody
+          return `${wrong ? `nobody matches "${o.who}", and ` : ""}${this.takes(def)}`;
+        }
         // the others named keep what they had, and this order does not count as one to them
         const ids = need(us), sector = sectorCenter(o.where ?? ""), spot = def === "mex" ? sim.spotAt(near.x, near.z, 24) : undefined;
         if (spot && sim.spotOwner(spot.id) === me) return `${spot.id} already has your extractor`;

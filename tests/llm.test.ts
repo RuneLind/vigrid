@@ -633,15 +633,20 @@ describe("orders", () => {
     test("is refused to the others, and the model hears what it takes", () => {
       const why = (what: string, have: string) => `only an engineer_2 can start a ${what}: ${have}. Any builder can assist one that has begun`;
       for (const what of ["fusion", "forge"] as const) {
-        const none = crew(false), one = crew(), site = none.s.spawn("engineer_2", 1, 1024, 1024, 1); site.owner = 1;
+        const none = crew(false), one = crew(); none.s.spawn("engineer_2", 1, 1024, 1024, 1);
         for (const [t, have] of [[none, "a land_factory_2 makes one"], [one, `you have #${one.two!.id}`]] as const) for (const who of [t.id(t.b), t.id(t.e), t.id(t.b, t.e), "commander"]) {
           expect(t.say(t.by(who, what))).toEqual([`build ${what} by ${who} at home: ${why(what, have)}`]);
           expect(t.all.map((u) => t.work(u))).toEqual(t.all.map(() => ["move"]));
         }
         expect(none.say(none.by("builders", what))).toEqual([`build ${what} by builders at home: ${why(what, "a land_factory_2 makes one")}`]);
-        // the same for a tank, for a kind of which none is left, and for nobody at all
-        for (const [t, have] of [[none, "a land_factory_2 makes one"], [one, `you have #${one.two!.id}`]] as const) for (const who of [t.id(t.s.spawn("tank", 0, 1024, 900, 1)), "engineer", "#999", ...(t === none ? ["engineer_2"] : [])])
-          expect(t.say(t.by(who, what))).toEqual([`build ${what} by ${who} at home: ${why(what, have)}`]);
+        for (const [t, have] of [[none, "a land_factory_2 makes one"], [one, `you have #${one.two!.id}`]] as const) {
+          // the same for a tank, for one still being made, and when nobody is named
+          const half = t.s.spawn("engineer", 0, 1024, 930, 0.5), foe = t.s.spawn("engineer_2", 1, 1024, 960, 1);
+          for (const who of [t.id(t.s.spawn("tank", 0, 1024, 900, 1)), "engineer", t.id(half), `gamma, ${t.id(t.e)}`]) expect(t.say(t.by(who, what))).toEqual([`build ${what} by ${who} at home: ${why(what, have)}`]);
+          for (const who of [undefined, "", " "]) expect(t.say({ do: "build", what, who, where: "home" })).toEqual([expect.stringMatching(new RegExp(`: ${why(what, have)}$`))]);
+          // a name that is nobody's comes first
+          for (const who of ["gamma", "gamma, delta", "#999", t.id(foe), "idle", ...(t === none ? ["engineer_2"] : [])]) expect(t.say(t.by(who, what))).toEqual([`build ${what} by ${who} at home: nobody matches "${who}", and ${why(what, have)}`]);
+        }
         // what any builder can start takes no special one
         expect(none.say(none.by("#999", "solar"))).toEqual(['build solar by #999 at home: nobody matches "#999"']);
         expect(none.say(none.by(none.id(none.e), what), none.by(none.id(none.e), "solar"))).toEqual([expect.stringContaining("only an engineer_2")]); expect(none.work(none.e)).toEqual(["solar"]);
