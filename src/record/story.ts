@@ -259,7 +259,7 @@ export function tell({ lines, whole }: ReturnType<typeof readLog>): Story {
       if (!t) turns.push((t = { side: l.side, turn: l.turn, tick: l.tick, state: "none", asked: [], heard: [] }));
       const { text, ms, inTokens, outTokens, costUsd } = l, side = sides[l.side];
       Object.assign(t, { state: l.e === "answer" ? "answered" : "failed", back: l.tick, text, ms, inTokens, outTokens, costUsd }, l.e === "failed" && { why: l.why });
-      if (!side || (l.e === "failed" && text === undefined && inTokens == null && costUsd == null && ms == null)) break; // it never came to the model. Only what was asked has a time, and may have cost something also when nothing came back
+      if (!side || (l.e === "failed" && text === undefined && inTokens == null && costUsd == null && ms == null)) break; // it never came to the model, or the match was closed while it was thinking, which is not counted. One with a time was asked, and may have cost something also when nothing came back
       if (typeof costUsd === "number") side.cost = (side.cost ?? 0) + costUsd; else side.unpriced++;
       const n = (side.tokens ??= { in: 0, out: 0, more: false });
       n.in += inTokens ?? 0; n.out += outTokens ?? 0; n.more ||= inTokens == null || outTokens == null;
