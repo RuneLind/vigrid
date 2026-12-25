@@ -115,6 +115,46 @@ describe("a click on a mark in the line of time opens what its text names", () =
     }
   });
 
+  test("a second click without moving opens what is under the pointer now, when the page was scrolled in between", async () => {
+    const h = hand(await open(MODELS, ...UNITS, ...TALK, ...FALL, end(950)));
+    h.point("Ember refused", 140); expect(h.click("Ember refused", 140)).toBe("Turns: Turn 2 of Ember (Sonnet 5.6), order build gate at home");
+    expect(h.click("Ember refused", 140)).toBe("Turns: Turn 2 of Ember (Sonnet 5.6), order build gate at home"); // not scrolled
+    expect([h.click("Fjord refused", 142), h.now()]).toEqual(["Turns: Turn 2 of Fjord (Haiku 5.5), order build wall at home", 142]);
+    h.point("Ember lost", 150); h.click("Ember lost", 150);
+    h.click("Fjord lost", 60); expect(h.now()).toBeCloseTo(60, -1); // no mark there, so the moment
+    // a finger leaves before its click comes, and moves nothing: two marks three pixels from each other
+    const v = await open(MODELS, ...UNITS, lost(5000, 5, "tank", 1, foe), lost(5030, 8, "tank", 1, foe), end(12_000)), f = hand(v), tap = (tick: number) => { (v["time"]["cv"] as unknown as El).onpointerleave!(); return f.click("Ember lost", tick, 0.5); };
+    expect([tap(5000), tap(5030)]).toEqual(["Units: Huskarl #5, Huskarl #5 of Ember", "Units: Huskarl #8, Huskarl #8 of Ember"]);
+  });
+
+  test("a click after the match was read again opens the turn of the new log, though the pointer has not moved", async () => {
+    const lines = [...UNITS, ...TALK, { tick: 950, e: "camera", ms: 9, x: 1, z: 1, dist: 9 }], v = await open(MODELS, ...lines), h = hand(v), { s } = await open(MODELS, ...lines, report(0, 3, 950));
+    for (const before of ["named", "opened"]) {
+      h.point("Ember refused", 140); if (before === "opened") h.click("Ember refused", 140);
+      v.renew(s); expect(h.click("Ember refused", 140)).toBe("Turns: Turn 2 of Ember (Sonnet 5.6), order build gate at home");
+      const { items, on, page } = v["turns"] as unknown as { items: object[]; on: object; page: El };
+      expect([before, items.includes(on), page.querySelectorAll("button").slice(0, 2).map((b) => b.disabled)]).toEqual([before, true, [false, false]]);
+    }
+  });
+
+  test("of several filters only those that hide it are taken off", async () => {
+    const v = await open(MODELS, ...UNITS, ...TALK, ...FALL, end(950)), h = hand(v), turns = v["turns"] as unknown as Record<"sidePick" | "statePick" | "count", El>, orders = v["orders"] as unknown as Record<"sidePick" | "kindPick" | "unitPick" | "chip" | "count", El>;
+    const set = (e: El, to: string) => { e.value = to; (e.onchange ?? (e as unknown as { oninput(): void }).oninput)(); }, moat = () => { h.point("Ember refused", 40); return h.click("Ember refused", 40); };
+    const listed = () => [turns.sidePick.value, turns.statePick.value, turns.count.textContent];
+    set(turns.sidePick, "1"); set(turns.statePick, "failed"); expect(moat()).toContain("order build moat"); expect(listed()).toEqual(["1", "", "2 turns"]);
+    set(turns.sidePick, "0"); set(turns.statePick, "refused"); expect(moat()).toContain("order build moat"); expect(listed()).toEqual(["", "refused", "4 turns"]);
+
+    h.to("Orders");
+    const asked = (side: string, kind: string, unit: string) => { set(orders.sidePick, side); set(orders.kindPick, kind); set(orders.unitPick, unit); return [moat(), orders.sidePick.value, orders.kindPick.value, orders.unitPick.value, orders.chip.hidden ? "" : orders.chip.textContent, orders.count.textContent]; }, found = "Orders: 0:04 build moat at home of side 1";
+    expect(asked("1", "taken", "")).toEqual([found, "1", "", "", "", "2 orders"]);
+    expect(asked("0", "refused", "moat")).toEqual([found, "", "refused", "moat", "", "1 order"]);
+    expect(asked("1", "refused", "tank")).toEqual([found, "1", "refused", "", "", "2 orders"]);
+    v["orders"].only({ turn: v.s.turns.find((t) => t.side === 1 && t.turn === 1)!, place: 0 }); const chip = orders.chip.textContent!; expect(chip).toContain("Turn 1 of Ember");
+    expect(asked("1", "taken", "")).toEqual([found, "1", "", "", chip, "1 order"]);
+    v["orders"].only({ turn: v.s.turns.find((t) => t.side === 0 && t.turn === 1)!, place: 1 });
+    expect(asked("1", "refused", "")).toEqual([found, "1", "refused", "", "", "2 orders"]);
+  });
+
   test("where there is no mark it goes to the moment, in the view that is open", async () => {
     const h = hand(await open(MODELS, ...UNITS, ...TALK, ...FALL, end(950)));
     expect(h.point("Fjord lost", 60)).toBe("0:06");

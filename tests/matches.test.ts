@@ -269,6 +269,20 @@ describe("\"Read what is new\"", () => {
     expect([p.m["view"]!["time"]["now"], (turns()["page"] as unknown as El).querySelector(".asked .on .text")?.textContent]).toEqual([777, "build castle"]);
   });
 
+  test("keeps the places in the other views too, also when the answer to the open turn is what is new", async () => {
+    const p = await served({}), [report, ...rest] = round(31); await p.open(0, jsonl([HEAD, ...rounds(30), report!]));
+    const v = p.m["view"]!, box = (tab: "turns" | "units" | "economy", what: string) => (v[tab].box as unknown as El).querySelectorAll(what)[0]!;
+    v["show"]("Units"); v["units"].open(21); box("units", ".story").scrollTop = 11; box("units", ".tables").scrollTop = 12;
+    v["show"]("Economy"); box("economy", ".then").scrollTop = 13;
+    const places = () => { const all = [[box("turns", ".report"), box("turns", ".answer"), box("turns", "ol")].map((e) => e?.scrollTop)]; v["show"]("Units"); all.push([box("units", ".story"), box("units", ".tables")].map((e) => e.scrollTop)); v["show"]("Economy"); all.push([box("economy", ".then").scrollTop]); return all; };
+    v["show"]("Turns"); v["turns"].open(v.s.turns[4]!, 1); box("turns", ".report").scrollTop = 33; box("turns", ".answer").scrollTop = 22; box("turns", "ol").scrollTop = 44;
+    v["show"]("Orders"); await p.again(jsonl([HEAD, ...rounds(30), report!, ...rest.slice(0, 1)]));
+    expect(Object.entries(v["views"]).filter(([, w]) => !w.box.hidden).map(([t]) => t)).toEqual(["Orders"]);
+    v["show"]("Turns"); expect(places()).toEqual([[33, 22, 44], [11, 12], [13]]);
+    v["show"]("Turns"); v["turns"].open(v.s.turns.find((t) => t.turn === 31)!); box("turns", ".report").scrollTop = 55;
+    v["show"]("Orders"); await p.again(jsonl([HEAD, ...rounds(31)])); v["show"]("Turns"); expect(box("turns", ".asked").textContent).toContain("no such type"); expect(places()[0]).toEqual([55, 0, 0]);
+  });
+
   test("keeps the filter for one turn, and the chosen unit or type", async () => {
     const p = await served({ playing: true }); await p.open(0, jsonl([HEAD, ...rounds(3)]));
     p.m["view"]!["show"]("Orders"); p.m["view"]!["orders"].only({ turn: p.m["view"]!.s.turns[2]!, place: 0 }); const chip = p.m["view"]!["orders"]["chip"].textContent;

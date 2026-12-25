@@ -65,7 +65,8 @@ export class MatchView {
   renew(s: Story): void {
     const { now } = this.time;
     this.s = s;
-    onward(() => { for (const v of Object.values(this.views)) v.renew(s); }, () => this.tabs[this.tab]);
+    // each is shown meanwhile, as the place in a hidden text can be neither read nor set. Nothing of it is painted
+    onward(() => { for (const v of Object.values(this.views)) { const { hidden } = v.box; v.box.hidden = false; v.renew(s); v.box.hidden = hidden; } }, () => this.tabs[this.tab]);
     this.graphs.renew(s.graphs);
     this.time.renew(s); this.time.mark(now); // the views have told it theirs
   }
@@ -100,17 +101,19 @@ class TimeLine {
   private tip = el("p", { className: "tip" });
   now = 0;
   private marks: Mark[] = [];
-  /** What the pointer is at, as it was read out. A click opens that: its own place is in whole pixels, and many marks can share one. */
+  /** What the pointer is at, for as long as the text says so. A click opens that: its own place is in whole pixels, and many marks can share one. */
   private aim: { tick: number; mark?: Mark } | undefined;
+  /** What the last click opened. Of the marks under the next one it comes first, if the pointer has not moved */
+  private last: Mark | undefined;
 
   constructor(private s: Story, private pick: (tick: number, mark?: Mark) => void) {
     this.box = el("div", { className: "timeline", tabIndex: 0, role: "slider", ariaLabel: "Moment of the match", ariaValueMin: "0" }, this.cv, this.tip);
     this.renew(s);
     const from = (e: MouseEvent) => { const r = this.cv.getBoundingClientRect(); return Math.round(Math.min(1, Math.max(0, (e.clientX - r.left - LABEL) / (r.width - LABEL - 8))) * this.s.length); };
     const near = (e: MouseEvent) => { const r = this.cv.getBoundingClientRect(), t = from(e), lane = Math.floor((e.clientY - r.top) / LANE), within = (this.s.length / Math.max(1, r.width - LABEL)) * 4; return this.marks.filter((m) => m.lane === lane && Math.abs(m.tick - t) <= within).sort((a, b) => Math.abs(a.tick - t) - Math.abs(b.tick - t)); };
-    this.cv.onpointermove = (e) => { const [m, ...more] = near(e); this.aim = { tick: m?.tick ?? from(e), mark: m }; this.say(m ? `${at(m.tick)} · ${m.text}${more.length ? `, and ${more.length} more here` : ""}` : at(from(e))); };
-    this.cv.onpointerleave = () => { this.aim = undefined; this.say(); };
-    this.cv.onclick = (e) => { const [mark] = near(e), { aim = { tick: mark?.tick ?? from(e), mark } } = this; pick(aim.tick, aim.mark); };
+    this.cv.onpointermove = (e) => { const [m, ...more] = near(e); this.say(m ? `${at(m.tick)} · ${m.text}${more.length ? `, and ${more.length} more here` : ""}` : at(from(e)), { tick: m?.tick ?? from(e), mark: m }); };
+    this.cv.onpointerleave = () => this.say();
+    this.cv.onclick = (e) => { const all = near(e), mark = all.find((m) => m === this.last) ?? all[0], { aim = { tick: mark?.tick ?? from(e), mark } } = this; pick(aim.tick, aim.mark); this.last = aim.mark; };
     this.box.onkeydown = (e) => {
       const to = ({ ArrowLeft: this.now - 50, ArrowDown: this.now - 50, ArrowRight: this.now + 50, ArrowUp: this.now + 50, PageDown: this.now - 600, PageUp: this.now + 600, Home: 0, End: this.s.length } as Record<string, number>)[e.key];
       if (to === undefined || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -120,7 +123,7 @@ class TimeLine {
     this.mark(0);
   }
   renew(s: Story): void { this.s = s; this.marks = marksOf(s); this.box.setAttribute("aria-valuemax", String(Math.round(s.length / 10))); }
-  private say(text = `At ${at(this.now)}. Point at a mark to read it, and click to open it`): void { this.tip.textContent = text; }
+  private say(text = `At ${at(this.now)}. Point at a mark to read it, and click to open it`, aim?: typeof this.aim): void { this.tip.textContent = text; this.aim = aim; this.last = undefined; }
   mark(tick: number): void { this.now = tick; this.box.setAttribute("aria-valuenow", String(Math.round(tick / 10))); this.box.setAttribute("aria-valuetext", at(tick)); this.say(); this.draw(); }
 
   draw(): void {
@@ -180,7 +183,10 @@ class TurnsView implements View {
   /** After another choice of what to list: the first of them, when the open one is not among them. */
   private narrow(): void { this.list(); const [first] = this.items; if (first && !this.items.includes(this.on!)) { this.rows.show(0); this.draw(first); } else this.draw(this.on); }
   open(t: Turn, place?: number): void {
-    if (!this.items.includes(t)) { this.filter = {}; this.sidePick.value = this.statePick.value = ""; this.list(); }
+    if (!this.items.includes(t)) {
+      const { side, state } = this.filter, f: TurnFilter = this.filter = Object.assign({}, ...[{ side }, { state }].filter((one) => filterTurns(this.s, one).includes(t)));
+      this.sidePick.value = `${f.side ?? ""}`; this.statePick.value = f.state ?? ""; this.list();
+    }
     this.rows.show(this.items.indexOf(t));
     this.draw(t, place);
     this.page.querySelector(".asked .on")?.scrollIntoView({ block: "nearest" });
@@ -275,8 +281,12 @@ class OrdersView implements View {
     this.detail(chosen);
   }
   /** Shows only the orders that fit. */
-  only(f: Filter): void { this.filter = { ...f }; this.sidePick.value = this.kindPick.value = this.unitPick.value = ""; this.update(); }
-  open(r: OrderRow): void { if (this.list.includes(r)) { this.rows.show(this.list.indexOf(r)); this.detail(r); } else { this.only({}); this.update(r); } }
+  only(f: Filter, chosen?: OrderRow): void { this.filter = { ...f }; this.sidePick.value = `${f.side ?? ""}`; this.kindPick.value = f.kind ?? ""; this.unitPick.value = f.unit ?? ""; this.update(chosen); }
+  open(r: OrderRow): void {
+    if (this.list.includes(r)) { this.rows.show(this.list.indexOf(r)); this.detail(r); return; }
+    const { side, kind, unit, turn, place } = this.filter;
+    this.only(Object.assign({}, ...[{ side }, { kind }, { unit }, { turn, place }].filter((one) => filterOrders(this.s, one).includes(r))), r);
+  }
   go(tick: number): void { const i = lastAt(this.list, tick), n = this.list[i] && this.list[i].tick < tick && this.list[i + 1] ? i + 1 : i; if (this.list[n]) { this.rows.show(n); this.detail(this.list[n]); } }
 
   private line(r: OrderRow): Node[] {
