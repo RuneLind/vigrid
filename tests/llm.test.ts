@@ -630,6 +630,8 @@ describe("orders", () => {
         // the same for a tank, for a kind of which none is left, and for nobody at all
         for (const [t, have] of [[none, "a land_factory_2 makes one"], [one, `you have #${one.two!.id}`]] as const) for (const who of [t.id(t.s.spawn("tank", 0, 1024, 900, 1)), "engineer", "#999", ...(t === none ? ["engineer_2"] : [])])
           expect(t.say(t.by(who, what))).toEqual([`build ${what} by ${who} at home: ${why(what, have)}`]);
+        // what any builder can start takes no special one
+        expect(none.say(none.by("#999", "solar"))).toEqual(['build solar by #999 at home: nobody matches "#999"']);
         expect(none.say(none.by(none.id(none.e), what), none.by(none.id(none.e), "solar"))).toEqual([expect.stringContaining("only an engineer_2")]); expect(none.work(none.e)).toEqual(["solar"]);
       }
     });
