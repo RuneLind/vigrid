@@ -95,7 +95,7 @@ describe("report", () => {
     expect(a).toContain("only as much as your storage has room for: usually most of the energy of an extractor's upgrade, and less than half of a factory's."); // what a cancelled upgrade gives back
     expect(a).toContain('who="#5,m17"'); expect(a).toContain("Without who, count is how many buildings");
     expect(a).toContain('A finished mex becomes a mex_2 with {"do":"produce","who":"#31","what":"mex_2"}.');
-    expect(a).toContain("The line EXTRACTORS in the report has both."); expect(a).toContain("It costs 700 M and 6000 E and stops that factory for 45 seconds."); expect(a).toContain("Upgrading extractors paid from an income of about 25 M/s,"); expect(a).toContain("an extractor goes on mining"); expect(a).toContain("An extractor upgrade costs 260 M and earns it back in about 87 seconds."); expect(a).not.toContain("mex makes:"); expect(a).not.toContain("mex_2 makes:");
+    expect(a).toContain("The line EXTRACTORS in the report has both."); expect(a).toContain("It costs 700 M and 6000 E and stops that factory for 45 seconds, less if assisted."); expect(a).toContain("Upgrading extractors paid from an income of about 25 M/s,"); expect(a).toContain("an extractor goes on mining"); expect(a).toContain("An extractor upgrade costs 260 M and earns it back in about 87 seconds."); expect(a).not.toContain("mex makes:"); expect(a).not.toContain("mex_2 makes:");
   });
 });
 
@@ -141,6 +141,19 @@ describe("the brief against the game", () => {
     }
     const all = DEFS.air_factory_2.build!.options.map((id) => takes("air_factory_2", id)), at = /air_factory_2 at work takes about (\d+) M\/s and (\d+) E\/s/.exec(brief);
     for (const { m, e } of all) { expect(Math.abs(Number(at?.[1]) / m - 1)).toBeLessThan(0.1); expect(Math.abs(Number(at?.[2]) / e - 1)).toBeLessThan(0.1); }
+  });
+
+  test.each(["land_factory", "air_factory"] as const)("an upgraded %s is done sooner with a builder helping, and the brief says so", (id) => {
+    const up = `${id}_2` as const, takes = (help: boolean) => {
+      const s = duel(), c = new LlmCommander(s, 0), p = s.players[0]!, b = s.commander(0)!, at = s.findPlacement(id, b.x + 90, b.z)!, f = s.spawn(id, 0, at.x, at.z, 1), e = s.spawn("engineer", 0, at.x, at.z + 50, 1);
+      c.execute(parseReply(JSON.stringify({ plan: "", orders: [{ do: "produce", who: `#${f.id}`, what: up }, ...(help ? [{ do: "assist", who: `#${e.id}`, what: `#${f.id}` }] : [])] })));
+      expect(c.failed).toEqual([]);
+      while (f.def.id !== up && s.time < 60) { p.metal = p.capM; p.energy = p.capE; s.step(); }
+      return s.time;
+    };
+    const alone = takes(false), said = new RegExp(`[Uu]pgrading an? ${id}\\b.*?stops that factory for (\\d+) seconds([^.;]*)`).exec(brief)!;
+    expect(Math.abs(alone - Number(said[1]))).toBeLessThan(1); expect(takes(true)).toBeLessThan(alone * 0.9);
+    expect(said[2]).toMatch(/less .*(assist|help)/);
   });
 
   test("a heavy_bomber on its way with attack chooses its target as the brief says", () => {
