@@ -140,7 +140,7 @@ const spec: Record<DefId, Spec> = {
   heavy_bomber: {
     name: "Fafnir", role: "slow, heavy bomber for buildings: two break a bastion in one run. Does a sixth of the damage to units and commanders, loses to fighters and anti-air",
     cls: "air", level: 2, metal: 360, energy: 8000, work: 420, hp: 600, radius: 13, height: 7, speed: 70, turn: 1.1, vision: 190,
-    weapon: { kind: "bomb", range: 26, damage: 1800, toUnits: 300, reload: 8, speed: 90, splash: 25, hits: "ground" },
+    weapon: { kind: "bomb", range: 26, damage: 1830, toUnits: 300, reload: 8, speed: 90, splash: 25, hits: "ground" },
   },
   mex: {
     name: "Extractor", role: "+3 metal/s, only on a metal spot",

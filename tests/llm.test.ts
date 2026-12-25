@@ -88,7 +88,7 @@ describe("report", () => {
     expect(a).toContain("forge makes: jotun.");
     expect(a).toContain("air_factory makes: fighter, bomber."); expect(a).toContain("air_factory_2 makes: fighter, bomber, heavy_fighter, heavy_bomber.");
     expect(a).toContain('A finished air_factory becomes an air_factory_2 with {"do":"produce","who":"#31","what":"air_factory_2"}.');
-    expect(a.split("\n").find((l) => l.startsWith("- heavy_bomber: "))).toEndWith("dps 225 vs ground, but only 38 vs units and commanders");
+    expect(a.split("\n").find((l) => l.startsWith("- heavy_bomber: "))).toEndWith("dps 229 vs ground, but only 38 vs units and commanders");
     expect(a.match(/but only \d+ vs units/g)!.length).toBe(1);
     expect(a).toContain("fighter, heavy_fighter, flak and aa_tower all beat heavy_bomber for the same metal.");
     expect(a).toContain('A finished land_factory becomes a land_factory_2 with {"do":"produce","who":"#31","what":"land_factory_2"}.');

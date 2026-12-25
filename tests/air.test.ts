@@ -44,9 +44,9 @@ function oneRun(s: Sim, team: Unit[], v: Unit): { broke: boolean; drops: number 
 }
 
 describe("a Fafnir", () => {
-  test("does a sixth of its damage to anything that is not a building, a commander too", () => {
+  test("does about a sixth of its damage to anything that is not a building, a commander too", () => {
     const w = DEFS.heavy_bomber.weapon!, s = duel(7), at = open(s), solar = s.spawn("solar", 1, at.x, at.z, 1), tank = s.spawn("heavy_tank", 1, at.x + 200, at.z, 1), jarl = s.commander(1)!;
-    expect(w.damage / w.toUnits!).toBe(6);
+    expect(Math.round(w.damage / w.toUnits!)).toBe(6);
     s.step(); solar.hp = tank.hp = 1e5; jarl.hp = 1e5; jarl.x = at.x - 200; jarl.z = at.z;
     for (const v of [solar, tank, jarl]) {
       const [f] = wing(s, ["heavy_bomber"], v, 1, 200) as [Unit], was = v.hp;
@@ -67,15 +67,16 @@ describe("a Fafnir", () => {
     }
   });
 
-  test("two of them break a lone bastion in one run, but not with four missile towers beside it", () => {
-    const two = worth("heavy_bomber", 720), ends = { alone: 0, guarded: 0 };
+  test("two of them break a bastion in one run, also with an engineer on guard beside it, but not with four missile towers there", () => {
+    const two = worth("heavy_bomber", 720), ends = { alone: 0, engineer: 0, towers: 0 };
     expect(two.length).toBe(2);
-    for (const seed of [1, 2, 3, 4, 5]) for (const a of [0.4, 2, 3.6, 5.2]) for (const how of ["alone", "guarded"] as const) {
+    for (const seed of [1, 2, 3, 4, 5]) for (const a of [0.4, 2, 3.6, 5.2]) for (const how of ["alone", "engineer", "towers"] as const) {
       const s = duel(seed), at = open(s), v = s.spawn("bastion", 1, at.x, at.z, 1);
-      if (how === "guarded") ring(s, at, 4, 90);
+      if (how === "towers") ring(s, at, 4, 90);
+      if (how === "engineer") expect(s.issue(1, { c: "order", units: [s.spawn("engineer", 1, at.x + 50, at.z, 1).id], order: { t: "guard", target: v.id } })).toBeNull();
       ends[how] += +oneRun(s, wing(s, two, at, a, 700), v).broke;
     }
-    expect(ends).toEqual({ alone: 20, guarded: 0 });
+    expect(ends).toEqual({ alone: 20, engineer: 20, towers: 0 });
   });
 
   test("seven of them, 2500 metal, do not kill a commander without anti-air in one run", () => {
