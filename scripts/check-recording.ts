@@ -204,7 +204,9 @@ async function main(args: string[]): Promise<void> {
   }
   const arg = (k: string, d: string) => { const i = args.indexOf(`--${k}`); return i < 0 ? d : args[i + 1] ?? ""; }, size = arg("size", USUAL);
   if (!isSize(size)) throw new Error("size: " + Object.keys(SIZES).join(" "));
-  const [from, to] = arg("maps", "1-20").split("-").map(Number) as [number, number], maps = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  const [, from, to] = /^(\d+)-(\d+)$/.exec(arg("maps", "1-20"))?.map(Number) ?? [];
+  if (!from || !to || to < from) throw new Error("maps: a range such as 1-20");
+  const maps = Array.from({ length: to - from + 1 }, (_, i) => from + i);
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let seed = maps.shift(); seed !== undefined; seed = maps.shift()) {
       const p = Bun.spawn([process.execPath, import.meta.path, "--one", String(seed), size], { stdout: "pipe", stderr: "inherit" }), out = await new Response(p.stdout).text();

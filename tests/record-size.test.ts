@@ -55,7 +55,7 @@ describe("the size in a log", () => {
   });
 
   test("is refused, and says so, when this game does not have it", () => {
-    for (const size of ["huge", "Normal", "", "constructor", "__proto__", "toString"]) {
+    for (const size of ["no such size", "Normal", "", "constructor", "__proto__", "toString"]) {
       const read = readLog(sized(log, size)), why = `the map has the size “${size}”, which this version of the game does not have`;
       expect(() => tell(read)).toThrow(why); expect(() => playAgain(read.lines)).toThrow(why);
       expect([read.whole, glance(sized(log, size))!.size]).toEqual([true, size]); // the list can say it too

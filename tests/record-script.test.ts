@@ -65,7 +65,7 @@ const fine: Turn = () => undefined;
 test("a match on a large map is played on one, and its folder and its log say so. A size the game does not have is refused before anything is played", async () => {
   const r = await run(fine, "--size large --minutes 0.2"), k = whole(r.dir), land = readDrawing(new Uint8Array(k.drawing)).next().value;
   expect([r.code, kind(k.lines, "match")[0]!.size, land && land.k === "land" && land.head.world, /_map7-large_haiku-5-5_vs_easy$/.test(k.path)]).toEqual([0, "large", 3072, true]);
-  const no = await run(fine, "--size huge"); expect([no.code, no.err.includes("size: normal large"), existsSync(no.dir)]).toEqual([1, true, false]);
+  const no = await run(fine, "--size none"); expect([no.code, no.err.includes("size: normal large"), existsSync(no.dir)]).toEqual([1, true, false]);
 }, 20_000);
 
 describe("the script goes on when the recording cannot be saved", () => {

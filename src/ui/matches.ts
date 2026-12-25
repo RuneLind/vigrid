@@ -132,7 +132,7 @@ export class Matches {
   private rest(): void { this.listing++; clearTimeout(this.timer); }
   private line({ name, state, glance: g, playing }: Entry): Node[] {
     const cell = (className: string, text: string) => el("span", { className, textContent: text, title: text });
-    if (!g) { const [, date, h, min, , seed, size] = /^(\d{4}-\d\d-\d\d)_(\d\d)-(\d\d)-(\d\d)_map(\d+)(?:-([a-z]+))?_/.exec(name) ?? []; return [cell("date", date ? when(`${date}T${h}:${min}`) : ""), cell("map", seed ? upper(mapCalled(Number(seed), size)) : ""), cell("who", name), cell("won quiet", state === "reading" ? "Being read …" : "Nothing in this folder can be read")]; }
+    if (!g) { const [, date, h, min, , seed, size] = /^(\d{4}-\d\d-\d\d)_(\d\d)-(\d\d)-(\d\d)_map(\d+)(?:-([^_]+))?_/.exec(name) ?? []; return [cell("date", date ? when(`${date}T${h}:${min}`) : ""), cell("map", seed ? upper(mapCalled(Number(seed), size)) : ""), cell("who", name), cell("won quiet", state === "reading" ? "Being read …" : "Nothing in this folder can be read")]; }
     const names = g.players.map(called), who = el("span", { className: "who" }, ...names.flatMap((n, i) => { const e = el("b", { className: g.winner === i ? "won" : "", textContent: n, title: HOUSE[i] }); e.style.setProperty("--c", `var(--${i ? "b" : "a"})`); return i ? [" against ", e] : [e]; }));
     return [cell("date", when(g.started)), cell("map", upper(mapCalled(g.seed, g.size))), who, isSize(g.size ?? USUAL) ? cell(`won ${g.how ? "" : "warn"}`, ending(g, names, playing)) : cell("won warn", `Cannot be opened: ${notOurs(g.size!)}`), cell("long", at(g.length)), cell("cost", g.cost === null ? "" : price(g.cost)), el("span", { className: "link", textContent: "Open" })];
   }

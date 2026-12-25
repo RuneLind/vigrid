@@ -471,9 +471,9 @@ describe("the size of the map", () => {
   });
 
   test("is refused with a reason in the list, and to who opens it all the same, when this game does not have it", async () => {
-    const p = await served(with_({ size: "huge" })), why = "the map has the size “huge”, which this version of the game does not have";
-    expect([said(p), p.box.querySelector(".won")!.textContent]).toEqual([["Map 7 (huge)"], `Cannot be opened: ${why}`]);
-    p.twice(5); p.of("/m0/log").send(jsonl([{ ...HEAD, size: "huge" }, END])); await p.until(() => p.says().includes("m0 cannot"));
+    const p = await served(with_({ size: "no such size" })), why = "the map has the size “no such size”, which this version of the game does not have";
+    expect([said(p), p.box.querySelector(".won")!.textContent]).toEqual([["Map 7 (no such size)"], `Cannot be opened: ${why}`]);
+    p.twice(5); p.of("/m0/log").send(jsonl([{ ...HEAD, size: "no such size" }, END])); await p.until(() => p.says().includes("m0 cannot"));
     expect([p.opened(), p.says().includes(`m0 cannot be opened: ${why}`)]).toEqual([false, true]);
   });
 
@@ -481,6 +481,12 @@ describe("the size of the map", () => {
     const p = await page();
     await p.reply({ left: 0, matches: ["2026-12-05_21-14-03_map7_opus-5-6_vs_hard", "2026-12-05_21-14-03_map7-large_opus-5-6_vs_hard", "2026-12-05_21-14-03_map7_large_vs_large_2", "notes"].map((name) => ({ name, state: "unreadable" })) });
     expect(said(p)).toEqual(["Map 7", "Map 7 (large)", "Map 7", ""]);
+  });
+
+  test("also when a size has more than small letters in its name", async () => {
+    const p = await page();
+    await p.reply({ left: 0, matches: ["large2", "x-large", "extraLarge"].map((size) => ({ name: `2026-12-05_21-14-03_map7-${size}_opus-5-6_vs_hard`, state: "unreadable" })) });
+    expect(said(p)).toEqual(["Map 7 (large2)", "Map 7 (x-large)", "Map 7 (extraLarge)"]);
   });
 });
 

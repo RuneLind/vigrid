@@ -5,7 +5,7 @@ export const CELL = 16; // nav / footprint cell
 export const HSTEP = 8; // from one height of the land to the next
 
 /**
- * How large a map can be, the usual size first. `called`: its name in the menu. `world`: its edge in units, a multiple of 256, so that a sector has whole cells. `spots`: metal
+ * How large a map can be, the usual size first. A name has no `_`, which parts the name of a recording's folder. `called`: its name in the menu. `world`: its edge in units, a multiple of 256, so that a sector has whole cells. `spots`: metal
  * spots at most. `tries`: how often it looks for a place for one. `dot`: how many units one dot in the pictures of the land
  * is wide: 1, 2, 4 or 8. They take memory by the area, so a very large map may want them coarser. `minutes`: how long
  * scripts/llm-match.ts plays when it is not told.
