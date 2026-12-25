@@ -395,6 +395,7 @@ describe("only a Sindre starts a fusion plant or a Forge", () => {
     for (const def of ["fusion", "forge"] as const) for (const how of ["order", "repair", "guard", "none"] as const) for (const id of ["commander", "engineer", "engineer_2"] as const) {
       const { s, b, us: [u] } = crew([id]), at = s.findPlacement(def, b.x + 60, b.z + 60)!, site = s.spawn(def, 0, at.x, at.z, 0.1);
       if (id !== "commander") { b.x = 1900; b.z = 1900; } // or he would help
+      if (how !== "none") Object.assign(u!, Nav.center(s.nav.nearestFree(1024, 1024))); // or it would help without an order
       s.issue(0, { c: "stop", units: [u!.id] });
       const no = how === "none" ? null : s.issue(0, { c: "order", units: [u!.id], order: how === "order" ? { t: "build", def, ...at } : { t: how, target: site.id } });
       expect([def, how, id, no]).toEqual([def, how, id, how === "order" && id !== "engineer_2" ? `those units cannot build ${def}` : null]);
@@ -416,6 +417,7 @@ describe("only a Sindre starts a fusion plant or a Forge", () => {
     expect(site.progress - was).toBeCloseTo((two.def.build!.power + 2 * e.def.build!.power) / DEFS.fusion.work, 5);
     s["hurt"](two, 1e6, 1); s.step();
     expect(site.progress).toBeLessThan(0.5);
+    for (const u of [e, f]) Object.assign(u, Nav.center(s.nav.nearestFree(1024, 1024))); // or they would help without an order
     s.issue(0, { c: "order", units: [e.id], order: { t: "repair", target: site.id } });
     for (let i = 0; i < 4000 && site.progress < 1; i++) pay();
     expect(site.progress).toBe(1);
