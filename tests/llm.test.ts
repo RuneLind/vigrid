@@ -86,9 +86,14 @@ describe("report", () => {
     expect(a).toContain("land_factory_2 makes: engineer, scout, raider, tank, artillery, flak, heavy_tank, sniper.");
     expect(a).toContain("land_factory makes: engineer, scout, raider, tank, artillery, flak.");
     expect(a).toContain("forge makes: jotun.");
+    expect(a).toContain("air_factory makes: fighter, bomber."); expect(a).toContain("air_factory_2 makes: fighter, bomber, heavy_fighter, heavy_bomber.");
+    expect(a).toContain('A finished air_factory becomes an air_factory_2 with {"do":"produce","who":"#31","what":"air_factory_2"}.');
+    expect(a.split("\n").find((l) => l.startsWith("- heavy_bomber: "))).toEndWith("dps 225 vs ground, but only 38 vs units and commanders");
+    expect(a.match(/but only \d+ vs units/g)!.length).toBe(1);
+    expect(a).toContain("fighter, heavy_fighter, flak and aa_tower all beat heavy_bomber for the same metal.");
     expect(a).toContain('A finished land_factory becomes a land_factory_2 with {"do":"produce","who":"#31","what":"land_factory_2"}.');
     for (const id of ["land_factory_2", "heavy_tank", "sniper"]) expect(a).toContain(`- ${id}: `);
-    expect(a).toContain("only as much as your storage has room for: usually most of the energy of an extractor's upgrade, and less than half of a land factory's."); // what a cancelled upgrade gives back
+    expect(a).toContain("only as much as your storage has room for: usually most of the energy of an extractor's upgrade, and less than half of a factory's."); // what a cancelled upgrade gives back
     expect(a).toContain('who="#5,m17"'); expect(a).toContain("Without who, count is how many buildings");
     expect(a).toContain('A finished mex becomes a mex_2 with {"do":"produce","who":"#31","what":"mex_2"}.');
     expect(a).toContain("The line EXTRACTORS in the report has both."); expect(a).toContain("Upgrading extractors paid from an income of about 25 M/s,"); expect(a).toContain("an extractor goes on mining"); expect(a).toContain("An extractor upgrade costs 260 M and earns it back in about 87 seconds."); expect(a).not.toContain("mex makes:"); expect(a).not.toContain("mex_2 makes:");

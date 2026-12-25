@@ -23,7 +23,7 @@ To open it from another machine, name the host it is reached by:
 
 ## The game
 
-You start with one commander, the Jarl. It builds extractors on the metal spots, solar arrays for energy, and then factories. A finished land factory can be upgraded where it stands, and then makes two heavier units, and a finished extractor can be upgraded to mine twice the metal. Everything you build draws metal and energy little by little while it is being built, so running out slows all of it down. Destroy the enemy's Jarl to win. Lose yours and the match is over.
+You start with one commander, the Jarl. It builds extractors on the metal spots, solar arrays for energy, and then factories. A finished land factory or air factory can be upgraded where it stands, and then makes two heavier units, and a finished extractor can be upgraded to mine twice the metal. Everything you build draws metal and energy little by little while it is being built, so running out slows all of it down. Destroy the enemy's Jarl to win. Lose yours and the match is over.
 
 ![A base with solar arrays, extractors, two land factories and an air factory, while builders put up more](docs/images/base.jpg)
 
@@ -43,8 +43,12 @@ One zoom goes all the way from a single tank to the whole map, where units turn 
 | **Huskarl** | battle tank, the front line |
 | **Mjolnir** | artillery that outranges every tower, but is fragile and cannot hit what is close |
 | **Skjold** | mobile anti-air |
+| **Berserk** | heavy tank, slow and tough, that breaks a line of Huskarls |
+| **Ull** | long-range gun that kills Berserks from behind the line, but is fragile and slow to reload |
 | **Hugin** | fighter, only hits aircraft |
 | **Valkyrie** | bomber, only hits the ground |
+| **Munin** | heavy fighter that beats Hugins and lasts longer over missile towers |
+| **Fafnir** | slow, heavy bomber that breaks buildings but does little to units |
 | **Jotun** | an enormous, slow walker that breaks bases |
 
 Land, units and sounds are all made in code. The game has no image, model or sound files.
