@@ -91,7 +91,7 @@ describe("report", () => {
     expect(a).toContain("only as much as your storage has room for: usually most of the energy of an extractor's upgrade, and almost none of a land factory's."); // what a cancelled upgrade gives back
     expect(a).toContain('who="#5,m17"'); expect(a).toContain("Without who, count is how many buildings");
     expect(a).toContain('A finished mex becomes a mex_2 with {"do":"produce","who":"#31","what":"mex_2"}.');
-    expect(a).toContain("an extractor goes on mining"); expect(a).toContain("An extractor upgrade costs 260 M and earns it back in about 87 seconds."); expect(a).not.toContain("mex makes:"); expect(a).not.toContain("mex_2 makes:");
+    expect(a).toContain("The line EXTRACTORS in the report has both."); expect(a).toContain("Upgrading extractors paid from an income of about 25 M/s,"); expect(a).toContain("an extractor goes on mining"); expect(a).toContain("An extractor upgrade costs 260 M and earns it back in about 87 seconds."); expect(a).not.toContain("mex makes:"); expect(a).not.toContain("mex_2 makes:");
   });
 });
 

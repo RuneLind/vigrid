@@ -245,6 +245,7 @@ describe("economy and building", () => {
       expect(Math.abs(took.alone! - up.work / DEFS.mex.grows!.power)).toBeLessThan(0.2);
       expect(took["with helpers"]!).toBeLessThan(took.alone! * 0.4);
       expect(up.makes!.metal).toBe(DEFS.mex.makes!.metal * 2);
+      expect([up.metal, up.energy, up.work / DEFS.mex.grows!.power, up.hp]).toEqual([260, 1200, 24, 1500]); // what players and models are told
     });
 
     test("a builder told to help just after the order stays for it, and is free when it is done", () => {
@@ -847,6 +848,20 @@ describe("the script's upgrades", () => {
     }
   });
 
+  test("a tower it only remembers does not stop the upgrade of a land factory", () => {
+    const t = base(), tower = near(t, "bastion", 350, true);
+    t.s.units = t.s.units.filter((u) => u.owner !== 0 || u.def.id !== "scout"); t.s["updateFog"]();
+    expect([t.s.detects(0, tower), t.p.ghosts.has(tower.id), t.asks()]).toEqual([false, true, "land_factory_2"]);
+  });
+
+  test("an enemy near either of two land factories stops the upgrade", () => {
+    for (const by of [0, 1, 2]) {
+      const t = base(), way = t.b.z < WORLD / 2 ? 1 : -1, g = t.s.spawn("land_factory", 0, WORLD / 2, t.f.z, 1), at = [null, t.f, g][by];
+      if (at) { const foe = t.s.spawn("tank", 1, at.x, at.z + 200 * way, 1); t.s.spawn("scout", 0, foe.x + 20, foe.z, 1); t.s["updateFog"](); expect(t.s.sees(0, foe)).toBe(true); }
+      expect([by, Math.abs(g.x - t.f.x) > 500, t.asks() === "land_factory_2"]).toEqual([by, true, !at]);
+    }
+  });
+
   /** An income of 2 from the commander and 3 for each extractor, and `who` is busy with a wreck that gives more on top. */
   const reclaiming = (level: Level, mexes: number, who: "commander" | "engineer" | null) => {
     const t = base(7, level);
@@ -1178,11 +1193,12 @@ describe("the script's upgrades", () => {
 
   test("it upgrades none without the income, while the building crawls, or beside an armed enemy", () => {
     const orders = (set: (t: ReturnType<typeof mines>) => void) => { const t = mines(); set(t); return t.look(); };
-    expect([12, 60].map((incM) => orders((t) => { t.p.incM = incM; }))).toEqual(["000", "100"]);
+    for (const level of ["easy", "normal", "hard"] as const) expect([level, ...[24.9, 25].map((incM) => { const t = mines(level); t.p.incM = incM; return t.look(); })]).toEqual([level, "000", "100"]);
     expect(orders((t) => { t.p.wreckM = 48; })).toBe("000"); // from a wreck, and gone in a moment
     expect(orders((t) => { t.p.eff = 0.8; })).toBe("000");
-    const foe = (id: DefId) => orders((t) => { const way = Math.atan2(t.near.x - t.mid.x, t.near.z - t.mid.z); let r = 0; do r += 20; while (Math.hypot(t.near.x + Math.sin(way) * r - t.mid.x, t.near.z + Math.cos(way) * r - t.mid.z) < 345); const u = t.s.spawn(id, 1, t.near.x + Math.sin(way) * r, t.near.z + Math.cos(way) * r, 1); t.s.spawn("scout", 0, u.x + 20, u.z, 1); });
-    expect([foe("tank"), foe("engineer")]).toEqual(["010", "100"]);
+    /** `far` from the nearest, on the side away from the next */
+    const foe = (id: DefId, far: number) => orders((t) => { const way = Math.atan2(t.near.x - t.mid.x, t.near.z - t.mid.z), u = t.s.spawn(id, 1, t.near.x + Math.sin(way) * far, t.near.z + Math.cos(way) * far, 1); t.s.spawn("scout", 0, u.x + 20, u.z, 1); });
+    expect([foe("tank", 325), foe("tank", 335), foe("engineer", 325)]).toEqual(["010", "100", "100"]);
   });
 
   /** The first extractor the script orders an upgrade for, with these enemies where only the nearest is close enough to them. `now`: how much it knows of them. */
