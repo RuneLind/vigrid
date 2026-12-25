@@ -55,7 +55,7 @@ export interface Side extends Contestant { called: string; brief?: string; /** s
 }
 /** How long a side was short of one of the two, from when, and the lowest `eff` it had then. Ticks. */
 export interface Shortage { of: "metal" | "energy"; ticks: number; first: number; slowest: number }
-/** The economy of one side over the whole match. Each line of it in the log stands for the second before, which is off by a few seconds in ten minutes. */
+/** The economy of one side over the whole match. Each line of it in the log stands for the second before, which was at most 12 seconds off in ten minutes. */
 export interface Means {
   /** ticks it is known for, until its commander fell */ noted: number; /** the longest first */ short: Shortage[]; /** ticks with a full store of metal: what came in then and was not used was lost */ full: number;
   /** all the metal it gathered */ made?: number; /** about how much of that came from wrecks */ wrecks: number; fell?: number;
