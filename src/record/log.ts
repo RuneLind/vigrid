@@ -70,16 +70,56 @@ export type Line = { tick: number } & Entry;
 /** What became of an order in an answer. `why` can also stand with one that was "taken": then it is only a remark. One that cannot be read is given as the model wrote it. */
 export type Fate = Outcome | { order: unknown; got: "unreadable"; why: string };
 
-/** The lines of a log, as far as they can be read. `whole`: it is all there, up to the end of the match. */
+type Is = (v: unknown) => boolean;
+const text: Is = (v) => typeof v === "string", num: Is = (v) => Number.isFinite(v), side: Is = (v) => v === 0 || v === 1, plain: Is = (v) => typeof v !== "object";
+const maybe = (is: Is): Is => (v) => v === undefined || is(v), oneOf = (...of: unknown[]): Is => (v) => of.includes(v), all = (is: Is, n?: number): Is => (v) => Array.isArray(v) && (n === undefined || v.length === n) && v.every((i) => is(i));
+const has = (shape: Record<string, Is>): Is => { const of = Object.entries(shape); return (v) => typeof v === "object" && v !== null && of.every(([k, is]) => is((v as Record<string, unknown>)[k])); };
+/** Each value in it, whatever its name. */
+const each = (is: Is): Is => (v) => has({})(v) && Object.values(v as object).every((i) => is(i));
+
+const spot = { x: num, z: num }, thing = { id: num, type: text, side }, turn = { side, turn: num }, making = maybe(has({ type: text, built: num })), stats = has({ built: num, lost: num, killed: num, metalMade: num, metalKilled: num });
+/** A number the provider may not have given, which JSON has as null. */
+const known: Is = (v) => v == null || num(v), took = { text: maybe(text), ms: known, inTokens: known, outTokens: known }, winner = oneOf(-1, 0, 1), build = has({ def: text, ...spot }), target = has({ target: num }), place = has(spot);
+const order: Is = (v) => has({ t: text })(v) && ((v as { t: string }).t === "build" ? build : "target" in (v as object) ? target : place)(v);
+const ORDERS: Record<string, Is> = { order: has({ units: all(num), order }), stop: has({ units: all(num) }), produce: has({ factory: num, def: text, count: num }), repeat: has({ factory: num, on: oneOf(true, false) }), rally: has({ factory: num, ...spot }) };
+const of = (all: Record<string, Is>, kind: string): Is | undefined => (Object.hasOwn(all, kind) ? all[kind] : undefined);
+/** What each kind of line must have. Only what the page of recorded matches needs, as the first recordings knew less of a type, and later ones can have more kinds. */
+const NEEDS: Record<string, Is> = {
+  match: has({ started: text, version: text, seed: num, types: each(has({ name: maybe(text), metal: maybe(num) })), players: all(has({ name: text, who: oneOf("person", "script", "model"), level: maybe(text), model: maybe(text), effort: maybe(text), gap: maybe(num), style: maybe(text) }), 2) }),
+  command: has({ side, cmd: (v) => has({ c: text })(v) && !!of(ORDERS, (v as { c: string }).c)?.(v), refused: maybe(text), took: maybe(all(num)), from: maybe(has({ turn: num, order: num })) }),
+  brief: has({ side, text }), said: has({ to: side, text }), conversation: has({ ...turn, why: text }), report: has({ ...turn, text }), unused: has({ ...turn, why: text }), answer: has({ ...turn, ...took, text }), failed: has({ side, turn: maybe(num), why: text, ...took }),
+  orders: has({ ...turn, orders: all((v) => has({ got: oneOf("taken", "part", "refused", "too many", "unreadable"), why: maybe(text) })(v) && ((v as Fate).got === "unreadable" || each(plain)((v as Fate).order))) }),
+  started: has({ ...thing, ...spot, built: num }), making: has({ factory: num, type: text, side }), finished: has({ ...thing, ...spot, factory: maybe(num) }), upgraded: has(thing), calledOff: has({ factory: num, type: text, side, built: num, metal: num, energy: num }),
+  lost: has({ ...thing, ...spot, built: num, by: maybe(has(thing)), blast: oneOf(undefined, true), making }), fell: has({ ...thing, ...spot, built: num, making }), saw: has({ ...thing, ...spot, by: side }), foundGone: has({ ...thing, by: side }),
+  camera: has(spot), economy: has({ sides: all(has({ energyIn: num, stats }), 2) }), over: has({ winner }), end: has({ how: oneOf("over", "left", "limit"), winner: maybe(winner), stats: all(stats, 2) }),
+};
+const line = has({ tick: num, e: text });
+/** Is it a line with all that its kind must have? */
+export const sound = (v: unknown): v is Line => line(v) && (of(NEEDS, (v as Line).e)?.(v) ?? true);
+
+/** Ticks from one `economy` to the next. */
+const EVERY = 10;
+/** Asked of each line in turn: can it come after those before it? The match is first, and time goes on, but not past the next `economy`. After the end an answer has a time of its own. */
+export function inOrder(): (tick: number, e: string) => boolean {
+  let first = true, ended = false, last = 0, noted = Infinity;
+  return (tick, e) => {
+    if ((e === "match") !== first || !(ended || (tick >= last && tick <= noted + EVERY))) return false;
+    first = false; last = tick; ended ||= e === "end";
+    if (e === "economy") noted = tick;
+    return true;
+  };
+}
+
+/** The lines of a log, up to the first that is not whole or not sound. `whole`: it is all there, up to the end of the match. */
 export function readLog(text: string): { lines: Line[]; whole: boolean } {
-  const lines: Line[] = [];
+  const lines: Line[] = [], fits = inOrder();
   let cut = false;
   for (const l of text.split("\n")) {
     if (!l) continue;
-    let line: Line | null = null;
-    try { line = JSON.parse(l) as Line; } catch { /* half a line, or no log at all */ }
-    if (typeof line?.e !== "string") { cut = true; break; }
-    lines.push(line);
+    let v: unknown;
+    try { v = JSON.parse(l); } catch { /* half a line, or no log at all */ }
+    if (!sound(v) || !fits(v.tick, v.e)) { cut = true; break; }
+    lines.push(v);
   }
   return { lines, whole: !cut && lines.some((l) => l.e === "end") };
 }

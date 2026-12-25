@@ -292,7 +292,7 @@ describe("the turns of a log", () => {
     const from = (...lines: object[]) => of(tank(3, 0), tank(4, 1), ...lines).graphs, last = (g: Story["graphs"]) => [g.times.at(-1), ...g.values.map((m) => m.map((side) => side.at(-1)))];
 
     test("each has as many points as there are times, and metal is per second", () => {
-      expect(from(economy(10, 5), economy(20, 10), economy(30, 20), economy(40, 50), economy(60, 60)).values[0]).toEqual([[5, 20, 5], [10, 40, 10]]);
+      expect(from(economy(10, 5), economy(20, 10), economy(30, 20), economy(40, 50), economy(50, 55), economy(60, 60)).values[0]).toEqual([[5, 20, 5], [10, 40, 10]]);
       const g = from(economy(10, 5), economy(20, 10), economy(30, 20), stop(35, 25, 7, "left"));
       expect(g).toMatchObject({ times: [2, 3.5], ended: true });
       expect(g.values.flat().map((v) => v.length)).toEqual(Array(8).fill(2));

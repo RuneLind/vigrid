@@ -3,7 +3,7 @@ const ink: object = new Proxy(() => {}, { get: (_, k) => (k === "createImageData
 /** As much of a page element as the panel and the page of a recorded match use. */
 export class El {
   kids: (El | string)[] = []; up: El | null = null;
-  hidden = false; open = false; className = ""; title = ""; src = ""; alt = ""; width = 0; height = 0;
+  hidden = false; open = false; className = ""; title = ""; src = ""; alt = ""; download = ""; width = 0; height = 0;
   onclick: ((e: object) => void) | null = null; oncontextmenu: ((e: object) => void) | null = null;
   style = { setProperty() {} };
   clientWidth = 274; clientHeight = 56; checked = false; disabled = false;
@@ -12,6 +12,7 @@ export class El {
   constructor(readonly tag: string) {}
   dataset: Record<string, string> = {}; scrollTop = 0; value = "";
   scrollIntoView() {}
+  click() { this.onclick?.({}); }
   focus() { (document as unknown as { activeElement: unknown }).activeElement = this; }
   /** the button of the mouse is down on it */ pressed = false;
   matches() { return this.pressed; }
@@ -22,6 +23,8 @@ export class El {
     const [first, ...rest] = path.split(" "), dig = (e: El): El | null => { for (const k of e.children) { const hit = k.className.split(/\s+/).includes(first!.slice(1)) ? (rest.length ? k.querySelector(rest.join(" ")) : k) : null, found = hit ?? dig(k); if (found) return found; } return null; };
     return first!.startsWith(".") ? dig(this) : null;
   }
+  /** Only by a class or a tag, each of them: "pre, .answer". */
+  querySelectorAll(what: string): El[] { const any = what.split(", "); return this.children.flatMap((k) => [...(any.some((w) => (w.startsWith(".") ? k.className.split(/\s+/).includes(w.slice(1)) : k.tag === w)) ? [k] : []), ...k.querySelectorAll(what)]); }
   classList = { add: (c: string) => this.classList.toggle(c, true), remove: (c: string) => this.classList.toggle(c, false), toggle: (c: string, on: boolean) => { const has = new Set(this.className.split(/\s+/).filter(Boolean)); if (on) has.add(c); else has.delete(c); this.className = [...has].join(" "); } };
   append(...k: (El | string)[]) { for (const e of k) if (e instanceof El) e.up = this; this.kids.push(...k); }
   replaceChildren(...k: (El | string)[]) { for (const e of this.children) e.up = null; this.kids = []; this.append(...k); }

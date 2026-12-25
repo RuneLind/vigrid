@@ -78,6 +78,8 @@ export class Graphs {
     );
   }
 
+  /** Goes on with these, which are the same and more. */
+  renew(history: typeof this.history): void { this.history = history; this.drawn = ""; this.draw(); }
   /** Draws only when there is something new. */
   draw(): void {
     const { times, values } = this.history, n = times.length, wide = this.rows[0]!.cv.clientWidth, dpr = Math.min(devicePixelRatio || 1, 2), sig = [n, this.at, wide, dpr].join();

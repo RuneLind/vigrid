@@ -1,6 +1,6 @@
 import { TEAM } from "../render/scene.ts";
 import { GAPS } from "../llm/choices.ts";
-import { HOUSE, crowd, filterOrders, filterTurns, kindOf, lastAt, leadsTo, lifeOf, lostTo, marksOf, orderText, saidIn, typeAt, typeName, unitName, type Asked, type Count, type Filter, type Life, type Mark, type OrderRow, type Story, type Tab, type Turn, type TurnFilter } from "../record/story.ts";
+import { HOUSE, crowd, filterOrders, filterTurns, kindOf, lastAt, leadsTo, lifeOf, lostTo, marksOf, orderKey, orderText, saidIn, turnKey, typeAt, typeName, unitName, type Asked, type Count, type Filter, type Life, type Mark, type OrderRow, type Story, type Tab, type Turn, type TurnFilter } from "../record/story.ts";
 import type { DefId } from "../sim/defs.ts";
 import { sectorOf } from "../llm/places.ts";
 import { Graphs } from "./graphs.ts";
@@ -21,7 +21,16 @@ function select<V extends string>(label: string, options: [V, string][], set: (v
   return s;
 }
 
-interface View { box: HTMLElement; /** goes to what was then */ go(tick: number): void; /** it is in sight again */ shown(): void }
+interface View { box: HTMLElement; /** goes to what was then */ go(tick: number): void; /** it is in sight again */ shown(): void; /** the same match, with more of it. Filters, what is chosen and the places stay */ renew(s: Story): void }
+/** Draws again what is in there, and leaves each text at the place it was read to. */
+function inPlace(box: HTMLElement, draw: () => void): void {
+  const texts = () => [...box.querySelectorAll<HTMLElement>("pre, .answer, ol")], was = texts().map((e) => e.scrollTop), at = box.scrollTop, open = box.querySelector<HTMLDetailsElement>(".answer details")?.open;
+  draw();
+  const all = box.querySelector<HTMLDetailsElement>(".answer details");
+  if (all && open) all.open = true;
+  texts().forEach((e, i) => { e.scrollTop = was[i] ?? 0; });
+  box.scrollTop = at;
+}
 
 /** One recorded match: its graphs, a line of time, and three ways to read it. */
 export class MatchView {
@@ -33,7 +42,7 @@ export class MatchView {
   private graphs: Graphs;
   private time: TimeLine;
 
-  constructor(readonly s: Story) {
+  constructor(public s: Story) {
     this.time = new TimeLine(s, (tick, mark) => (mark ? this.open(mark) : this.go(tick)));
     const go = (tick: number) => this.go(tick), seen = (tick: number) => this.time.mark(tick), plots = el("section", { className: "graphs", ariaLabel: "How each side did" });
     this.turns = new TurnsView(s, seen, (f) => { this.show("Orders"); this.orders.only(f); });
@@ -46,6 +55,14 @@ export class MatchView {
     this.tab = s.turns.length ? "Turns" : "Units";
     new ResizeObserver(() => this.draw()).observe(this.box);
     this.show(this.tab);
+  }
+  /** The match was read again, and there is more of it. All one sees stays where it was. */
+  renew(s: Story): void {
+    const { now } = this.time;
+    this.s = s;
+    for (const v of Object.values(this.views)) v.renew(s);
+    this.graphs.renew(s.graphs);
+    this.time.renew(s); this.time.mark(now); // the views have told it theirs
   }
   private show(tab: Tab): void {
     this.tab = tab;
@@ -74,27 +91,28 @@ class TimeLine {
   readonly box: HTMLElement;
   private cv = el("canvas", {}) as HTMLCanvasElement;
   private tip = el("p", { className: "tip" });
-  private now = 0;
-  private marks: Mark[];
+  now = 0;
+  private marks: Mark[] = [];
   /** What the pointer is at, as it was read out. A click opens that: its own place is in whole pixels, and many marks can share one. */
   private aim: { tick: number; mark?: Mark } | undefined;
 
   constructor(private s: Story, private pick: (tick: number, mark?: Mark) => void) {
-    this.marks = marksOf(s);
-    this.box = el("div", { className: "timeline", tabIndex: 0, role: "slider", ariaLabel: "Moment of the match", ariaValueMin: "0", ariaValueMax: String(Math.round(s.length / 10)) }, this.cv, this.tip);
-    const from = (e: MouseEvent) => { const r = this.cv.getBoundingClientRect(); return Math.round(Math.min(1, Math.max(0, (e.clientX - r.left - LABEL) / (r.width - LABEL - 8))) * s.length); };
-    const near = (e: MouseEvent) => { const r = this.cv.getBoundingClientRect(), t = from(e), lane = Math.floor((e.clientY - r.top) / LANE), within = (s.length / Math.max(1, r.width - LABEL)) * 4; return this.marks.filter((m) => m.lane === lane && Math.abs(m.tick - t) <= within).sort((a, b) => Math.abs(a.tick - t) - Math.abs(b.tick - t)); };
+    this.box = el("div", { className: "timeline", tabIndex: 0, role: "slider", ariaLabel: "Moment of the match", ariaValueMin: "0" }, this.cv, this.tip);
+    this.renew(s);
+    const from = (e: MouseEvent) => { const r = this.cv.getBoundingClientRect(); return Math.round(Math.min(1, Math.max(0, (e.clientX - r.left - LABEL) / (r.width - LABEL - 8))) * this.s.length); };
+    const near = (e: MouseEvent) => { const r = this.cv.getBoundingClientRect(), t = from(e), lane = Math.floor((e.clientY - r.top) / LANE), within = (this.s.length / Math.max(1, r.width - LABEL)) * 4; return this.marks.filter((m) => m.lane === lane && Math.abs(m.tick - t) <= within).sort((a, b) => Math.abs(a.tick - t) - Math.abs(b.tick - t)); };
     this.cv.onpointermove = (e) => { const [m, ...more] = near(e); this.aim = { tick: m?.tick ?? from(e), mark: m }; this.say(m ? `${at(m.tick)} · ${m.text}${more.length ? `, and ${more.length} more here` : ""}` : at(from(e))); };
     this.cv.onpointerleave = () => { this.aim = undefined; this.say(); };
     this.cv.onclick = (e) => { const [mark] = near(e), { aim = { tick: mark?.tick ?? from(e), mark } } = this; pick(aim.tick, aim.mark); };
     this.box.onkeydown = (e) => {
-      const to = ({ ArrowLeft: this.now - 50, ArrowDown: this.now - 50, ArrowRight: this.now + 50, ArrowUp: this.now + 50, PageDown: this.now - 600, PageUp: this.now + 600, Home: 0, End: s.length } as Record<string, number>)[e.key];
+      const to = ({ ArrowLeft: this.now - 50, ArrowDown: this.now - 50, ArrowRight: this.now + 50, ArrowUp: this.now + 50, PageDown: this.now - 600, PageUp: this.now + 600, Home: 0, End: this.s.length } as Record<string, number>)[e.key];
       if (to === undefined || e.ctrlKey || e.metaKey || e.altKey) return;
       e.preventDefault(); e.stopPropagation(); // the same keys step through the turns
-      pick(Math.min(s.length, Math.max(0, to)));
+      pick(Math.min(this.s.length, Math.max(0, to)));
     };
     this.mark(0);
   }
+  renew(s: Story): void { this.s = s; this.marks = marksOf(s); this.box.setAttribute("aria-valuemax", String(Math.round(s.length / 10))); }
   private say(text = `At ${at(this.now)}. Point at a mark to read it, and click to open it`): void { this.tip.textContent = text; }
   mark(tick: number): void { this.now = tick; this.box.setAttribute("aria-valuenow", String(Math.round(tick / 10))); this.box.setAttribute("aria-valuetext", at(tick)); this.say(); this.draw(); }
 
@@ -123,7 +141,7 @@ class TurnsView implements View {
   private rows: Rows<Turn | Start>;
   private page = el("div", { className: "turn" });
   private items: (Turn | Start)[] = [];
-  private on: Turn | Start | undefined;
+  private on: Turn | Start | undefined; private place: number | undefined;
   private filter: TurnFilter = {};
   private count = el("span", { className: "count" });
   private sidePick: HTMLSelectElement; private statePick: HTMLSelectElement;
@@ -139,11 +157,17 @@ class TurnsView implements View {
     this.draw(this.items.find((t) => !("start" in t)) ?? this.items[0]);
   }
   shown(): void { this.rows.show(this.on ? this.items.indexOf(this.on) : -1); }
-  private list(): void {
+  renew(s: Story): void {
+    const key = (t: Turn | Start) => ("start" in t ? `${t.side}` : turnKey(t)), { on } = this;
+    this.s = s;
+    this.list((items) => this.rows.renew(items, key));
+    inPlace(this.page, () => this.draw(on && ("start" in on ? this.items.find((t) => key(t) === key(on)) ?? on : s.turns.find((t) => key(t) === key(on))), this.place));
+  }
+  private list(put = (items: (Turn | Start)[]) => this.rows.set(items, this.on)): void {
     const { side, state } = this.filter, turns = filterTurns(this.s, this.filter);
     this.items = [...(state ? [] : this.s.sides.flatMap((p, i) => (p.who === "model" && (side === undefined || side === i) ? [{ side: i, start: true as const, tick: 0 }] : []))), ...turns];
     this.count.textContent = many(turns.length, "turn");
-    this.rows.set(this.items, this.on);
+    put(this.items);
   }
   /** After another choice of what to list: the first of them, when the open one is not among them. */
   private narrow(): void { this.list(); const [first] = this.items; if (first && !this.items.includes(this.on!)) { this.rows.show(0); this.draw(first); } else this.draw(this.on); }
@@ -151,6 +175,7 @@ class TurnsView implements View {
     if (!this.items.includes(t)) { this.filter = {}; this.sidePick.value = this.statePick.value = ""; this.list(); }
     this.rows.show(this.items.indexOf(t));
     this.draw(t, place);
+    this.page.querySelector(".asked .on")?.scrollIntoView({ block: "nearest" });
   }
   go(tick: number): void { const t = this.items[lastAt(this.items, tick)]; if (t) { this.rows.show(this.items.indexOf(t)); this.draw(t); } }
   step(by: number): void { const t = this.items[(this.on ? this.items.indexOf(this.on) : -1) + by]; if (t) { this.rows.show(this.items.indexOf(t), true); this.draw(t); } }
@@ -163,7 +188,7 @@ class TurnsView implements View {
   }
 
   private draw(t: Turn | Start | undefined, place?: number): void {
-    this.on = t;
+    this.on = t; this.place = place;
     if (!t) { this.page.replaceChildren(); return; }
     this.seen(t.tick);
     const p = this.s.sides[t.side]!, i = this.items.indexOf(t), steps = el("span", { className: "steps" }, button("Previous turn", () => this.step(-1), { title: "Previous turn (left arrow)", disabled: i <= 0 }), button("Next turn", () => this.step(1), { title: "Next turn (right arrow)", disabled: i < 0 || i >= this.items.length - 1 }));
@@ -187,7 +212,6 @@ class TurnsView implements View {
         el("section", { ariaLabel: "Answer" }, el("h4", { textContent: "What it answered" }), el("div", { className: "answer", tabIndex: 0 }, ...told, ...raw, ...(t.text === undefined ? [el("p", { className: "quiet", textContent: "There is no answer." })] : [])))),
       el("section", { className: "asked", ariaLabel: "Orders" }, el("h4", { textContent: `What became of its orders${t.done === undefined ? "" : `, at ${at(t.done)}`}` }), orders.length ? el("ol", { tabIndex: 0 }, ...orders) : el("p", { className: "quiet", textContent: none })),
     );
-    this.page.querySelector(".asked .on")?.scrollIntoView({ block: "nearest" });
   }
   private order(turn: Turn, a: Asked, place: number, on: boolean): HTMLElement {
     const n = a.rows.length, got = kindOf(a);
@@ -203,6 +227,7 @@ class OrdersView implements View {
   private rows: Rows<OrderRow>;
   private list: OrderRow[] = [];
   private filter: Filter = {};
+  private on: OrderRow | undefined;
   private count = el("span", { className: "count" });
   private more = el("div", { className: "more" });
   private chip = button("", () => { this.filter.turn = this.filter.place = undefined; this.update(); });
@@ -218,14 +243,20 @@ class OrdersView implements View {
     this.update();
   }
   shown(): void { this.rows.paint(); }
-  private update(chosen?: OrderRow): void {
+  renew(s: Story): void {
+    const { on, filter: { turn } } = this;
+    this.s = s;
+    if (turn) this.filter.turn = s.turns.find((t) => turnKey(t) === turnKey(turn));
+    this.update(on && s.orders.find((r) => orderKey(r) === orderKey(on)), (list) => this.rows.renew(list, orderKey));
+  }
+  private update(chosen?: OrderRow, put = (list: OrderRow[]) => this.rows.set(list, chosen)): void {
     const { filter } = this;
     this.list = filterOrders(this.s, filter);
     this.chip.hidden = !filter.turn;
     if (filter.turn) this.chip.textContent = `Turn ${filter.turn.turn} of ${this.s.sides[filter.turn.side]?.called}${filter.place === undefined ? "" : `, order ${filter.place + 1}`} ✕`;
     this.chip.title = "Show the other orders too";
     this.count.textContent = many(this.list.length, "order");
-    this.rows.set(this.list, chosen);
+    put(this.list);
     this.detail(chosen);
   }
   /** Shows only the orders that fit. */
@@ -238,6 +269,7 @@ class OrdersView implements View {
     return [teamed(span("time", at(r.tick)), r.side), span("by", `${HOUSE[r.side]}: ${s.sides[r.side]?.called}`), span("whom", crowd(s, r.units, r.tick) || "–"), span("what", orderText(s, r)), span(`got ${kindOf(r)}`, `${GOT[r.got]}${r.why ? `: ${r.why}` : r.took ? ` by ${r.took.length} of ${r.units.length}` : ""}`), ...(r.turn ? [el("span", { className: "link", textContent: `turn ${r.turn.turn}`, title: "Go to the turn" })] : [])];
   }
   private detail(r?: OrderRow): void {
+    this.on = r;
     if (!r) { this.more.replaceChildren(el("p", { className: "quiet", textContent: "Choose an order to read all of it." })); return; }
     this.seen(r.tick);
     const { s } = this, asked = r.turn && r.place !== undefined ? r.turn.asked[r.place] : undefined, some = r.units.slice(0, 40);
@@ -261,36 +293,59 @@ class UnitsView implements View {
   private all = button("All losses", () => this.losses());
   private story = el("div", { className: "story", tabIndex: 0 });
   private marked: HTMLElement | undefined;
+  private tables = el("div", { className: "tables", tabIndex: 0 });
+  private on: Life | undefined;
+  /** the type that is listed. None: all losses */
+  private type: { side: number; type: DefId } | undefined;
+  /** all events of the unit are shown */
+  private long = false;
 
   constructor(private s: Story, private seen: (tick: number) => void, private toOrder: (r: OrderRow) => void) {
     this.rows = new Rows("Units", 28, (u) => this.line(u), (u) => this.tell(u), "None");
-    this.box = el("section", { className: "view units", ariaLabel: "Units" }, el("div", { className: "tables", tabIndex: 0 }, ...s.sides.map((_, i) => this.table(i))), el("div", { className: "one" }, el("div", { className: "filters" }, this.title, this.all), this.rows.box, this.story));
+    this.box = el("section", { className: "view units", ariaLabel: "Units" }, this.tables, el("div", { className: "one" }, el("div", { className: "filters" }, this.title, this.all), this.rows.box, this.story));
+    this.tabulate();
     this.losses();
   }
+  private tabulate(): void { this.tables.replaceChildren(...this.s.sides.map((_, i) => this.table(i))); }
+  renew(s: Story): void {
+    const { on, type } = this;
+    this.s = s;
+    this.tabulate();
+    this.mark(type && this.rowOf(type.side, type.type));
+    this.list = type ? this.were(type.side, type.type) : s.losses;
+    this.rows.renew(this.list, (u) => u.id);
+    const { scrollTop } = this.story;
+    this.tell(on && s.units.get(on.id), this.long);
+    this.story.scrollTop = scrollTop;
+  }
   shown(): void { this.rows.paint(); }
-  losses(chosen?: Life): void { this.set("Lost, in the order it happened", this.s.losses, true, chosen); }
-  private set(title: string, list: Life[], all = false, chosen?: Life): void { this.title.textContent = title; this.all.hidden = all; this.list = list; this.rows.set(list, chosen); this.tell(chosen); if (all) this.mark(); }
+  losses(chosen?: Life): void { this.type = undefined; this.mark(); this.set("Lost, in the order it happened", this.s.losses, chosen); }
+  private set(title: string, list: Life[], chosen?: Life): void { this.title.textContent = title; this.all.hidden = !this.type; this.list = list; this.rows.set(list, chosen); this.tell(chosen); }
   private mark(row?: HTMLElement): void { this.marked?.classList.remove("on"); this.marked = row; row?.classList.add("on"); }
   go(tick: number): void { const { losses } = this.s; if (losses.length) this.losses(losses[lastAt(losses.map((l) => l.gone!), tick)]); }
   open(id: number): void { const u = this.s.units.get(id); if (u) this.ofType(u.side, typeAt(u), u); }
+  private rowOf(side: number, type: DefId): HTMLElement | undefined { return this.box.querySelector<HTMLElement>(`[data-type="${side} ${CSS.escape(type)}"]`) ?? undefined; }
   /** All that were of a type for a time: an extractor is one also after it was upgraded. */
+  private were(side: number, type: DefId): Life[] { return [...this.s.units.values()].filter((u) => u.side === side && u.types.some((t) => t.type === type)); }
   private ofType(side: number, type: DefId, chosen?: Life): void {
-    this.mark(this.box.querySelector<HTMLElement>(`[data-type="${side} ${CSS.escape(type)}"]`) ?? undefined);
-    this.set(`${typeName(this.s, type)} of ${HOUSE[side]}`, [...this.s.units.values()].filter((u) => u.side === side && u.types.some((t) => t.type === type)), false, chosen);
+    this.type = { side, type };
+    this.mark(this.rowOf(side, type));
+    this.set(`${typeName(this.s, type)} of ${HOUSE[side]}`, this.were(side, type), chosen);
   }
 
   private line({ id, side, gone, finished, started }: Life): Node[] {
     const { s } = this;
     return [teamed(span("time", at(gone?.tick ?? finished ?? started ?? 0)), side), span("name", unitName(s, id, gone?.tick)), span(`what ${gone ? "" : "quiet"}`, !gone ? (finished === undefined && started !== undefined && s.units.get(id)!.types[0]!.type !== "commander" ? "never finished" : "stood to the end") : gone.how === "fell" ? "fell with its commander" : `lost to ${lostTo(s, gone, side)}${gone.built < 1 ? ", not finished" : ""}`)];
   }
-  private tell(u?: Life): void {
+  private tell(u?: Life, long = false): void {
     const { s } = this;
+    this.on = u; this.long = long;
     if (!u) { this.story.replaceChildren(el("p", { className: "quiet", textContent: "Choose a unit to read its story, or a type in the tables." })); return; }
     if (u.gone) this.seen(u.gone.tick);
     const events = lifeOf(s, u.id), item = (e: (typeof events)[number]) => el("li", { className: e.bad ? "bad" : "" }, el("span", { className: "time", textContent: at(e.tick) }), el("span", { textContent: e.text }),
       ...(e.row ? [el("i", { className: kindOf(e.row), textContent: e.row.got === "taken" && !e.row.why ? "" : `${GOT[e.row.got]}${e.row.why ? `: ${e.row.why}` : e.row.took ? (e.row.took.includes(u.id) ? ", also by this one" : ", not by this one") : ""}` }), button(e.row.turn ? `Turn ${e.row.turn.turn}` : "Order", () => this.toOrder(e.row!))] : e.unit !== undefined && s.units.has(e.unit) ? [el("i"), button(`#${e.unit}`, () => this.open(e.unit!))] : []));
-    const ol = el("ol", {}, ...events.slice(0, FIRST).map(item)), left = events.slice(FIRST), { gone } = u;
-    const more = button(`Show ${left.length} more`, () => { more.remove(); ol.append(...left.map(item)); });
+    const ol = el("ol", {}, ...events.slice(0, long ? Infinity : FIRST).map(item)), left = long ? [] : events.slice(FIRST), { gone } = u;
+    const more = button(`Show ${left.length} more`, () => { more.remove(); this.long = true; ol.append(...left.map(item)); });
     this.story.replaceChildren(teamed(el("h5", { textContent: `${unitName(s, u.id)} of ${HOUSE[u.side]}` }), u.side), ...(gone ? [el("p", { className: "bad", textContent: `${gone.how === "fell" ? "Fell with its commander" : `Lost to ${lostTo(s, gone, u.side)}`} at ${at(gone.tick)} in ${sectorOf(gone.x, gone.z)}` })] : []), ol, ...(left.length ? [more] : []));
     this.story.scrollTop = 0;
   }

@@ -1,10 +1,10 @@
 import type { Entry, Listed } from "../../server/library.ts";
 import { Trail } from "../record/bytes.ts";
-import type { Glance } from "../record/glance.ts";
+import { glance, type Glance } from "../record/glance.ts";
 import { readLog } from "../record/log.ts";
-import { pack, ungzip, unpack } from "../record/pack.ts";
+import { pack, unpack, unzip } from "../record/pack.ts";
 import type { Recorder } from "../record/recorder.ts";
-import { HOUSE, called, tell } from "../record/story.ts";
+import { HOUSE, called, tell, type Story } from "../record/story.ts";
 import { el } from "./hud.ts";
 import { MatchView, at, price } from "./match.ts";
 import { Rows } from "./rows.ts";
@@ -19,8 +19,12 @@ function ending({ how, winner, length }: Ending, names: string[], playing = fals
   return how === "limit" ? "No winner: the time was up" : how ? "No winner: the match was left" : playing ? "Still being played" : `No end: cut off at ${at(length)}`;
 }
 /** The header says that this is the game's own page: see `mayRead` in server/library.ts. */
-const ask = async (path: string): Promise<Response> => { const r = await fetch(`/api/recordings${path}`, { headers: { "x-vigrid": "1" }, cache: "no-store" }); if (!r.ok) throw new Error(r.status === 404 ? "the recording is not there any more" : `the server said no (HTTP ${r.status})`); return r; };
+const ask = async (path: string): Promise<Response> => { const r = await fetch(`/api/recordings${path}`, { headers: { "x-vigrid": "1" }, cache: "no-store" }); if (!r.ok) throw new Error(r.status === 404 ? "the recording is not there any more" : `the server said no (HTTP ${r.status})`, { cause: r.status }); return r; };
 const bytes = async (r: Response | Blob) => new Uint8Array(await r.arrayBuffer());
+/** The log of a match, and what the page has to say of where it came from. */
+interface Read { log: string; note?: string }
+/** How many lines have something the page shows. What a person looked at is not shown, and goes on being written in a pause. */
+const shows = (s: Story) => s.lines.reduce((n, l) => n + (/^(selected|camera|eyes|paused|speed)$/.test(l.e) ? 0 : 1), 0);
 
 /** What the list says while there is nothing in it. */
 const READING = "The recordings are being read …", NONE = "No match is recorded yet. Every match you play is kept here.";
@@ -39,6 +43,8 @@ export class Matches {
   private file = el("input", { type: "file", accept: ".vigrid", hidden: true }) as HTMLInputElement;
   private holder = el("div", { className: "holder" });
   private title = el("h2", { tabIndex: -1 }); private facts = el("p", { className: "facts" }); private warn = el("p", { className: "warn" });
+  /** what came of a button on an open match */
+  private said = el("p", { className: "warn", role: "status" });
   private save = button("Save as a file", () => {}, { title: "All of this recording, to open here or on the public page" }); private again = button("Read what is new", () => {});
   /** counts what was asked for, so that an answer that comes too late is dropped */
   private asked = 0;
@@ -50,24 +56,24 @@ export class Matches {
   constructor(private root: HTMLElement, private served: () => boolean, private last: () => Recorder | undefined, private menu: () => void) {
     this.rows = new Rows("Matches", 46, (m) => this.line(m), (m, go) => { if (go) void this.fetch(m); });
     this.rows.box.classList.add("matches");
-    this.file.onchange = () => { const [f] = this.file.files ?? []; this.file.value = ""; if (f) void this.open(f.name, async () => (await unpack(await bytes(f))).log); };
+    this.file.onchange = () => { const [f] = this.file.files ?? []; this.file.value = ""; if (f) void this.open(f.name, async () => { const { log, whole } = await unpack(await bytes(f)); return { log, note: whole ? "" : "This file is not whole: it was cut off or damaged, and at least a part of the drawing is missing." }; }); };
     this.list = el("div", { className: "list" }, el("header", {}, button("Back to the menu", () => this.hide()), el("h1", { textContent: "Recorded matches" }), button("Open a file", () => this.file.click(), { className: "go", title: "A recording you have saved, with the ending .vigrid" }), this.file), this.note, this.mine, this.trouble, this.unread, this.rows.box);
-    this.one.append(el("header", {}, button("All matches", () => this.close(), { title: "Back to the list (Esc)" }), this.title, this.again, this.save, this.facts, this.warn), this.holder);
+    this.one.append(el("header", {}, button("All matches", () => this.close(), { title: "Back to the list (Esc)" }), this.title, this.again, this.save, this.facts, this.warn, this.said), this.holder);
     root.append(this.list, this.one);
     document.addEventListener("keydown", (e) => this.key(e));
   }
 
   /** Opens the page, at the list. */
   show(): void { this.root.hidden = false; this.close(); }
-  private hide(): void { this.asked++; this.rest(); this.root.hidden = true; this.holder.replaceChildren(); this.view = null; this.menu(); }
+  private hide(): void { this.asked++; this.rest(); this.root.hidden = true; this.trouble.textContent = ""; this.holder.replaceChildren(); this.view = null; this.menu(); }
   /** Back to the list. */
   private close(): void {
     this.asked++;
     this.view = null; this.holder.replaceChildren();
-    this.one.hidden = true; this.list.hidden = false; this.trouble.textContent = this.unread.textContent = "";
+    this.one.hidden = true; this.list.hidden = false; this.unread.textContent = "";
     const rec = this.last();
     this.mine.hidden = !rec;
-    if (rec) this.mine.replaceChildren("The match you just played is still in memory. ", button("Open it", () => void this.open("this match", async () => new TextDecoder().decode(rec.log.from()))));
+    if (rec) this.mine.replaceChildren("The match you just played is still in memory. ", button("Open it", () => void this.open("this match", async () => ({ log: new TextDecoder().decode(rec.log.from()) }))));
     this.rows.box.hidden = !this.served();
     this.note.textContent = this.served() ? "Every match is kept on the machine that runs the server. Choose one to read what each side was told, ordered, built and lost." : "This page keeps no matches. Choose “Save recording” when a match ends, and open the file here.";
     if (this.served()) { this.rows.say(READING); void this.fill(); this.rows.box.focus(); } else this.list.querySelector<HTMLElement>(".go")!.focus();
@@ -118,32 +124,43 @@ export class Matches {
 
   private fetch(m: Entry): Promise<void> {
     if (m.state === "unreadable") { this.trouble.textContent = `Nothing in ${m.name} can be read.`; return Promise.resolve(); }
-    const path = `/${encodeURIComponent(m.name)}`, get = async (part: string) => ungzip(await bytes(await ask(`${path}/${part}`)));
-    return this.open(m.name, async () => new TextDecoder().decode(await get("log")), m, async () => {
-      const [log, drawing] = await Promise.all(["log", "drawing"].map(async (p) => { const t = new Trail(); try { t.add(await get(p)); } catch (e) { if (p === "log") throw e; } return t; })); // the log can be read without the drawing
-      const a = el("a", { href: URL.createObjectURL(new Blob([await pack({ log: log!, drawing: drawing! })])), download: `${m.name}.vigrid` }) as HTMLAnchorElement;
+    const path = `/${encodeURIComponent(m.name)}`, get = async (part: string) => unzip(await bytes(await ask(`${path}/${part}`))), text = (b: Uint8Array) => new TextDecoder().decode(b), trail = (b?: Uint8Array) => { const t = new Trail(); if (b) t.add(b); return t; };
+    return this.open(m.name, async () => ({ log: text((await get("log")).all) }), m, async () => {
+      // the log can be read without a drawing, but only when there is none may the file lack it
+      const [log, drawing] = await Promise.all([get("log"), get("drawing").catch((e: Error) => { if (e.cause === 404) return null; throw e; })]);
+      const a = el("a", { href: URL.createObjectURL(new Blob([await pack({ log: trail(log.all), drawing: trail(drawing?.all) })])), download: `${m.name}.vigrid` }) as HTMLAnchorElement;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+      const lacks = [glance(text(log.all))?.how ? "" : "the match has no end in it", !drawing?.all.length ? "the server has no drawing of this match" : drawing.whole ? "" : "a part of the drawing is missing"].filter(Boolean);
+      return lacks.length ? `Saved, but ${lacks.join(", and ")}.` : "";
     });
   }
-  /** @param read gives the log. from: the entry it was opened from. save: hands it over as a file, when that is not where it came from */
-  private async open(name: string, read: () => Promise<string>, from?: Entry, save?: () => Promise<void>): Promise<void> {
+  /**
+   * @param from the entry it was opened from. save: hands it over as a file, when that is not where it came from, and tells what the file lacks
+   * @param on the match is open already, and is read again: what one sees stays, and what is new is added
+   */
+  private async open(name: string, read: () => Promise<Read>, from?: Entry, save?: () => Promise<string>, on?: MatchView): Promise<void> {
     const n = ++this.asked;
     this.trouble.textContent = "";
     try {
-      const text = await read();
+      const { log, note } = await read();
       if (n !== this.asked) return;
-      const s = tell(readLog(text)), view = new MatchView(s), names = s.sides.map((p) => p.called), costs = s.sides.flatMap((p) => p.cost ?? []);
+      const s = tell(readLog(log));
+      if (on && shows(s) === shows(on.s)) { this.said.textContent = `Nothing new has been written since ${at(on.s.length)}.`; return; }
+      if (on) { on.renew(s); from = { ...from!, playing: true }; } // it was only paused
+      const view = on ?? new MatchView(s), names = s.sides.map((p) => p.called), costs = s.sides.flatMap((p) => p.cost ?? []);
       this.title.replaceChildren(...names.flatMap((p, i) => { const e = el("span", { textContent: `${HOUSE[i]}: ${p}` }); e.style.setProperty("--c", `var(--${i ? "b" : "a"})`); return i ? [" against ", e] : [e]; }));
       this.facts.textContent = [ending(s, names, from?.playing), `map ${s.info.seed}`, `${at(s.length)} long`, when(s.info.started), `version ${s.info.version}`, ...(costs.length ? [price(costs.reduce((a, b) => a + b, 0))] : [])].join(" · ");
-      this.warn.textContent = s.how ? (s.whole ? "" : "What came after the end of the match cannot be read.") : from?.playing ? `This match was still being played when it was opened. Here is all of it up to ${at(s.length)}.` : `This recording has no end. Here is all there is of it, up to ${at(s.length)}.`;
-      this.again.hidden = !from?.playing; this.again.onclick = () => void this.open(name, read, from, save);
-      this.save.hidden = !save; this.save.onclick = () => void save?.().catch((e) => { this.warn.textContent = `It cannot be saved: ${(e as Error).message}`; });
+      this.warn.textContent = [note, s.how ? (s.whole ? "" : "What came after the end of the match cannot be read.") : from?.playing ? `This match was still being played when it was read. Here is all of it up to ${at(s.length)}.` : `This recording has no end. Here is all there is of it, up to ${at(s.length)}.`].filter(Boolean).join(" ");
+      this.said.textContent = "";
+      this.again.hidden = !from || !!s.how; this.again.onclick = () => void this.open(name, read, from, save, view);
+      this.save.hidden = !save; this.save.onclick = () => void save?.().catch((e: Error) => `Nothing was saved: ${e.message}. You can try again.`).then((said) => { if (this.view === view) this.said.textContent = said; else if (said) this.trouble.textContent = `${name}: ${said}`; });
       this.rest();
+      if (on) { if (this.again.hidden) this.title.focus(); return; } // the button that had it is gone
       this.view = view;
       this.holder.replaceChildren(view.box);
       this.list.hidden = true; this.one.hidden = false;
       this.title.focus();
-    } catch (e) { if (n === this.asked) (this.one.hidden ? this.trouble : this.warn).textContent = `${name} cannot be opened: ${(e as Error).message}`; }
+    } catch (e) { if (n === this.asked) { if (on) this.said.textContent = `What is new cannot be read: ${(e as Error).message}. You can try again.`; else (this.one.hidden ? this.trouble : this.warn).textContent = `${name} cannot be opened: ${(e as Error).message}`; } }
   }
 }

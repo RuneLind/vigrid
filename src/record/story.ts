@@ -4,7 +4,7 @@ import { sectorOf } from "../llm/places.ts";
 import type { LlmOrder } from "../llm/schema.ts";
 import type { DefId } from "../sim/defs.ts";
 import type { Command, Player } from "../sim/sim.ts";
-import type { Contestant, Economy, Fate, Line, MatchInfo, TypeInfo } from "./log.ts";
+import type { Contestant, Economy, Fate, Line, MatchInfo, TypeInfo, readLog } from "./log.ts";
 
 type Of<E extends Line["e"]> = Extract<Line, { e: E }>;
 type Got = Fate["got"];
@@ -173,10 +173,10 @@ function graph(s: Pick<Story, "info">, lines: Line[], sides: number): Story["gra
   return { times, values, ended };
 }
 
-/** Throws when the lines are not those of a match. A log that stops in the middle is read as far as it goes. */
-export function tell({ lines: read, whole }: { lines: Line[]; whole: boolean }): Story {
-  const lines = read.filter((l) => typeof l.tick === "number"), first = lines[0];
-  if (first?.e !== "match" || !Array.isArray(first.players) || !first.types) throw new Error("this is not the log of a match");
+/** Throws when the lines are not those of a match. What is in them has been checked by `readLog`. */
+export function tell({ lines, whole }: ReturnType<typeof readLog>): Story {
+  const first = lines[0];
+  if (first?.e !== "match") throw new Error("this is not the log of a match");
   const info = first, end = lines.find((l) => l.e === "end"), over = lines.find((l) => l.e === "over");
   const sides: Side[] = first.players.map((p) => ({ ...p, called: called(p), unheard: [], cost: null })), units = new Map<number, Life>(), s = { info, units };
   const turns: Turn[] = [], orders: OrderRow[] = [], losses: Life[] = [], open = new Map<string, Turn>(), turnOf = (side: number, turn: number) => open.get(`${side} ${turn}`);
@@ -267,6 +267,10 @@ export function saidIn(text = ""): { plan?: string; notes?: string; say?: string
     return { plan: get("plan"), notes: get("notes"), say: get("say") };
   } catch { return {}; }
 }
+
+/** What tells a turn or an order from the others, also in a log that was read again when there was more of it. */
+export const turnKey = (t: Pick<Turn, "side" | "turn" | "tick">): string => `${t.side} ${t.turn} ${t.tick}`;
+export const orderKey = (r: OrderRow): string => (r.cmd ? `${r.line}` : `${r.line} ${r.place}`);
 
 /** What to look for in the orders. `unit`: an id, or part of the name of a type. */
 export interface Filter { side?: number; unit?: string; kind?: "taken" | "refused"; turn?: Turn; place?: number }

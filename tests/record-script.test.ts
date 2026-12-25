@@ -5,11 +5,12 @@ import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { readDrawing } from "../src/record/drawing.ts";
 import { Folder, ToFolder } from "../src/record/folder.ts";
-import { readLog, type Line } from "../src/record/log.ts";
+import { readLog, type Line, type MatchInfo } from "../src/record/log.ts";
 import { Recorder } from "../src/record/recorder.ts";
 import { Sim } from "../src/sim/sim.ts";
 
 const kind = <E extends Line["e"]>(lines: Line[], e: E) => lines.filter((l): l is Extract<Line, { e: E }> => l.e === e);
+const PLAYERS: MatchInfo["players"] = ["A", "B"].map((name) => ({ name, who: "script", incomeMul: 1 }));
 const tmp = mkdtempSync(join(tmpdir(), "vigrid-script-")), script = join(import.meta.dir, "../scripts/llm-match.ts");
 afterAll(() => rmSync(tmp, { recursive: true }));
 
@@ -92,7 +93,7 @@ describe("the script goes on when the recording cannot be saved", () => {
 });
 
 describe("a recording on disk", () => {
-  const start = () => { const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: [] }), dir = join(tmp, `disk${++runs}`), disk = new ToFolder(rec, Folder.make(7, ["a", "b"], dir)); return { dir, rec, disk, step: (n: number) => { while (n--) { sim.step(); rec.note(); } } }; };
+  const start = () => { const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: PLAYERS }), dir = join(tmp, `disk${++runs}`), disk = new ToFolder(rec, Folder.make(7, ["a", "b"], dir)); return { dir, rec, disk, step: (n: number) => { while (n--) { sim.step(); rec.note(); } } }; };
 
   test("a piece that was only half written is written over, and one that was cut is filled in", () => {
     const { dir, rec, disk, step } = start();

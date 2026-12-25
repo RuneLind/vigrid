@@ -1,21 +1,24 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { pack, unpack } from "../src/record/pack.ts";
+import { Trail } from "../src/record/bytes.ts";
+import { gzipSync } from "node:zlib";
 import { DEFS } from "../src/sim/defs.ts";
 import type { Matches } from "../src/ui/matches.ts";
 import type { Rows } from "../src/ui/rows.ts";
 import { El } from "./page.ts";
 
 /** Requests wait here until a test answers them, and what was put off until a test lets the time pass. */
-let asked: { path: string; answer(body: object, status?: number): void; fail(): void }[] = [], later = new Map<number, () => void>(), ids = 0;
+let asked: { path: string; answer(body: object, status?: number): void; send(body: BodyInit, status?: number): void; fail(): void }[] = [], later = new Map<number, () => void>(), ids = 0;
 const real = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, fetch: globalThis.fetch };
 const settle = () => new Promise<void>((r) => real.setTimeout(r, 5));
 const browser = {
-  devicePixelRatio: 1, ResizeObserver: class { constructor(private seen: () => void) {} observe() { this.seen(); } }, HTMLInputElement: class {},
+  devicePixelRatio: 1, CSS: { escape: (t: string) => t }, ResizeObserver: class { constructor(private seen: () => void) {} observe() { this.seen(); } }, HTMLInputElement: class {},
   document: { createElement: (t: string) => new El(t), addEventListener() {}, activeElement: null as unknown },
-  fetch: (url: string) => new Promise<Response>((ok, no) => asked.push({ path: url.replace("/api/recordings", ""), answer: (body, status = 200) => ok(Response.json(body, { status })), fail: () => no(new TypeError("Failed to fetch")) })),
+  fetch: (url: string) => new Promise<Response>((ok, no) => asked.push({ path: url.replace("/api/recordings", ""), answer: (body, status = 200) => ok(Response.json(body, { status })), send: (body, status = 200) => ok(new Response(body, { status })), fail: () => no(new TypeError("Failed to fetch")) })),
   setTimeout: (f: () => void) => { later.set(++ids, f); return ids; }, clearTimeout: (n: number) => later.delete(n),
 };
 beforeAll(() => { Object.assign(globalThis, browser); });
-afterAll(() => { for (const k of ["devicePixelRatio", "ResizeObserver", "HTMLInputElement", "document"]) delete (globalThis as Record<string, unknown>)[k]; Object.assign(globalThis, real); }); // other test files share this process
+afterAll(() => { for (const k of ["devicePixelRatio", "CSS", "ResizeObserver", "HTMLInputElement", "document"]) delete (globalThis as Record<string, unknown>)[k]; Object.assign(globalThis, real); }); // other test files share this process
 beforeEach(() => { asked = []; later.clear(); });
 
 const HIGH = 46;
@@ -38,20 +41,20 @@ function hand(box: El, high: number) {
   };
 }
 
-describe("the list of recorded matches", () => {
-  const find = (e: El, text: string): El | undefined => e.children.map((k) => (k.tag === "button" && k.textContent === text ? k : find(k, text))).find(Boolean);
-  async function page(memory = false) {
-    const { Matches } = await import("../src/ui/matches.ts"), root = new El("main");
-    const m = new Matches(root as unknown as HTMLElement, () => true, () => (memory ? { log: { from: () => new TextEncoder().encode(LOG) } } : undefined) as never, () => {}) as Matches, box = m["rows"].box as unknown as El;
-    box.clientHeight = 500; // ten rows and most of another
-    m.show(); await settle();
-    const list = () => asked.filter((a) => a.path === ""), answered = new Set<object>();
-    /** The list request that is under way, answered. */
-    const reply = async (body: object | null, status?: number) => { const r = list().at(-1)!; if (answered.has(r)) throw new Error("the list was not asked for again"); answered.add(r); if (body) r.answer(body, status); else r.fail(); await settle(); };
-    const pass = async () => { const all = [...later.values()]; later.clear(); for (const f of all) f(); await settle(); };
-    return { ...hand(box, HIGH), m, box, root, reply, pass, list, press: async (text: string) => { find(root, text)!.onclick!({}); await settle(); }, says: () => m["list"].textContent!, opened: () => !m["one"].hidden };
-  }
+const find = (e: El, text: string): El | undefined => e.children.map((k) => (k.tag === "button" && k.textContent === text ? k : find(k, text))).find(Boolean);
+async function page(memory = false) {
+  const { Matches } = await import("../src/ui/matches.ts"), root = new El("main");
+  const m = new Matches(root as unknown as HTMLElement, () => true, () => (memory ? { log: { from: () => new TextEncoder().encode(LOG) } } : undefined) as never, () => {}) as Matches, box = m["rows"].box as unknown as El;
+  box.clientHeight = 500; // ten rows and most of another
+  m.show(); await settle();
+  const list = () => asked.filter((a) => a.path === ""), answered = new Set<object>();
+  /** The list request that is under way, answered. */
+  const reply = async (body: object | null, status?: number) => { const r = list().at(-1)!; if (answered.has(r)) throw new Error("the list was not asked for again"); answered.add(r); if (body) r.answer(body, status); else r.fail(); await settle(); };
+  const pass = async () => { const all = [...later.values()]; later.clear(); for (const f of all) f(); await settle(); };
+  return { ...hand(box, HIGH), m, box, root, reply, pass, list, press: async (text: string) => { find(root, text)!.onclick!({}); await settle(); }, says: () => m["list"].textContent!, opened: () => !m["one"].hidden };
+}
 
+describe("the list of recorded matches", () => {
   test("begins at the top, and stays where it is while more of it is read", async () => {
     const p = await page();
     await p.reply(listed(names(300)));
@@ -149,6 +152,160 @@ describe("the list of recorded matches", () => {
     await p.reply(listed(names(300))); await p.pass();
     await p.press("Open it"); await p.reply(listed(names(300))); await p.pass();
     expect([p.opened(), p.list().length, later.size]).toEqual([true, 2, 0]);
+  });
+});
+
+const model = (name: string) => ({ name, who: "model", model: name, incomeMul: 1 }), zeros = { built: 0, lost: 0, killed: 0, metalMade: 0, metalKilled: 0 };
+const jsonl = (lines: object[]) => lines.map((l) => `${JSON.stringify(l)}\n`).join("");
+const HEAD = { tick: 0, e: "match", format: 1, started: "2026-12-25T10:00:00.000Z", version: "v", seed: 3, wait: false, players: [model("claude-haiku-5-5"), model("claude-sonnet-5-6")], types: DEFS };
+const END = { tick: 9000, e: "end", ms: 1, how: "left", stats: [zeros, zeros] };
+/** A turn of each side at these ticks. Each builds, and is refused a castle. The tank it has made is lost. */
+const round = (n: number) => [0, 1].flatMap((side) => {
+  const tick = n * 100 + side * 10, id = n * 10 + side, tank = { id, type: "tank", side, x: 100, z: 100 };
+  return [{ tick, e: "report", side, turn: n, text: `report ${n}` }, { tick, e: "answer", side, turn: n, text: "{}", ms: 1, inTokens: 1, outTokens: 1, costUsd: null },
+    { tick, e: "command", side, cmd: { c: "produce", factory: 1, def: "tank", count: 1 }, from: { turn: n, order: 0 } },
+    { tick, e: "orders", side, turn: n, orders: [{ order: { do: "produce", what: "tank" }, got: "taken" }, { order: { do: "build", what: "castle" }, got: "refused", why: "no such type" }] },
+    { tick: tick + 1, e: "finished", ...tank }, { tick: tick + 2, e: "lost", ...tank, built: 1 }];
+});
+const rounds = (n: number, from = 1) => Array.from({ length: n }, (_, i) => round(from + i)).flat();
+/** A page with matches of the server on it. */
+async function served(...entries: object[]) {
+  const p = await page(), of = (path: string) => asked.filter((a) => a.path === path).at(-1)!, one = p.m["one"] as unknown as El;
+  await p.reply({ left: 0, matches: entries.map((e, i) => ({ name: `m${i}`, state: "ready", playing: false, glance: { seed: 3, players: HEAD.players, length: 100, cost: null }, ...e })) });
+  /** Until it is so, but not for ever. */
+  const until = async (so: () => unknown) => { for (let i = 0; i < 200 && !so(); i++) await settle(); };
+  const shown = (text: string) => { const b = find(one, text); return !!b && !b.hidden; };
+  return {
+    ...p, of, one, until, shown, facts: () => one.querySelector(".facts")!.textContent, saying: () => one.querySelectorAll(".warn, .bad").filter((e) => e.tag === "p" && e.up === one.children[0]).map((e) => e.textContent).join(" ").trim(),
+    async open(n: number, log: string) { p.twice(n * HIGH + 5); of(`/m${n}/log`).send(log); await until(() => p.opened()); },
+    async again(log: string, n = 0) { await p.press("Read what is new"); of(`/m${n}/log`).send(log); await settle(); await settle(); },
+  };
+}
+
+describe("\"Save as a file\"", () => {
+  const LOGGED = jsonl([HEAD, ...rounds(2), END]), DRAWN = crypto.getRandomValues(new Uint8Array(30_000));
+  let files: { name: string; blob: Blob }[] = [];
+  const url = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+  beforeEach(() => {
+    files = []; let last: Blob;
+    URL.createObjectURL = (b) => { last = b as Blob; return "blob:x"; }; URL.revokeObjectURL = () => {};
+    El.prototype.click = function () { if (this.tag === "a") files.push({ name: (this as unknown as { download: string }).download, blob: last }); else this.onclick?.({}); };
+  });
+  afterAll(() => { Object.assign(URL, { createObjectURL: url.create, revokeObjectURL: url.revoke }); });
+  const saved = async () => { const f = await unpack(new Uint8Array(await files.at(-1)!.blob.arrayBuffer())); return [files.length, files.at(-1)!.name, f.log === LOGGED, Buffer.from(f.drawing).equals(Buffer.from(DRAWN))]; };
+  /** A body that breaks off, as when the server goes down in the middle of it. */
+  const broken = () => new ReadableStream({ start(c) { c.enqueue(DRAWN.slice(0, 9000)); }, pull(c) { c.error(new TypeError("network error")); } });
+
+  for (const [what, fault] of [["the server is gone", (a) => a.fail()], ["the server has a fault", (a) => a.answer({}, 500)], ["the connection breaks in the middle of it", (a) => a.send(broken())]] as [string, (a: (typeof asked)[0]) => void][])
+    test(`saves nothing when ${what} while the drawing is fetched, says so, and can be tried again`, async () => {
+      const p = await served({}); await p.open(0, LOGGED);
+      await p.press("Save as a file"); p.of("/m0/log").send(LOGGED); fault(p.of("/m0/drawing")); await p.until(() => files.length || /not|cannot/i.test(p.saying()));
+      expect(files.length).toBe(0); expect(p.saying()).toContain("Nothing was saved");
+      await p.press("Save as a file"); p.of("/m0/log").send(LOGGED); p.of("/m0/drawing").send(gzipSync(DRAWN)); await p.until(() => files.length); await settle();
+      expect(await saved()).toEqual([1, "m0.vigrid", true, true]); expect(p.saying()).toBe("");
+    });
+
+  test("saves what there is when the server has no drawing, or only a part of one, or the match has no end, and says what is missing", async () => {
+    const p = await served({}); await p.open(0, LOGGED);
+    const save = async (log: string, drawing: (a: (typeof asked)[0]) => void) => { const n = files.length; await p.press("Save as a file"); p.of("/m0/log").send(log); drawing(p.of("/m0/drawing")); await p.until(() => files.length > n); await settle(); return [files.length, p.saying()]; };
+    expect(await save(LOGGED, (a) => a.answer({}, 404))).toEqual([1, expect.stringContaining("has no drawing")]);
+    const zipped = gzipSync(DRAWN);
+    expect(await save(LOGGED, (a) => a.send(zipped.subarray(0, 20_000)))).toEqual([2, expect.stringContaining("a part of the drawing is missing")]);
+    expect(await save(jsonl([HEAD, ...rounds(1)]), (a) => a.send(zipped))).toEqual([3, expect.stringContaining("no end")]);
+    expect(await save(LOGGED, (a) => a.send(zipped))).toEqual([4, ""]);
+  });
+
+  test("a failure is told where that match is open, and in the list by its name, but not on another match", async () => {
+    const p = await served({}, {}); await p.open(0, LOGGED);
+    await p.press("Save as a file"); const [log, drawing] = [p.of("/m0/log"), p.of("/m0/drawing")];
+    await p.press("All matches"); await p.reply(listed([], 0));
+    void p.m["open"]("other", async () => ({ log: LOGGED })); await p.until(() => p.opened());
+    log.fail(); drawing.fail(); await settle(); await settle();
+    expect(p.saying()).toBe("");
+    await p.press("All matches"); expect(p.says()).toMatch(/m0.*Nothing was saved/);
+  });
+
+  test("a file that is cut inside its drawing opens, and the page says that it is not whole", async () => {
+    const trail = (b: Uint8Array) => { const t = new Trail(); t.add(b); return t; }, file = await pack({ log: trail(new TextEncoder().encode(LOGGED)), drawing: trail(DRAWN) }), p = await served();
+    const give = async (b: Uint8Array) => { const input = p.m["file"] as unknown as { files: Blob[]; onchange(): void }; input.files = [Object.assign(new Blob([b as Uint8Array<ArrayBuffer>]), { name: "a.vigrid" })]; input.onchange(); await p.until(() => p.opened()); const say = p.saying(); await p.press("All matches"); return say; };
+    expect(await give(file)).toBe("");
+    expect(await give(file.slice(0, file.length - 9000))).toContain("This file is not whole");
+  });
+});
+
+describe("\"Read what is new\"", () => {
+  test("keeps the view, the filter, the chosen order and the place, and adds what is new", async () => {
+    const p = await served({ playing: true }); await p.open(0, jsonl([HEAD, ...rounds(30)]));
+    const v = p.m["view"]!, orders = v["orders"], rows = () => p.m["view"]!["orders"]["rows"].box as unknown as El & { onscroll(): void };
+    v["show"]("Orders"); rows().clientHeight = 280;
+    const pick = (o: typeof orders) => o["sidePick"] as unknown as El; pick(orders).value = "1"; pick(orders).onchange!();
+    orders["unitPick"].value = "tank"; orders["unitPick"].oninput!({} as never);
+    const see = (to: number) => { rows().scrollTop = to; rows().onscroll(); return rows().querySelector(".on")?.textContent; }, more = () => p.m["view"]!["orders"]["more"].textContent;
+    orders["rows"]["choose"](20); const chosen = see(500), was = more(); expect(chosen).toContain("3:31");
+    expect(see(28)).toBeUndefined(); // one has scrolled away from it
+    await p.again(jsonl([HEAD, ...rounds(34)]));
+    const now = p.m["view"]!, o = now["orders"];
+    expect([now["tab"], pick(o).value, o["unitPick"].value, o["count"].textContent]).toEqual(["Orders", "1", "tank", "34 orders"]);
+    expect([rows().scrollTop, more()]).toEqual([28, was]); expect(see(500)).toBe(chosen);
+    expect(p.facts()).toContain("5:41"); expect(p.saying()).toContain("5:41");
+    // the turn of an order is one of those that were read last
+    (o["more"] as unknown as El).querySelector(".go")!.onclick!({});
+    expect([now["tab"], now["turns"]["page"].children[0]!.children[0]!.textContent]).toEqual(["Turns", "Turn 21 of Sonnet 5.6"]);
+  });
+
+  test("keeps the chosen turn and its order, also when its answer is what is new, and the moment in the line of time", async () => {
+    const p = await served({ playing: true }), [report, ...rest] = round(31); await p.open(0, jsonl([HEAD, ...rounds(30), report!]));
+    const v = p.m["view"]!, turns = () => p.m["view"]!["turns"]; turns()["rows"].box["clientHeight" as never] = 300 as never;
+    const state = turns()["sidePick"] as unknown as El; state.value = "0"; state.onchange!();
+    turns().open(v.s.turns.at(-1)!); const text = () => (turns()["page"] as unknown as El).querySelector(".report")!; text().scrollTop = 33; expect(turns()["page"].textContent).toContain("There is no answer.");
+    await p.again(jsonl([HEAD, ...rounds(30), report!, ...rest]));
+    expect([turns()["sidePick"].value, turns()["count"].textContent]).toEqual(["0", "31 turns"]);
+    expect(turns()["page"].textContent).toContain("Turn 31 of Haiku 5.5"); expect(turns()["page"].textContent).toContain("no such type"); expect(text().scrollTop).toBe(33);
+    const s = p.m["view"]!.s; turns().open(s.turns[4]!, 1); p.m["view"]!["go"](530); turns().open(s.turns[4]!, 1); p.m["view"]!["time"].mark(777);
+    await p.again(jsonl([HEAD, ...rounds(33)]));
+    expect([p.m["view"]!["time"]["now"], (turns()["page"] as unknown as El).querySelector(".asked .on .text")?.textContent]).toEqual([777, "build castle"]);
+  });
+
+  test("keeps the filter for one turn, and the chosen unit or type", async () => {
+    const p = await served({ playing: true }); await p.open(0, jsonl([HEAD, ...rounds(3)]));
+    p.m["view"]!["show"]("Orders"); p.m["view"]!["orders"].only({ turn: p.m["view"]!.s.turns[2]!, place: 0 }); const chip = p.m["view"]!["orders"]["chip"].textContent;
+    p.m["view"]!["units"].open(21); const title = () => [p.m["view"]!["units"]["title"].textContent, p.m["view"]!["units"]["story"].children[0]!.textContent, p.m["view"]!["units"]["list"].length], was = title();
+    await p.again(jsonl([HEAD, ...rounds(5)]));
+    const o = p.m["view"]!["orders"]; expect([o["chip"].textContent, o["chip"].hidden, o["count"].textContent]).toEqual([chip, false, "1 order"]);
+    expect(title()).toEqual([was[0]!, was[1]!, 5]); expect((p.m["view"]!["units"].box as unknown as El).querySelector(".tables")!.textContent).toContain("5 built and upgraded");
+    p.m["view"]!["units"].losses(); await p.again(jsonl([HEAD, ...rounds(6)])); expect(title()[2]).toBe(12);
+  });
+
+  test("adds to the graphs and the line of time", async () => {
+    const economy = (n: number) => Array.from({ length: n }, (_, i) => ({ tick: (i + 1) * 10, e: "economy", sides: [0, 1].map(() => ({ energyIn: 30, stats: zeros })) }));
+    const p = await served({}); await p.open(0, jsonl([HEAD, ...economy(10)])); const { graphs, time } = { graphs: p.m["view"]!["graphs"], time: p.m["view"]!["time"] };
+    expect(graphs["history"].times.at(-1)).toBe(10);
+    await p.again(jsonl([HEAD, ...economy(20)]));
+    expect([p.m["view"]!["graphs"]["history"].times.at(-1), graphs["end"].textContent, time["s"].length]).toEqual([20, "0:20", 200]);
+  });
+
+  test("goes away when the match has ended", async () => {
+    const p = await served({ playing: true }); await p.open(0, jsonl([HEAD, ...rounds(3)]));
+    expect(p.shown("Read what is new")).toBe(true);
+    await p.again(jsonl([HEAD, ...rounds(4), END]));
+    expect([p.shown("Read what is new"), p.saying()]).toEqual([false, ""]); expect(p.facts()).toContain("the match was left");
+  });
+
+  test("is there for each recording from the server that has no end, but not for one that has, or a file", async () => {
+    const p = await served({ playing: false }, { playing: true }); await p.open(0, jsonl([HEAD, ...rounds(3)]));
+    expect(p.shown("Read what is new")).toBe(true);
+    await p.again(jsonl([HEAD, ...rounds(4)])); expect(p.facts()).toContain("Still being played"); // it was only paused
+    await p.press("All matches"); await p.open(1, jsonl([HEAD, ...rounds(3), END])); expect(p.shown("Read what is new")).toBe(false); // it ended after the list was read
+    await p.press("All matches"); void p.m["open"]("file", async () => ({ log: jsonl([HEAD, ...rounds(3)]) })); await p.until(() => p.opened()); expect(p.shown("Read what is new")).toBe(false);
+  });
+
+  test("says when there is nothing new, also when only the camera has moved, and when it cannot be read", async () => {
+    const log = [HEAD, ...rounds(3)], p = await served({}); await p.open(0, jsonl(log)); const facts = p.facts(), view = p.m["view"];
+    await p.again(jsonl(log)); expect(p.saying()).toContain("Nothing new"); expect(p.shown("Read what is new")).toBe(true);
+    await p.again(jsonl([...log, { tick: 312, e: "camera", ms: 9, x: 1, z: 1, dist: 9 }])); expect(p.saying()).toContain("Nothing new"); expect(p.facts()).toBe(facts);
+    await p.press("Read what is new"); p.of("/m0/log").fail(); await settle(); await settle();
+    expect(p.saying()).toContain("What is new cannot be read: Failed to fetch"); expect(p.m["view"]).toBe(view);
+    await p.again(jsonl([HEAD, ...rounds(4)])); expect(p.saying()).not.toMatch(/Nothing new|cannot/);
   });
 });
 

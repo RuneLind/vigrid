@@ -11,10 +11,10 @@ afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Rec
 
 const model = (name: string) => ({ name, who: "model", model: name, incomeMul: 1 }), PERSON = { name: "You", who: "person", incomeMul: 1 };
 const none = { built: 0, lost: 0, killed: 0, metalMade: 0, metalKilled: 0 }, end = (tick: number, stats = [none, none]) => ({ tick, e: "end", ms: 1, how: "over", winner: 0, stats });
-/** The page of a match, with lines of its log. */
-async function open(players: object[], ...lines: object[]): Promise<MatchView> {
+/** The page of a match, with lines of its log, which are put in the order of time. */
+async function open(players: object[], ...lines: { tick: number }[]): Promise<MatchView> {
   const { MatchView } = await import("../src/ui/match.ts"), first = { tick: 0, e: "match", format: 1, started: "2026-12-25T10:00:00.000Z", version: "v", seed: 3, wait: false, players, types: DEFS };
-  return new MatchView(tell(readLog([first, ...lines].map((l) => JSON.stringify(l)).join("\n") + "\n")));
+  return new MatchView(tell(readLog([first, ...lines.sort((a, b) => a.tick - b.tick)].map((l) => JSON.stringify(l)).join("\n") + "\n")));
 }
 type Tab = "Turns" | "Orders" | "Units";
 const LANES = ["Fjord lost", "Fjord refused", "Ember lost", "Ember refused"];

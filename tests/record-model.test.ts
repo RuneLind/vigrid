@@ -7,12 +7,13 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { apiProvider, cliProvider, type Session } from "../server/providers.ts";
 import { LlmDriver } from "../src/llm/driver.ts";
 import { ReplySchema, parseReply, type TurnInfo, type Unread } from "../src/llm/schema.ts";
-import { readLog, type Line } from "../src/record/log.ts";
+import { readLog, type Line, type MatchInfo } from "../src/record/log.ts";
 import { Recorder } from "../src/record/recorder.ts";
 import { Sim } from "../src/sim/sim.ts";
 
 const real = globalThis.fetch, kind = <E extends Line["e"]>(lines: Line[], e: E) => lines.filter((l): l is Extract<Line, { e: E }> => l.e === e);
 afterEach(() => { globalThis.fetch = real; });
+const PLAYERS: MatchInfo["players"] = ["A", "B"].map((name) => ({ name, who: "script", incomeMul: 1 }));
 const read = (r: Recorder) => readLog(new TextDecoder().decode(r.log.from())).lines;
 
 // a stand-in for the claude command that gives the answers in a folder, one after the other. "!text" is an error it reports, and "!!text" one that it knows nothing more of
@@ -38,7 +39,7 @@ afterAll(() => { process.env.PATH = was; rmSync(dir, { recursive: true }); });
 async function match(answers: string[], record = true, turns = answers.length) {
   for (const f of readdir()) rmSync(join(dir, f));
   answers.forEach((a, i) => writeFileSync(join(dir, `answer${i}`), a));
-  const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = record ? new Recorder(sim, { version: "test", seed: 7, wait: false, players: [] }) : null, sent: string[] = [];
+  const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = record ? new Recorder(sim, { version: "test", seed: 7, wait: false, players: PLAYERS }) : null, sent: string[] = [];
   let session: Session | undefined;
   globalThis.fetch = (async (url: string, init: RequestInit) => {
     const b = JSON.parse(String(init.body));
@@ -102,7 +103,7 @@ describe("a model's side of the log", () => {
   }, 30_000);
 
   test("an answer that comes after the end is noted, and not carried out", async () => {
-    const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: [] });
+    const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: PLAYERS });
     let answer!: () => void;
     globalThis.fetch = (async (url: string) => {
       if (url.endsWith("/open")) return Response.json({ id: "x" });
@@ -126,7 +127,7 @@ describe("a model's side of the log", () => {
     ["has its last line", (_, rec) => rec.end("over")],
     ["is left", (d, rec) => { rec.close(); d.close(); }],
   ] as [string, (d: LlmDriver, rec: Recorder) => void][]) test(`no report is made when the conversation opens after the match ${when}, and it is closed`, async () => {
-    const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: [] }), asked: string[] = [];
+    const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: PLAYERS }), asked: string[] = [];
     let open!: () => void;
     globalThis.fetch = (async (url: string, init: RequestInit) => {
       const what = url.split("/").at(-1)!;
@@ -149,7 +150,7 @@ describe("a model's side of the log", () => {
   });
 
   test("one that comes between the last step and the end is noted too, and one that never comes", () => {
-    const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: [] }), info: TurnInfo = { text: "x", ms: 1, inTokens: 1, outTokens: 1, costUsd: 0 };
+    const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: PLAYERS }), info: TurnInfo = { text: "x", ms: 1, inTokens: 1, outTokens: 1, costUsd: 0 };
     rec.report(0, 1, "r"); rec.report(1, 1, "r"); rec.answer(0, 1, info);
     rec.close();
     rec.answer(1, 1, info); // too late for that
@@ -160,7 +161,7 @@ describe("a model's side of the log", () => {
   test("answers known ahead of their tick are written in the order they come, also those the match never gets to", () => {
     const info: TurnInfo = { text: "x", ms: 1, inTokens: 1, outTokens: 1, costUsd: 0 };
     for (const ended of [false, true]) {
-      const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: [] }), step = () => { sim.step(); rec.note(); };
+      const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: PLAYERS }), step = () => { sim.step(); rec.note(); };
       const mine = (): unknown[][] => read(rec).flatMap((l) => (["answer", "failed", "unused", "end"].includes(l.e) ? [[l.tick, l.e, (l as { side?: number }).side]] : []));
       rec.report(0, 1, "r"); rec.report(1, 1, "r");
       rec.failed(0, 1, "no", {}, 3); rec.answer(1, 1, info, 2);
@@ -177,7 +178,7 @@ describe("a model's side of the log", () => {
   });
 
   test("a session that the server had closed, and what is said to a model", async () => {
-    const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: [] });
+    const sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: PLAYERS });
     let n = 0;
     globalThis.fetch = (async (url: string) => (url.endsWith("/open") ? Response.json({ id: "x" }) : ++n === 1 ? Response.json({ error: "gone" }, { status: 410 }) : Response.json({ reply: { plan: "", orders: [] }, unread: [], text: "", ms: 1, inTokens: 0, outTokens: 0, costUsd: null }))) as unknown as typeof fetch;
     const d = new LlmDriver(sim, 0, { model: "m", effort: "low", style: "", gap: 0, wait: false }, rec);
@@ -227,7 +228,7 @@ test("with an API key: the text of an answer that cannot be read, and the same w
 describe("with an API key, a line at each turn that starts with nothing, and only there", () => {
   /** Of each turn: how many messages the model was sent, and why it began a new conversation. */
   const play = async (turns: ("ok" | "down" | "unreadable")[]) => {
-    const sent: number[] = [], sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: [] });
+    const sent: number[] = [], sim = new Sim(7, [{ name: "A" }, { name: "B" }]), rec = new Recorder(sim, { version: "", seed: 7, wait: false, players: PLAYERS });
     const stub = Bun.serve({ port: 0, async fetch(req) {
       sent.push(((await req.json()) as { messages: unknown[] }).messages.length);
       const how = turns[sent.length - 1];
