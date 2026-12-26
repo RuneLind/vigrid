@@ -136,6 +136,15 @@ describe("models", () => {
     }
   });
 
+  test("a body throws its shade on a turret that sits in front of the middle as on one in the middle", () => {
+    // a block, and a plate that turns right over it. Where on the unit both are makes no difference
+    const block = (z: number) => levels((k) => k.box(8, 4, 8, 0, 2, z, "#fff")), plate = levels((k) => k.box(8, 1, 8, 0, 1, 0, "#fff"));
+    const light = (z: number, tz: number) => { const g = assemble(block(z), plate, 4, tz, true).turret!, [n, c] = [g.getAttribute("normal"), g.getAttribute("color")], l = corners(g, 3).filter((i) => n.getY(i) < -0.9); return l.reduce((v, i) => v + c.getW(i), 0) / l.length; };
+    const middle = light(0, 0), front = light(12, 12), away = light(0, 12);
+    expect(Math.abs(front - middle)).toBeLessThan(0.02);
+    expect(away - middle).toBeGreaterThan(0.1);
+  });
+
   test("a turret throws its shade where it sits, also when that is in front of the middle", () => {
     const [body, turret] = [levels((k) => { for (const z of [-12, 12]) k.box(8, 2, 8, 0, 1, z, "#fff"); }, 3), levels((k) => { k.box(6, 2, 6, 0, 1, 0, "#fff"); }, 3)];
     const light = (tz: number) => { const g = assemble(body, turret, 3, tz, true).body, [p, n, c] = ["position", "normal", "color"].map((k) => g.getAttribute(k)) as [BufferAttribute, BufferAttribute, BufferAttribute]; return [-1, 1].map((s) => { const l = corners(g, 3).filter((i) => n.getY(i) > 0.9 && p.getZ(i) * s > 0); return l.reduce((v, i) => v + c.getW(i), 0) / l.length; }); };

@@ -369,10 +369,10 @@ const CELLS_ACROSS = 40, STEPS = [1.3, 3, 6.5];
  */
 class Dark {
   private n: V3; private low: V3; private cell: number; private levels: Float32Array[];
-  constructor(parts: { k: Kit; up: number; /** how far in front it is */ fore?: number; /** it turns, so it counts as spread around the axis */ turns: boolean }[], floor: number | null) {
+  constructor(parts: { k: Kit; up: number; /** how far in front the axis is that it turns around */ fore?: number; /** the same, seen from the part itself */ own?: number; /** it turns, so it counts as spread around the axis */ turns: boolean }[], floor: number | null) {
     const low: V3 = [1e9, 1e9, 1e9], top: V3 = [-1e9, -1e9, -1e9];
-    for (const { k, up, fore = 0, turns } of parts) for (let i = 0; i < k.pos.length; i += 3) {
-      const r = turns ? Math.hypot(k.pos[i]!, k.pos[i + 2]!) : 0;
+    for (const { k, up, fore = 0, own = 0, turns } of parts) for (let i = 0; i < k.pos.length; i += 3) {
+      const r = turns ? Math.hypot(k.pos[i]!, k.pos[i + 2]! - own) : 0;
       [turns ? r : Math.abs(k.pos[i]!), k.pos[i + 1]! + up, (turns ? r : Math.abs(k.pos[i + 2]!)) + Math.abs(fore)].forEach((v, a) => { low[a] = Math.min(low[a]!, a === 1 ? v : -v); top[a] = Math.max(top[a]!, v); });
     }
     this.cell = Math.max(...top.map((v, a) => v - low[a]!)) / CELLS_ACROSS;
@@ -380,13 +380,13 @@ class Dark {
     this.n = top.map((v, a) => Math.ceil((v - low[a]!) / this.cell) + 4) as V3;
     const [nx, ny, nz] = this.n, full = new Float32Array(nx * ny * nz), c = this.cell, area = c * c;
     const add = (x: number, y: number, z: number, a: number) => { const i = Math.floor((x - this.low[0]) / c), j = Math.floor((y - this.low[1]) / c), k = Math.floor((z - this.low[2]) / c); if (i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz) full[(k * ny + j) * nx + i]! += a / area; };
-    for (const { k: { pos: p, idx }, up, fore = 0, turns } of parts) for (let t = 0; t < idx.length; t += 3) {
+    for (const { k: { pos: p, idx }, up, fore = 0, own = 0, turns } of parts) for (let t = 0; t < idx.length; t += 3) {
       const [a, b, d] = [idx[t]! * 3, idx[t + 1]! * 3, idx[t + 2]! * 3], ux = p[b]! - p[a]!, uy = p[b + 1]! - p[a + 1]!, uz = p[b + 2]! - p[a + 2]!, vx = p[d]! - p[a]!, vy = p[d + 1]! - p[a + 1]!, vz = p[d + 2]! - p[a + 2]!;
       const size = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2, m = Math.max(1, Math.min(24, Math.ceil(Math.max(Math.hypot(ux, uy, uz), Math.hypot(vx, vy, vz)) / c * 1.3)));
       for (let i = 0; i < m; i++) for (let j = 0; j < m - i; j++) for (let s = 0; s < (j < m - i - 1 ? 2 : 1); s++) {
         const u = (i + (s ? 2 / 3 : 1 / 3)) / m, v = (j + (s ? 2 / 3 : 1 / 3)) / m, x = p[a]! + ux * u + vx * v, y = p[a + 1]! + uy * u + vy * v + up, z = p[a + 2]! + uz * u + vz * v, w = size / (m * m);
         if (!turns) add(x, y, z + fore, w);
-        else { const r = Math.hypot(x, z); for (let g = 0; g < 16; g++) add(r * Math.sin(g * 0.3927), y, r * Math.cos(g * 0.3927) + fore, w / 16); }
+        else { const r = Math.hypot(x, z - own); for (let g = 0; g < 16; g++) add(r * Math.sin(g * 0.3927), y, r * Math.cos(g * 0.3927) + fore, w / 16); }
       }
     }
     for (let i = 0; i < full.length; i++) full[i] = Math.min(1, full[i]!);
@@ -442,7 +442,7 @@ export type Kits = [Kit, Kit, Kit, Kit];
 export function assemble(body: Kits, turret: Kits | undefined, ty: number, tz: number, ground: boolean): { body: THREE.BufferGeometry; turret?: THREE.BufferGeometry } {
   const low = ground ? 0 : null;
   const b = pack(body, new Dark([{ k: body[1], up: 0, turns: false }, ...(turret ? [{ k: turret[1], up: ty, fore: tz, turns: true }] : [])], low));
-  return turret ? { body: b, turret: pack(turret, new Dark([{ k: turret[1], up: 0, turns: false }, { k: body[1], up: -ty, fore: -tz, turns: true }], null)) } : { body: b };
+  return turret ? { body: b, turret: pack(turret, new Dark([{ k: turret[1], up: 0, turns: false }, { k: body[1], up: -ty, own: tz, turns: true }], null)) } : { body: b };
 }
 /** A part that moves on its own, such as a leg. */
 export const single = (k: Kits): THREE.BufferGeometry => pack(k, new Dark([{ k: k[1], up: 0, turns: false }], null));
