@@ -15,6 +15,8 @@ const FACTORY_KEYS = [...GRID_KEYS.slice(0, 7), "z"];
 /** The upgrade of the building whose choices are on show. With different ones selected together the key can make a unit instead, or nothing, and the upgrades of the others have no key: see `factoryMenu`. */
 const UPGRADE_KEY = FACTORY_KEYS[6]!;
 const DRAG = 6;
+/** And this far up or down it is no longer only the hand that is unsteady, while the pointer goes to the side. */
+const LEVEL = 20;
 /** Instead of the number of a button: it is still down, but what it was pressed for is gone. */
 const SPENT = -1;
 /** How near a unit, a wreck or a metal spot one must point, in pixels, with the mouse and with a finger. */
@@ -66,6 +68,8 @@ export class Controls {
   private onMap = false;
   private alt = false;
   private shifted = false;
+  /** The pointer changes the angle of the view, as long as Command or Ctrl is held: where it was when that began, how far to the side it has been since, and whether it has moved enough to mean it, at all and up or down. */
+  private turn: { x: number; y: number; side: number; on: boolean; up: boolean } | null = null;
   private off = new AbortController();
   /** Was it a finger that touched the page last, and not the mouse? */
   finger = false;
@@ -100,15 +104,18 @@ export class Controls {
     window.addEventListener("pointercancel", (e) => { if (isFinger(e)) this.fingers.up(e.pointerId, e.clientX, e.clientY, true); }, o);
     canvas.addEventListener("contextmenu", (e) => e.preventDefault(), o);
     window.addEventListener("keydown", (e) => this.key(e), o);
-    window.addEventListener("keyup", (e) => { this.keys.delete(e.key); this.shift(e.shiftKey); this.alt = e.altKey; }, o);
+    window.addEventListener("keyup", (e) => { this.keys.delete(e.key); this.shift(e.shiftKey); this.alt = e.altKey; if (!e.metaKey && !e.ctrlKey) this.turn = null; }, o);
     window.addEventListener("blur", () => this.letGo(), o);
+    window.addEventListener("pointerout", (e) => { if (!e.relatedTarget) this.turn = null; }, o); // it has left the window, and may come back anywhere
   }
   dispose(): void { this.off.abort(); }
   /** The controls, and the tech tree: by their keys or their buttons. */
   help(): void { this.letGo(); this.hooks.help(); }
   tree(): void { this.letGo(); this.hooks.tree(); }
+  /** The last screen of the match comes up. Under it the fog is lifted, for a look around. */
+  done(): void { this.letGo(); this.setFog(false); this.look(-1); }
   /** What is held down counts no more: from now on another window or a dialog has the mouse and the keys. */
-  private letGo(): void { this.keys.clear(); this.fingers.clear(); this.down = this.box = this.stroke = this.overlay.line = null; this.shift(false); }
+  private letGo(): void { this.keys.clear(); this.fingers.clear(); this.down = this.box = this.stroke = this.overlay.line = this.turn = null; this.shift(false); }
   /** The way of the selected units is on show as long as Shift is down, or what stands for it. */
   private shift(down: boolean): void { this.shifted = down; this.overlay.showOrders = down || this.queue; }
   setQueue(on: boolean): void { this.queue = on; this.shift(this.shifted); }
@@ -145,10 +152,11 @@ export class Controls {
   }
   /** Calls off a mode, a placing or an open menu. A button that is down while something is being placed does nothing more after that, or letting go would be a click for whoever is selected. The middle one goes on moving the view. */
   cancel(): void {
-    if (this.overlay.place && this.down && this.down.b !== 1) { this.down.b = SPENT; this.box = this.stroke = null; }
+    if (this.overlay.place) this.spend();
     this.fingers.spend(); // or it would send whoever is selected next
     this.mode = null; this.overlay.place = null; this.buildKeys = false; this.hooks.changed();
   }
+  private spend(): void { if (this.down && this.down.b !== 1) { this.down.b = SPENT; this.box = this.stroke = null; } }
   setMode(m: Mode | null): void { this.cancel(); this.mode = m; this.hooks.changed(); }
 
   /** Esc, or the button for it: calls off what was begun, or lets go of the selected units. */
@@ -167,8 +175,8 @@ export class Controls {
     const v = dt * 900, k = this.keys;
     const dx = (k.has("ArrowRight") ? v : 0) - (k.has("ArrowLeft") ? v : 0), dy = (k.has("ArrowDown") ? v : 0) - (k.has("ArrowUp") ? v : 0);
     if (dx || dy) this.scene.cam.pan(dx, dy);
-    if (k.has("+") || k.has("=")) this.scene.cam.zoom(Math.exp(-dt * 2.4), this.mx, this.my);
-    if (k.has("-")) this.scene.cam.zoom(Math.exp(dt * 2.4), this.mx, this.my);
+    if (k.has("+") || k.has("=")) this.zoom(Math.exp(-dt * 2.4));
+    if (k.has("-")) this.zoom(Math.exp(dt * 2.4));
     for (const id of this.overlay.selected) if (!this.sim.get(id)) this.overlay.selected.delete(id);
     const place = this.overlay.place?.def;
     if ((this.buildKeys && !foreman(this.selection, this.me)) || (place && !this.selection.some((u) => u.owner === this.me && starts(u.def, place)))) this.cancel(); // the last builder died, or the last that can build this
@@ -197,16 +205,17 @@ export class Controls {
     e.preventDefault();
     this.mx = e.clientX; this.my = e.clientY;
     const a = readWheel(e as WheelEvent & { wheelDeltaY?: number }, this.prefs);
-    if (a.kind === "zoom") this.scene.cam.zoom(a.factor, e.clientX, e.clientY);
-    else this.scene.cam.pan(a.dx, a.dy);
+    if (a.kind === "pan") this.scene.cam.pan(a.dx, a.dy); else this.zoom(a.factor);
   }
+  /** Zooms to the pointer, or to another place in the picture. But while the pointer turns the view to the middle: that is what one goes round, and the pointer has got to anywhere. */
+  private zoom(factor: number, x = this.mx, y = this.my): void { if (this.turn?.on) this.scene.cam.zoom(factor); else this.scene.cam.zoom(factor, x, y); }
   private pinchSafari(e: Event & { scale: number }): void {
     e.preventDefault();
     if (this.fingers.any) return; // Safari tells of two fingers on the glass this way too
     if (e.type === "gesturestart") this.gesture = e.scale;
     else if (e.type === "gesturechange" && e.scale > 0) {
-      const { clientX = this.mx, clientY = this.my } = e as Partial<MouseEvent>;
-      this.scene.cam.zoom((this.gesture / e.scale) ** (1.7 * this.prefs.zoomSpeed), clientX, clientY);
+      const { clientX, clientY } = e as Partial<MouseEvent>;
+      this.zoom((this.gesture / e.scale) ** (1.7 * this.prefs.zoomSpeed), clientX, clientY);
       this.gesture = e.scale;
     }
   }
@@ -231,7 +240,22 @@ export class Controls {
     this.onMap = e.target === this.canvas;
     this.alt = e.altKey;
     this.shift(e.shiftKey); // the key may have changed while another window had the keyboard
-    this.drag(px, py);
+    if (!this.turned(e, px, py)) this.drag(px, py);
+  }
+
+  /** Who may see both sides may see them from any angle. Has this move of the pointer changed it? @param px where it was before */
+  private turned(e: PointerEvent, px: number, py: number): boolean {
+    const { mx, my } = this;
+    if (!this.open || (!e.metaKey && !e.ctrlKey)) this.turn = null;
+    else if (!this.turn) { if (this.onMap) this.turn = { x: mx, y: my, side: 0, on: false, up: false }; }
+    else {
+      const { turn } = this, up = Math.abs(my - turn.y); turn.side = Math.max(turn.side, Math.abs(mx - turn.x)); // also when it comes back
+      turn.on ||= Math.hypot(mx - turn.x, up) > DRAG; turn.up ||= up > Math.min(LEVEL, Math.max(DRAG, turn.side));
+    }
+    if (!this.turn?.on) return false;
+    this.spend(); // a button that is down is for this, and does nothing when it is let go
+    this.scene.cam.orbit(mx - px, this.turn.up ? my - py : 0);
+    return true;
   }
 
   /** The pointer has moved, and a button may be down. @param px where it was before */
@@ -295,7 +319,7 @@ export class Controls {
 
   private onScreen(): Unit[] {
     const b = this.scene.cam.bounds(0);
-    return this.sim.units.filter((u) => !u.dead && u.x > b.x0 && u.x < b.x1 && u.z > b.z0 && u.z < b.z1 && this.seen(u));
+    return this.sim.units.filter((u) => !u.dead && u.x > b.x0 && u.x < b.x1 && u.z > b.z0 && u.z < b.z1 && (b.free?.sees(u.x, u.y, u.z, 0) ?? true) && this.seen(u));
   }
   private seen(u: Unit): boolean { return this.overlay.viewer < 0 || this.sim.sees(this.overlay.viewer, u);
   }
@@ -305,13 +329,13 @@ export class Controls {
   /** Unit under the cursor. Small units get a bigger target, and far out the icon is what counts. */
   unitAt(px: number, py: number): Unit | null {
     let best: Unit | null = null, score = Infinity;
-    const scale = 1 / this.scene.cam.unitsPerPixel;
+    const { cam } = this.scene, scale = 1 / cam.unitsPerPixel;
     for (const u of this.sim.units) {
       if (u.dead || (this.overlay.viewer >= 0 && !this.sim.detects(this.overlay.viewer, u))) continue;
-      const s = this.scene.cam.project(u.x, u.y + u.def.height * 0.4, u.z);
+      const s = cam.project(u.x, u.y + u.def.height * 0.4, u.z);
       if (s.behind) continue;
-      let d = Math.hypot(s.x - px, s.y - py) / Math.max(this.near, u.def.radius * scale * 1.1);
-      if (this.scene.cam.dist < DRAWN && this.seen(u)) for (const [x, y, z, r] of ends(u)) { const e = this.scene.cam.project(x, y, z); if (!e.behind) d = Math.min(d, Math.hypot(e.x - px, e.y - py) / (r * e.scale)); }
+      let d = Math.hypot(s.x - px, s.y - py) / Math.max(this.near, u.def.radius * (cam.free ? s.scale : scale) * 1.1); // from a low angle some of them are much nearer than the rest
+      if (cam.dist < DRAWN && this.seen(u)) for (const [x, y, z, r] of ends(u)) { const e = cam.project(x, y, z); if (!e.behind) d = Math.min(d, Math.hypot(e.x - px, e.y - py) / (r * e.scale)); }
       if (d > 1) continue;
       const v = d + (u.def.cls === "building" ? 0.6 : 0) + (u.owner === this.me ? 0 : 0.1);
       if (v < score) { score = v; best = u; }
@@ -449,6 +473,7 @@ export class Controls {
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     this.shift(e.shiftKey);
     this.alt = e.altKey;
+    if (k === "Meta") this.keys.clear(); // until it is let go a Mac does not tell of any other key that is
     if (e.metaKey) return;
     const plain = !e.ctrlKey && !e.altKey; // Ctrl+F, D, Z and more are the browser's
     if (k.startsWith("Arrow") || k === "+" || k === "=" || k === "-") { this.keys.add(k); e.preventDefault(); return; }
@@ -473,6 +498,7 @@ export class Controls {
     if (this.open && plain) {
       if (k === "o" && this.overlay.viewer < 0) return this.setFog(!this.fog);
       if (k === "t") { this.graphs = !this.graphs; return; }
+      if (k === "n") return this.scene.cam.straighten();
     }
     if (this.me < 0) return;
     if (GRID_KEYS.includes(k) && builder && this.buildKeys) { const c = builderMenu(builder.def).find((q) => q.key === k); if (c && plain) this.startPlace(c.def); return; }

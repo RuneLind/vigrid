@@ -14,6 +14,12 @@ export const LAND = ({ world, grid }: Size) => /* glsl */ `
 uniform sampler2D uHeight, uColor, uLand, uParts;
 vec2 heightUv(vec2 p){ return (p/WORLD*${grid.toFixed(1)} + .5)/${(grid + 1).toFixed(1)}; }`;
 
+/** The colour of snow. */
+export const SNOW = "vec3(.56, .62, .68)";
+/** How much rock and how much snow there is, on land that faces up as much as this. bare: alpha of `Soil.color`. h: height. a, b: `uSoil` at two sizes, or the snow would end along a contour line */
+export const COVER = /* glsl */ `float rocky(float bare, float up){ return clamp(bare*1.3 - smoothstep(.70, .93, up)*.66*step(.02, bare), 0., 1.); }
+float snowy(float h, float up, float a, float b){ return smoothstep(84., 104., h + (a - .5)*22. + (b - .5)*20.)*smoothstep(.62, .86, up); }`;
+
 /** Radius of the ground that is kept bare around a metal spot. */
 export const BARE = 11;
 const WORN = 64;

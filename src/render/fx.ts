@@ -20,6 +20,8 @@ const PREMUL = { side: THREE.DoubleSide, transparent: true, depthWrite: false, b
 /** Room for what a fight throws up, and for dust and wreck fire. */
 const FIGHT = 24000, EXTRA = 16000, MAXP = FIGHT + EXTRA;
 type Point = readonly [number, number, number];
+/** An explosion larger than this goes off again and again. */
+const GREAT = 1.8;
 
 /** Fire, sparks and smoke. Each particle is written once; the shader moves it. */
 export class Particles {
@@ -93,7 +95,7 @@ export class Particles {
           // nothing is cut off where it meets the ground: it fades out within its own size
           float round = vShape < .5 || vShape > 4.5 ? vSize*.8 : vShape > 2.5 && vShape < 3.5 ? vSize*.7 : 1.5, soft = clamp((z - vZ + round)/round, 0., 1.), a; vec3 c;
           if (vShape > .5 && vShape < 1.5) { a = smoothstep(.72, .96, r)*(1.-smoothstep(.96, 1., r))*(1.-vK)*(1.-vK); c = vCol.rgb*a*(1. + 5.*smoothstep(450., 900., vZ)); } // on the map it shows where the fight is
-          else if (vShape > 7.5) { float k = atan(vUv.y, vUv.x); if (r > .72 + .28*sin(k*2. + vSeed.x*6.3)*sin(k*3. + vSeed.y*6.3)) discard; a = 1.; c = vCol.rgb*(.55 + 1.5*max(0., dot(vec3(vUv, .6), uSun))); }
+          else if (vShape > 7.5) { float k = atan(vUv.y, vUv.x); if (r > .74 + .13*sin(k + vSeed.x*6.3) + .08*sin(k*2. + vSeed.y*6.3) + .05*sin(k*5. + vSeed.x*40.)) discard; a = 1.; c = vCol.rgb*(.55 + 1.5*max(0., dot(vec3(vUv, .6), uSun)))*(.6 + .8*n.r); }
           else if (vShape > 6.5) {
             // widest a little way out, and torn at its end
             float y = vUv.y*.5 + .5, wide = .16 + .84*sin(3.1416*pow(y, .62));
@@ -199,7 +201,7 @@ export class Particles {
       this.add(x + Math.sin(a) * s * 0.3, y + 2, z + Math.cos(a) * s * 0.3, Math.sin(a) * v, s * (0.7 + R()), Math.cos(a) * v, 0.9 + R() * big * 0.9, s * 0.5, s * (1.4 + R()), -2, g, g * 0.95, g * 0.9, 0);
     }
     // what is large goes off again and again
-    if (big > 1.8) for (let i = 0, n = big * 1.6; i < n; i++) {
+    if (big > GREAT) for (let i = 0, n = big * 1.6; i < n; i++) {
       const a = R() * 6.28, d = R() * s * 0.7, px = x + Math.sin(a) * d, pz = z + Math.cos(a) * d, t = 0.10 + R() * 0.55, m = s * (0.22 + R() * 0.2);
       this.add(px, y + 2, pz, 0, 0, 0, 0.12, m * 1.6, m * 2, 0, 6, 3.4, 1.3, 1, 5, t);
       for (let k = 0; k < 4; k++) this.add(px, y + 1, pz, (R() - 0.5) * m * 4, m * (1.5 + R() * 2.5), (R() - 0.5) * m * 4, 0.35 + R() * 0.4, m * 0.5, m * (1 + R() * 0.5), 4, 1, 0.92 + R() * 0.16, 1, 1, 0, t);
@@ -208,16 +210,16 @@ export class Particles {
     if (y - ground < 5 + big * 4) this.earth(x, ground, z, big, wet);
   }
 
-  /** What a blast throws up from the ground: clods, jets of earth, and dust that rolls away from it. From a lake: spray. */
+  /** What a blast throws up from the ground: clods, jets of earth, and dust that rolls away from it. From a lake: spray. A great one does so all over the place, and once its flash is there: out of one point it would be a black ball in front of the light. */
   private earth(x: number, ground: number, z: number, big: number, wet: boolean): void {
-    const R = Math.random, s = 5 + big * 5.5, y = wet ? -0.5 : ground, tint = (k: number): Point => (wet ? [0.52 * k, 0.58 * k, 0.60 * k] : [0.105 * k, 0.080 * k, 0.054 * k]);
+    const R = Math.random, s = 5 + big * 5.5, great = big > GREAT, y = wet ? -0.5 : ground, tint = (k: number): Point => (wet ? [0.52 * k, 0.58 * k, 0.60 * k] : [0.105 * k, 0.080 * k, 0.054 * k]);
     for (let i = 0, n = 5 + big * 9; i < n; i++) {
-      const a = R() * 6.28, v = R() * s * 1.7;
-      this.extra(x, y + 0.5, z, Math.sin(a) * v, s * (1.3 + R() * 2.7), Math.cos(a) * v, 0.7 + R() * 0.8, 0.30 + R() * 0.35 + big * 0.10, 0.25, 21, ...tint(0.5 + R() * 0.6), 0, 8);
+      const a = R() * 6.28, v = R() * s * 1.7, d = great ? Math.sqrt(R()) * s * 0.7 : 0;
+      this.extra(x + Math.sin(a) * d, y + 0.5, z + Math.cos(a) * d, Math.sin(a) * v, s * (1.3 + R() * 2.7), Math.cos(a) * v, 0.7 + R() * 0.8, 0.30 + R() * 0.35 + big * 0.10, 0.25, 21, ...tint(0.5 + R() * 0.6), 0, 8, great ? 0.03 + R() * 0.15 : 0);
     }
     for (let i = 0, n = 3 + big * 3; i < n; i++) {
-      const a = R() * 6.28, v = R() * s * 0.8;
-      this.extra(x, y + 0.5, z, Math.sin(a) * v, s * (1.2 + R() * 1.9), Math.cos(a) * v, 0.5 + R() * 0.5, s * 0.14, s * (0.34 + R() * 0.24), 10, ...tint(0.8 + R() * 0.5), 0);
+      const a = R() * 6.28, v = R() * s * 0.8, d = great ? Math.sqrt(R()) * s * 0.9 : 0;
+      this.extra(x + Math.sin(a) * d, y + 0.5, z + Math.cos(a) * d, Math.sin(a) * v, s * (1.2 + R() * 1.9), Math.cos(a) * v, 0.5 + R() * 0.5, s * 0.14, s * (0.34 + R() * 0.24), 10, ...tint(0.8 + R() * 0.5), 0, 0, great ? 0.12 + R() * 0.25 : 0);
     }
     if (big > 0.9) for (let i = 0, n = 7 + big * 4; i < n; i++) {
       const a = ((i + R()) / n) * 6.28, v = s * (1.7 + R() * 0.9), k = 0.8 + R() * 0.4;

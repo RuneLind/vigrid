@@ -15,6 +15,8 @@ export interface Ear {
   dist: number;
   /** half the width of the ground on screen: what lies this far to the right is heard on the right */
   wide: number;
+  /** which way the camera looks, clockwise from north */
+  turn: number;
 }
 export interface Cue {
   id: SoundId;
@@ -34,6 +36,9 @@ export const QUIET = 0.035;
 const BIG = 5;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
+/** How far to the right a place is, from -1 to 1. */
+const side = (ear: Ear, x: number, z: number) => clamp(((x - ear.x) * Math.cos(ear.turn) + (z - ear.z) * Math.sin(ear.turn)) / ear.wide, -1, 1);
+
 /** Loudness by distance: about a half at 260, where tanks are easy to make out, and 1/40 at full zoom-out. */
 export const falloff = (d: number): number => 1 / (1 + (d / 280) ** 1.6);
 
@@ -43,7 +48,7 @@ const SHOT: Record<WeaponKind, { id: SoundId; gain: number }> = {
 };
 
 /** Which sound something makes, how loud it is up close, and its pitch. Null = silent. */
-function voice(f: Fx): { id: SoundId; gain: number; rate: number } | null {
+export function voice(f: Fx): { id: SoundId; gain: number; rate: number } | null {
   if (f.k === "muzzle") {
     if (f.kind === "laser" && f.big > 1.5) return { id: "lance", gain: 1, rate: 1 };
     const s = SHOT[f.kind];
@@ -77,7 +82,7 @@ export function listen(sim: Sim, viewer: number, ear: Ear, random: () => number)
     if (!inSight(sim, viewer, at.x, at.z, "owner" in f ? f.owner : -1)) continue;
     const d = Math.hypot(at.x - ear.x, at.z - ear.z, ear.dist), gain = v.gain * falloff(d);
     if (gain < QUIET) continue;
-    const pan = clamp((at.x - ear.x) / ear.wide, -1, 1) * 0.8, key = `${v.id}${Math.round(pan * 2)}`, g = groups.get(key);
+    const pan = side(ear, at.x, at.z) * 0.8, key = `${v.id}${Math.round(pan * 2)}`, g = groups.get(key);
     if (!g) groups.set(key, { id: v.id, gain, pan, rate: v.rate, far: clamp((d - 200) / 1300, 0, 1), delay: 0, n: 1, power: gain * gain });
     else { g.n++; g.power += gain * gain; if (gain > g.gain) Object.assign(g, { gain, pan, rate: v.rate, far: clamp((d - 200) / 1300, 0, 1) }); }
   }
@@ -144,7 +149,7 @@ export function workshop(sim: Sim, viewer: number, ear: Ear): { gain: number; pa
   for (const u of sim.units) {
     if (u.dead || (!u.job && !building(sim, u)) || !inSight(sim, viewer, u.x, u.z, u.owner)) continue;
     const d = Math.hypot(u.x - ear.x, u.z - ear.z, ear.dist), g = falloff(d) ** 1.5;
-    sum += g * g; pan += clamp((u.x - ear.x) / ear.wide, -1, 1) * g * g; near = Math.min(near, d);
+    sum += g * g; pan += side(ear, u.x, u.z) * g * g; near = Math.min(near, d);
   }
   const gain = Math.min(0.2, Math.sqrt(sum) * 0.2);
   return gain < 0.012 ? { gain: 0, pan: 0, far: 0 } : { gain, pan: (pan / sum) * 0.7, far: clamp((near - 200) / 1300, 0, 1) };

@@ -72,7 +72,7 @@ describe.each(["normal", "large"] as const)("what a player sees of a fight on a 
     expect([inSight(sim, BOTH, 1100, 700), inSight(sim, BOTH, 1100, 700, 1)]).toEqual([false, true]);
     expect(partInSight(sim, BOTH, [1060, 60, 700], [1100, 60, 700], 1)).toEqual([[1060, 60, 700], [1100, 60, 700]]);
     // what is not seen is not heard
-    const heard = (viewer: number, x: number) => { sim.fx = [{ k: "boom", x, y: 60, z: 700, big: 1 }]; const cues = listen(sim, viewer, { x, z: 700, dist: 200, wide: 400 }, () => 0.5); sim.fx = []; return cues.length > 0; };
+    const heard = (viewer: number, x: number) => { sim.fx = [{ k: "boom", x, y: 60, z: 700, big: 1 }]; const cues = listen(sim, viewer, { x, z: 700, dist: 200, wide: 400, turn: 0 }, () => 0.5); sim.fx = []; return cues.length > 0; };
     expect([0, 1, BOTH, ALL].map((v) => places.map((x) => heard(v, x)))).toEqual([[true, false, false], [false, false, true], [true, false, true], [true, true, true]]);
   });
 
@@ -82,7 +82,7 @@ describe.each(["normal", "large"] as const)("what a player sees of a fight on a 
       for (let i = 0; i < 8 + phase; i++) sim.step();
       sim.fx.length = 0; sim["hurt"](u, 1e6, 0); sim.step();
       expect(sim.players.some((_, p) => sim.sees(p, { owner: -1, x: u.x, z: u.z }))).toBe(sim.tick % 4 !== 0); // dark once the fog is worked out anew
-      const heard = listen(sim, viewer, { x: u.x, z: u.z, dist: 200, wide: 400 }, () => 0.5).length > 0;
+      const heard = listen(sim, viewer, { x: u.x, z: u.z, dist: 200, wide: 400, turn: 0 }, () => 0.5).length > 0;
       expect([phase, viewer, heard, show(viewer).kinds]).toEqual([phase, viewer, viewer !== 0, viewer === 0 ? "" : "boom scorch"]);
     }
   });

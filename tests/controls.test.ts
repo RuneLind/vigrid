@@ -17,8 +17,9 @@ let last: { dispose(): void } | null = null;
 /** The player's hands on a map seen from straight above, where one pixel is one unit of ground. */
 async function hands(s: Sim, sel: Unit[], side = 0, seen?: StrategicCamera) {
   const { Controls } = await import("../src/input/controls.ts"), canvas = target(), heard: string[] = [], went: string[] = [];
-  const cam = seen ?? { unitsPerPixel: 1, dist: 200, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false, scale: 1 }), bounds: () => ({ x0: 0, z0: 0, x1: s.map.size.world, z1: s.map.size.world }), pan: (x: number, y: number) => went.push(`pan ${x} ${y}`), zoom: (f: number, x: number, y: number) => went.push(`zoom ${f} at ${x} ${y}`) };
-  const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, side, {} as never, { speed() {}, pause() {}, help: () => heard.push("help"), tree: () => heard.push("tree"), full: () => heard.push("full"), changed() {}, sound: (id) => heard.push(id) });
+  const cam = seen ?? { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false, scale: 1 }), bounds: () => ({ x0: 0, z0: 0, x1: s.map.size.world, z1: s.map.size.world }), pan: (x: number, y: number) => went.push(`pan ${x} ${y}`), zoom: (f: number, x?: number, y?: number) => went.push(`zoom ${f} at ${x ?? "the"} ${y ?? "middle"}`),
+    orbit: (x: number, y: number) => went.push(`turn ${x} ${y}`), straighten: () => went.push("straight"), free: 0, dist: 200, w: 800, h: 600 };
+  const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, side, { scroll: "pan", zoomSpeed: 1 }, { speed() {}, pause() {}, help: () => heard.push("help"), tree: () => heard.push("tree"), full: () => heard.push("full"), changed() {}, sound: (id) => heard.push(id) });
   last?.dispose(); last = c; // or those of the test before would hear the same keys
   c.select(sel.map((u) => u.id));
   const press = (e: object) => { canvas.emit("pointerdown", e); win.emit("pointerdown", e); }; // as on a page, the window hears it too, after the map
@@ -31,7 +32,10 @@ async function hands(s: Sim, sel: Unit[], side = 0, seen?: StrategicCamera) {
     over(p: { x: number; z: number }) { win.emit("pointermove", at(p)); c.update(0); return c.overlay.next; },
     /** a line drawn with two fingers, not let go of yet */
     draw(path: { x: number; z: number }[], more: object) { press(at(path[0]!, { button: 2, ...more })); for (const p of path.slice(1)) win.emit("pointermove", at(p, more)); c.update(0); return c.overlay.next; },
-    pull(path: { x: number; z: number }[]) { for (const p of path) win.emit("pointermove", at(p)); },
+    pull(path: { x: number; z: number }[], more = {}) { for (const p of path) win.emit("pointermove", at(p, more)); },
+    /** the wheel, or two fingers on a touchpad */
+    wheel(p: { x: number; z: number }, more = {}) { canvas.emit("wheel", at(p, { deltaX: 0, deltaY: 0, deltaMode: 0, ctrlKey: false, metaKey: false, preventDefault() {}, ...more })); },
+    cam,
     drop(p: { x: number; z: number }, more = {}) { win.emit("pointerup", at(p, { button: 2, ...more })); },
     /** a button that is down and stays down */
     hold(p: { x: number; z: number }, button: number, more = {}) { press(at(p, { button, ...more })); c.update(0); },
@@ -94,7 +98,7 @@ test("as long as the model of a Fenrir is drawn a click on any part of it finds 
   for (const dist of [DRAWN, 1100, 1400]) { cam.jump(1000, 1000, dist); const m = cam.project(1000, 12, 1000); expect([0, 15, 35, 45].map((x) => finds({ x: m.x + x, y: m.y }))).toEqual([true, true, false, false]); }
   // its middle is just in front of the camera and its head behind it: no click on the screen is near
   cam.jump(1000, 1000, 75); f.heading = f.turret = 0;
-  const p = cam.position(), t = cam.tilt; f.z = p.z + (Math.sin(t) * (p.y - 12) - 5) / Math.cos(t);
+  const p = cam.pose.at, t = cam.tilt; f.z = p.z + (Math.sin(t) * (p.y - 12) - 5) / Math.cos(t);
   expect([cam.project(f.x, 12, f.z).behind, cam.project(f.x, 32, f.z + 20).behind, finds({ x: 640, y: 650 })]).toEqual([false, true, false]);
 });
 
@@ -914,6 +918,126 @@ describe("through the eyes of the other side", () => {
 function canvasBox(h: Awaited<ReturnType<typeof hands>>, a: { x: number; z: number }, b: { x: number; z: number }): void {
   h.hold(a, 0); h.pull([b]); h.drop(b, { button: 0, shiftKey: false });
 }
+
+describe("the angle of the view", () => {
+  const key = (k: string, more = {}, t = "keydown") => win.emit(t, { key: k, code: "", target: {}, preventDefault() {}, ...more }), at = (...x: number[]) => x.map((v) => ({ x: v, z: 300 }));
+
+  test("for one who watches it follows the pointer while Command or Ctrl is held, and stays when the key is let go", async () => {
+    for (const held of [{ metaKey: true }, { ctrlKey: true }]) {
+      const { s } = setup(), h = await hands(s, [], -1);
+      h.pull(at(300, 303, 306), held); expect(h.went()).toEqual([]); // the hand shakes a little when it reaches for the key
+      h.pull([{ x: 310, z: 300 }, { x: 330, z: 270 }], held); expect(h.went()).toEqual(["turn 4 0", "turn 20 -30"]);
+      h.pull([{ x: 340, z: 270 }]); expect(h.went()).toEqual([]);
+      h.pull([{ x: 500, z: 290 }], held); expect(h.went()).toEqual([]); // it begins where the pointer is now
+    }
+  });
+
+  test("a hand that moves to the side goes up and down a little too, and that does not tilt the view", async () => {
+    const { s } = setup(), h = await hands(s, [], -1), held = { metaKey: true }, go = (...p: [number, number][]) => { h.pull([{ x: 300, z: 300 }, ...p.map(([x, z]) => ({ x, z }))], held); key("Meta", { metaKey: false }, "keyup"); return h.went(); };
+    expect(go([320, 304], [400, 290], [500, 312])).toEqual(["turn 20 0", "turn 80 0", "turn 100 0"]);
+    expect(go([320, 304], [400, 322], [410, 318])).toEqual(["turn 20 0", "turn 80 18", "turn 10 -4"]); // until it is clear that it is meant, and then all of it counts
+    expect(go([301, 303], [400, 290])).toEqual(["turn 99 0"]); // nor does it when it shook before it began
+    expect(go([302, 310], [303, 306])).toEqual(["turn 2 10", "turn 1 -4"]); // one that goes up or down more than to the side means it at once
+    expect(go([400, 306], [302, 319], [303, 330])).toEqual(["turn 100 0", "turn -98 0", "turn 1 11"]); // but not one that has been to the side and comes back
+  });
+
+  test("however the hand moves: as long as the pointer is no further away than a hand shakes nothing happens and a click counts, and then the view follows it", async () => {
+    const { s, e } = setup(), h = await hands(s, [], -1), held = { metaKey: true, shiftKey: false }, steps = [-5, 0, 4, 9, 21], all = steps.flatMap((x) => steps.map((y) => ({ x, y }))), wrong: unknown[] = [];
+    for (const a of all) for (const b of all) for (const c of all) {
+      const path = [a, b, c], put = path.map(({ x, y }) => ({ x: e.x + x, z: e.z + y })), first = path.findIndex(({ x, y }) => Math.hypot(x, y) > 6), high = path.findIndex(({ y }, i) => { const up = Math.abs(y); return up > 20 || (up > 6 && path.slice(0, i + 1).every((p) => Math.abs(p.x) < up)); });
+      const want = path.flatMap(({ x, y }, i) => { const was = path[i - 1] ?? { x: 0, y: 0 }; return first >= 0 && i >= first ? [`turn ${x - was.x} ${high >= 0 && i >= high ? y - was.y : 0}`] : []; });
+      h.c.select([]); h.pull([e].map(({ x, z }) => ({ x, z })), held); h.hold({ x: e.x, z: e.z }, 0, held); h.pull(put, held); h.drop(put[2]!, { button: 0, ...held }); key("Meta", { metaKey: false }, "keyup");
+      const went = h.went(), chosen = h.c.selection.includes(e); if (went.join() !== want.join() || chosen !== first < 0) wrong.push({ path, want, went, chosen });
+    }
+    expect(wrong.slice(0, 3)).toEqual([]);
+  });
+
+  test("for one who plays it does so only when the match is over", async () => {
+    const { s, e } = setup(), h = await hands(s, [e]), all = () => { h.pull(at(300, 320, 340), { metaKey: true }); key("n"); return h.went(); };
+    expect(all()).toEqual([]);
+    s.over = { winner: 0 }; expect(all()).toEqual(["turn 20 0", "turn 20 0", "straight"]);
+  });
+
+  test("N is the usual angle again, but with Ctrl or Command it is a new window", async () => {
+    const { s } = setup(), h = await hands(s, [], -1);
+    key("n", { ctrlKey: true }); key("n", { metaKey: true }); expect(h.went()).toEqual([]);
+    key("n"); expect(h.went()).toEqual(["straight"]);
+  });
+
+  test("a button that is down meanwhile draws no box and selects nothing, and a click alone still selects", async () => {
+    const { s, e } = setup(), boss = s.commander(0)!, h = await hands(s, [boss], -1), meta = { metaKey: true, shiftKey: false }, off = { x: e.x + 200, z: e.z }, back = { x: e.x, z: e.z };
+    h.hold(off, 0, meta); h.pull([{ x: e.x + 100, z: e.z }, back], meta); expect([h.c.box, h.went()]).toEqual([null, ["turn -100 0"]]);
+    h.drop(back, { button: 0, ...meta }); expect(h.c.selection).toEqual([boss]);
+    h.hold(off, 0, { shiftKey: false }); h.pull([back]); expect(h.c.box).not.toBeNull(); h.pull([{ x: e.x - 9, z: e.z }, off], meta); expect(h.c.box).toBeNull(); // a box that was begun before
+    h.drop(off, { button: 0, ...meta }); expect(h.c.selection).toEqual([boss]);
+    h.pull([back]); h.tap(back, meta); expect(h.c.selection).toEqual([e]);
+    h.went(); h.hold(off, 1); h.pull([back, off], meta); expect(h.went()).toEqual(["pan 0 0", "turn 200 0"]); h.pull([back]); expect(h.went()).toEqual(["pan 200 0"]); // the middle button moves the view before and after
+  });
+
+  test("a zoom goes to the middle while the angle changes, or it would go wherever the pointer has got to", async () => {
+    const { s } = setup(), h = await hands(s, [], -1), roll = (more = {}) => { h.wheel({ x: 500, z: 200 }, { deltaY: 10, wheelDeltaY: -30, ...more }); return h.went().map((w) => w.replace(/[\d.]+ /, "")); }, meta = { metaKey: true };
+    expect(roll(meta)).toEqual(["zoom at 500 200"]);
+    h.pull(at(300, 330, 360), meta); h.went(); expect(roll(meta)).toEqual(["zoom at the middle"]);
+    key("Meta", { metaKey: false }, "keyup"); expect(roll({ altKey: true })).toEqual(["zoom at 500 200"]);
+    h.pull(at(300, 330, 360), meta); h.went(); win.emit("blur", {}); expect(roll(meta)).toEqual(["zoom at 500 200"]); // another window has the keys
+    expect(roll({ ctrlKey: true })).toEqual(["zoom at 500 200"]); h.pull(at(300, 330)); expect(h.went()).toEqual([]); // two fingers that pinch look like Ctrl and a wheel
+  });
+
+  test("so does two fingers on a touchpad in Safari, and + and − with Ctrl held, but fingers on the glass zoom where they are", async () => {
+    const { s } = setup(), h = await hands(s, [], -1), held = { ctrlKey: true }, pinch = (scale: number) => ["gesturestart", "gesturechange"].forEach((type, i) => page.emit(type, { type, scale: i ? scale : 1, clientX: 510, clientY: 220, preventDefault() {} }));
+    const ways: Record<string, () => void> = { wheel: () => h.wheel({ x: 500, z: 200 }, { deltaY: 10, wheelDeltaY: -30, ...held }), apart: () => pinch(2), together: () => pinch(0.5), ...Object.fromEntries(["+", "=", "-"].map((k) => [k, () => { key(k, held); h.c.update(0.1); key(k, held, "keyup"); }])) };
+    const each = () => Object.entries(ways).map(([way, go]) => { h.went(); go(); return `${way}: ${h.went().map((w) => w.replace(/^zoom [\d.]+ /, "")).join()}`; }), all = (where: string, pinched = where) => Object.keys(ways).map((way) => `${way}: ${/apart|together/.test(way) ? pinched : where}`);
+    h.pull(at(500), held); h.c["my"] = 200; expect(each()).toEqual(all("at 500 200", "at 510 220"));
+    h.pull([{ x: 540, z: 200 }, { x: 500, z: 200 }], held); expect(each()).toEqual(all("at the middle"));
+    h.finger.down({ x: 100, z: 300 }, 1); h.finger.down({ x: 200, z: 300 }, 2); h.went(); h.finger.move({ x: 300, z: 300 }, 2); expect(h.went()).toEqual(["pan -50 0", "zoom 0.5 at 200 300"]); h.finger.up({ x: 300, z: 300 }, 2); h.finger.up({ x: 100, z: 300 }, 1);
+    key("Control", {}, "keyup"); h.pull([{ x: 500, z: 200 }]); expect(each()).toEqual(all("at 500 200", "at 510 220"));
+  });
+
+  test("whatever opens over a match ends a turn that has begun, and lets go of the keys: the help, the tech tree and the last screen", async () => {
+    const { s } = setup(), h = await hands(s, [], 0), held = { metaKey: true }, on = { ...held, target: {} }; s.over = { winner: 0 };
+    for (const [name, open] of [["help", () => h.c.help()], ["tree", () => h.c.tree()], ["end", () => h.c.done()]] as const) {
+      key("ArrowLeft"); h.pull(at(300, 330), held); h.c.update(0.1); expect([name, h.went()]).toEqual([name, ["turn 30 0", "pan -90 0"]]);
+      open(); h.pull(at(360, 500), on); h.c.update(0.1); expect([name, h.went()]).toEqual([name, []]);
+      h.pull(at(360, 390), held); expect([name, h.went()]).toEqual([name, ["turn 30 0"]]); key("Meta", {}, "keyup"); // back on the map it begins anew
+    }
+    const main = await Bun.file(new URL("../src/main.ts", import.meta.url)).text(), last = main.slice(main.indexOf("private finish()"), main.indexOf(`("end").showModal()`)); expect(last).toContain("this.ctl.done()");
+  });
+
+  test("when the last screen comes up both sides are in sight, without fog", async () => {
+    const { s } = setup(), h = await hands(s, [], 0); expect(h.c.overlay.viewer).toBe(0); s.over = { winner: 0 };
+    h.c.done(); expect([h.c.overlay.viewer, h.c.eyes]).toEqual([ALL, 0]);
+    const w = await hands(s, [], -1); w.c.setFog(true); expect(w.c.overlay.viewer).toBe(BOTH); w.c.done(); expect(w.c.overlay.viewer).toBe(ALL);
+  });
+
+  test("it begins on the map, not on a panel", async () => {
+    const { s } = setup(), h = await hands(s, [], -1);
+    h.pull(at(300, 330, 360), { metaKey: true, target: {} }); expect(h.went()).toEqual([]);
+    h.pull(at(400, 430), { metaKey: true }); h.pull(at(460), { metaKey: true, target: {} }); expect(h.went()).toEqual(["turn 30 0", "turn 30 0"]); // and goes on over one
+  });
+
+  test("a pointer that leaves the window and comes back elsewhere begins anew, or the view would turn by all of the way between", async () => {
+    const { s } = setup(), h = await hands(s, [], -1), held = { metaKey: true };
+    h.pull(at(300, 330), held); expect(h.went()).toEqual(["turn 30 0"]);
+    win.emit("pointerout", { relatedTarget: {} }); h.pull(at(340), held); expect(h.went()).toEqual(["turn 10 0"]); // from the map to a panel it goes on
+    win.emit("pointerout", { relatedTarget: null }); h.pull([{ x: 20, z: 550 }], held); expect(h.went()).toEqual([]);
+    h.pull([{ x: 50, z: 550 }], held); expect(h.went()).toEqual(["turn 30 0"]);
+  });
+
+  test("an arrow key counts no more once Command is down, as a Mac does not tell when it is let go of then", async () => {
+    const { s } = setup(), h = await hands(s, [], -1);
+    key("ArrowLeft"); h.c.update(0.1); expect(h.went()).toEqual(["pan -90 0"]);
+    key("Meta", { metaKey: true }); h.c.update(0.1); expect(h.went()).toEqual([]);
+  });
+
+  test("of what lies around a turned view only what is in the picture counts as in view, and what is near is easy to hit", async () => {
+    const { s, e } = setup(), twin = s.spawn("engineer", 0, e.x - 300, e.z, 1), h = await hands(s, [], -1), on = { x: e.x, z: e.z }, cam = h.cam as unknown as { free: number; bounds: () => object; project: (x: number, y: number, z: number) => object }, box = cam.bounds();
+    const both = [{ x: e.x - 350, z: e.z - 50 }, { x: e.x + 50, z: e.z + 50 }] as const;
+    canvasBox(h, ...both); expect(h.c.selection).toContain(twin);
+    cam.bounds = () => ({ ...box, free: { sees: (x: number) => x > e.x - 100 } }); canvasBox(h, ...both); expect([twin, e].map((u) => h.c.selection.includes(u))).toEqual([false, true]);
+    const beside = e.x + e.def.radius * 3; expect([h.c.unitAt(on.x, on.z), h.c.unitAt(beside, on.z)]).toEqual([e, null]);
+    cam.free = 1; cam.project = (x, _, z) => ({ x, y: z, behind: false, scale: 4 }); expect(h.c.unitAt(beside, on.z)).toBe(e); // four times as near as the middle, so it looks four times as large
+  });
+});
 
 describe("fingers", () => {
   const by = (p: { x: number; z: number }, x: number, z = 0) => ({ x: p.x + x, z: p.z + z }), told = (u: Unit) => u.orders.map((o) => o.t);

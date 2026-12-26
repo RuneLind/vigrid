@@ -343,6 +343,21 @@ test("less detail changes the world's picture and not the size of the screen, wh
   expect(size()).toEqual({ width: 125, height: 100, samples: 4, screen: [200, 160], dots: [125, 100] });
 });
 
+test("with one dot for each pixel, each pixel is as far away as its own dot and has nothing of those beside it, however exactly the graphics card divides", () => {
+  const [, at, beside] = /vec2 p = (.*?), f = fract\(p\); ivec2 i = ivec2\(p\), o = ivec2\((.*?)\);/.exec(new Frame()["toZ"].fragmentShader)!, { floor, trunc, ceil } = Math;
+  /** the dots that are looked up along one side for the pixel in this place, and how much the second of them counts. off: how far the graphics card is off, which may be 2.5 of the smallest steps between its numbers */
+  const read = new Function("c", "uDots", "uView", "off", "floor", "ceil", "step", "vec2", `const p = ${at!.replace("gl_FragCoord.xy*uDots/uView", "((c + .5)*uDots/uView*(1 + off))")}, f = p - floor(p); return [p, f, ${beside}];`), step = (a: number, v: number) => +(v >= a), vec2 = (v: number) => v;
+  const wrong: string[] = [], look = (c: number, dots: number, view: number, off: number) => { const [p, f, o] = read(c, dots, view, off, floor, ceil, step, vec2) as [number, number, number]; return { first: trunc(p), second: trunc(p) + o, share: f }; };
+  for (const off of [-3e-7, 0, 3e-7]) for (const view of [300, 757, 1440, 1512, 1923, 2560, 3840]) {
+    for (let c = 0; c < view; c++) { const { first, second } = look(c, view, view, off); if (first !== c || second !== c) wrong.push(`${view}, ${off}: ${c} is ${first} and ${second}`); }
+    for (const more of [1.25, 1.5, 1.75, 2, 3]) for (let c = 0; c < view; c++) { // in between two dots it is both
+      const dots = floor(view * more), { first, second, share } = look(c, dots, view, off), p = ((c + 0.5) * dots) / view - 0.5, k = p - floor(p);
+      if (Math.abs(first + share - p) > 0.01 || (k > 0.02 && k < 0.98 && second !== first + 1)) wrong.push(`${view} times ${more}, ${off}: ${p} is ${first} and ${second}`);
+    }
+  }
+  expect([wrong.length, wrong.slice(0, 3)]).toEqual([0, []]);
+});
+
 test("the last step leaves out the shade in corners", () => {
   const f = new Frame(), steps = (plain: boolean) => { let n = 0; f.look({ dots: 1, plain }); f.draw({ autoClear: true, info: { reset() {} }, setRenderTarget() {}, setClearColor() {}, clear() {}, render() { n++; } } as unknown as WebGLRenderer, new Scene(), new Scene(), new Scene(), new PerspectiveCamera(), 200, 0); return n; };
   f.resize(300, 200, 2);

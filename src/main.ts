@@ -166,7 +166,7 @@ class Match {
     }
     this.ctl.update(dt);
     const { cam } = this.scene;
-    sound.frame(this.sim, this.ctl.overlay.viewer, this.ctl.eyes, { x: cam.x, z: cam.z, dist: cam.dist, wide: (cam.unitsPerPixel * cam.w) / 2 }, run && !this.sim.over);
+    sound.frame(this.sim, this.ctl.overlay.viewer, this.ctl.eyes, { x: cam.x, z: cam.z, dist: cam.dist, wide: (cam.unitsPerPixel * cam.w) / 2, turn: cam.turn }, run && !this.sim.over);
     this.scene.render(Math.min(1, this.acc / TICK), dt, this.ctl.overlay, { all, page: this.busy, seen: shown.ask() });
     this.rec.look({ selected: this.ctl.overlay.selected, cam, viewer: this.ctl.overlay.viewer, paused, speed: this.speed });
     this.hud.update(dt, { paused: this.paused, speed: this.speed, waiting });
@@ -184,7 +184,7 @@ class Match {
 
   private finish(): void {
     const { sim } = this, w = sim.over!.winner, me = this.ctl.side;
-    this.ctl.setFog(false); this.ctl.look(-1); // lift the fog for a look around
+    this.ctl.done();
     $("end-title").textContent = me < 0 ? `${sim.players[w]?.name ?? "Nobody"} wins` : w === me ? "Victory" : "Defeat";
     $("end-text").textContent = `${sim.players[1 - w]?.name === "You" ? "Your" : `${sim.players[1 - w]?.name}'s`} commander fell after ${mmss(sim.time)}.`;
     const row = (t: string, f: (p: Sim["players"][number]) => number) => el("tr", {}, el("td", { textContent: t }), ...sim.players.map((p) => el("td", { textContent: Math.round(f(p)).toLocaleString("en") })));

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { HSTEP, type Size } from "../sim/defs.ts";
 import { heightAt, type GameMap } from "../sim/map.ts";
 import type { Nav } from "../sim/nav.ts";
+import type { View } from "./camera.ts";
 import { Earth } from "./earth.ts";
 import { fill, pass } from "./frame.ts";
 import { grain } from "./grain.ts";
@@ -11,6 +12,9 @@ import { Relief } from "./relief.ts";
 import { Soil } from "./soil.ts";
 import { water } from "./water.ts";
 import { Woods } from "./woods.ts";
+
+/** The walls around the map go down to here, which is lower than any land. */
+const BOTTOM = -90;
 
 /** Uniforms shared by everything that must agree on fog, time and zoom, or on the land. */
 export const shared = {
@@ -34,13 +38,17 @@ export const shared = {
   /** patches that repeat, see `grain` */
   uSoil: { value: null as THREE.Texture | null },
   uRipple: { value: null as THREE.Texture | null },
+  /** what lies around the map, for the lakes to mirror when somebody looks at them from a low angle, and how low that is: see `Beyond` */
+  uAround: { value: null as THREE.Texture | null },
+  uFree: { value: 0 },
 };
 
 export const FOG = ({ world }: Size) => /* glsl */ `
 uniform sampler2D uFog; uniform float uFogOn; uniform float uStrat; uniform float uTime;
 vec3 warFog(vec3 c, vec2 xz){
-  vec4 f = texture2D(uFog, xz / ${world.toFixed(1)});
-  float seen = mix(1., f.r, uFogOn), known = mix(1., f.g, uFogOn), radar = f.b * uFogOn;
+  // outside the map it goes on as it is at the edge, and ends further out
+  vec4 f = texture2D(uFog, xz / ${world.toFixed(1)}); float on = uFogOn * (1. - smoothstep(0., 700., length(xz - clamp(xz, 0., ${world.toFixed(1)}))));
+  float seen = mix(1., f.r, on), known = mix(1., f.g, on), radar = f.b * on;
   float g = dot(c, vec3(.3,.55,.15));
   vec3 dim = mix(vec3(g), c, .45) * vec3(.50,.55,.62);
   vec3 dark = mix(vec3(g), c, .25) * vec3(.31,.36,.43);
@@ -65,6 +73,9 @@ export class Terrain {
   private painted = false;
   /** the buildings that have worn the ground around them */
   private worn = new Set<number>();
+  /** where the map ends */
+  private walls: THREE.Mesh;
+  private floor: THREE.Mesh;
 
   constructor(private map: GameMap) {
     const { size } = map, { cols, grid } = size;
@@ -87,8 +98,12 @@ export class Terrain {
     shared.uColor.value = this.soil.color.texture; shared.uLand.value = this.soil.land.texture; shared.uParts.value = this.soil.parts.texture;
     this.relief = new Relief(map, ground);
     shared.uShape.value = this.relief.uShape.value;
-    this.group.add(this.relief.mesh, water(size), this.skirt(), this.woods.group);
+    this.walls = this.skirt(); this.floor = new THREE.Mesh(new THREE.PlaneGeometry(size.world, size.world).rotateX(-Math.PI / 2).translate(size.world / 2, BOTTOM, size.world / 2), this.walls.material); this.floor.visible = false;
+    this.group.add(this.relief.mesh, water(size), this.walls, this.woods.group, this.floor);
   }
+
+  /** @param is whether the land goes on around the map. Then the walls stand lower, where nobody sees them, but with a floor they still keep the sky out of the cracks in the cliffs */
+  surrounded(is: boolean): void { this.walls.position.y = is ? -8 : 0; this.floor.visible = is; }
 
   /** Vertical walls down from the rim, so the map reads as a slab on a table when zoomed out. */
   private skirt(): THREE.Mesh {
@@ -96,7 +111,7 @@ export class Terrain {
     const wall = (f: (t: number) => [number, number]) => {
       for (let i = 0; i < grid; i++) {
         const [ax, az] = f(i * HSTEP), [bx, bz] = f((i + 1) * HSTEP), ha = heightAt(m, ax, az), hb = heightAt(m, bx, bz);
-        pos.push(ax, ha, az, bx, hb, bz, ax, -90, az, bx, hb, bz, bx, -90, bz, ax, -90, az);
+        pos.push(ax, ha, az, bx, hb, bz, ax, BOTTOM, az, bx, hb, bz, bx, BOTTOM, bz, ax, BOTTOM, az);
       }
     };
     wall((t) => [t, 0]); wall((t) => [t, world]); wall((t) => [0, t]); wall((t) => [world, t]);
@@ -124,7 +139,7 @@ export class Terrain {
   forget(): void { this.worn.clear(); this.soil.forget(); this.woods.restore(); }
 
   /** @param built the buildings that the player knows of. view: the part of the land that is on the screen. What stands outside it is left out. passed: seconds of the match since the last frame */
-  update(dt: number, built: Nav, dist: number, view: { x0: number; x1: number; z0: number; z1: number }, passed = 0): void {
+  update(dt: number, built: Nav, dist: number, view: View, passed = 0): void {
     const k = Math.min(1, dt * 7), a = this.fogData, b = this.fogGoal;
     for (let i = 0; i < a.length; i++) { const d = b[i]! - a[i]!; if (d) { a[i] = a[i]! + (Math.abs(d) < 5 ? d : Math.trunc(d * k) || Math.sign(d)); this.fogMoved = true; } }
     this.relief.look(dist, view);

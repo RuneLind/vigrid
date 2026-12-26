@@ -230,7 +230,7 @@ test("the beams of a factory play over what an upgrade adds, where it is being b
 
 test("what an enemy builds out of sight leaves the metal and the trees there as they are, until the player has seen it", () => {
   const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), land = new Terrain(sim.map), me = sim.players[0]!, inner = sim as unknown as { hurt(v: Unit, dmg: number, by: number): void; footprint(def: string, x: number, z: number): number[] };
-  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands(), terrain: { setFog: () => {}, wear: () => {}, paint: () => {}, forget: land.forget.bind(land), update: land.update.bind(land) } });
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands(), terrain: { setFog: () => {}, wear: () => {}, paint: () => {}, surrounded: () => {}, forget: land.forget.bind(land), update: land.update.bind(land) } });
   cam.w = 1440; cam.h = 860;
   const around = (p: { x: number; z: number }, viewer = 0) => { cam.jump(p.x, p.z, 200); draw(scene, viewer); return things(land).filter((o) => Math.hypot(o.x - p.x, o.z - p.z) < 60).map((o) => `${o.kind} ${o.x} ${o.z}`); };
   const wait = () => { for (let i = 0; i < 12; i++) sim.step(); }, hidden = (p: { x: number; z: number }) => !me.explored[sim.nav.cell(p.x, p.z)];
@@ -296,10 +296,25 @@ test("the metal under an extractor nobody has found looks as free from above as 
   expect([free(0), free(-1)]).toEqual([[false, true, false], [false, false, false]]);
 });
 
+test("a bar is as long as its unit is large in the picture, also from a low angle, where those far away have none", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), bars: { x: number; z: number; long: number; up: number }[] = [];
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands(), quality: { budget: 1e6, sharp: 1 }, bars: { begin: () => { bars.length = 0; }, end: () => {}, put: (x: number, _y: number, z: number, _c: unknown, _k: number, long: number, up: number) => bars.push({ x, z, long, up }) } });
+  cam.w = 1440; cam.h = 860; cam.jump(1024, 1000, 200);
+  const at = (dz: number) => { const u = sim.spawn("tank", 0, 1024, 1000 + dz, 1); u.hp *= 0.5; return u; }, near = at(100), middle = at(0), away = at(-300), far = at(-850), all = [near, middle, away, far];
+  const look = (selected: Unit[] = []) => { draw(scene, -1, false, selected.map((u) => u.id)); return all.map((u) => bars.find((b) => b.z === u.z)?.long); }, wide = (u: Unit) => { const y = sim.height(u.x, u.z), k = u.def.radius; return cam.project(u.x + k, y, u.z).x - cam.project(u.x, y, u.z).x; };
+  expect(look()[1]).toBe(DEFS.tank.radius * (1 / cam.unitsPerPixel) * 1.05); // as it always was
+  const above = () => { const { long, up } = bars.find((b) => b.z === middle.z)!; return ((up - 7) / long) * 1.05; }; expect(above()).toBeCloseTo(1, 9); // seen from above, a unit reaches as far up the picture as it does to the side
+  cam.orbit(0, -1000); for (let i = 0; i < 200; i++) cam.update(1 / 60);
+  const [a, b, c, d] = look(); expect(d).toBeUndefined(); expect(look([far])[3]).toBeGreaterThan(5); // but one that is selected has it
+  for (const [long, u] of [[a!, near], [b!, middle], [c!, away]] as const) expect([u.z, long / wide(u)]).toEqual([u.z, expect.closeTo(1.05, 0)]);
+  expect(a! / b!).toBeGreaterThan(1.6); expect(c! / b!).toBeLessThan(0.6);
+  expect(cam.tilt).toBeLessThan(0.3); expect(above()).toBeCloseTo(Math.sin(cam.tilt), 9); // and from the side hardly at all
+});
+
 test("models are drawn in full close up and simpler farther out. A large battle makes all of them simpler, without going back and forth", () => {
   const cost = [1, 2, 4, 10]; // of the four versions, for each model
   let models = 100;
-  const scene = Object.assign(Object.create(Scene3D.prototype) as object, { level: 3, parts: new Map([["a", { weight: (q: number) => cost[q]! * models }], ["b", { weight: (q: number) => cost[q]! * models }]]) }) as unknown as { level: number; pick(dist: number): number }, look = (dist: number) => (scene.level = scene.pick(dist));
+  const scene = Object.assign(Object.create(Scene3D.prototype) as object, { level: 3, quality: { budget: 1e6 }, parts: new Map(["a", "b"].map((k) => [k, { step: 0, weight: (q: number) => cost[q]! * models }])) }) as unknown as { level: number; pick(dist: number): number }, look = (dist: number) => (scene.level = scene.pick(dist));
   expect([90, 169, 171, 399, 401, 559, 561, 2000].map(look)).toEqual([3, 3, 2, 2, 1, 1, 0, 0]);
   look(90); models = 49_000; expect(look(90)).toBe(3); // 980,000 triangles
   models = 51_000; expect([look(90), look(450)]).toEqual([2, 1]);
@@ -321,6 +336,26 @@ test("a copy of a model comes out as it was put in, however many there are, and 
     expect(shadow).toEqual([lod[1]!, lod[2]!]);
   }
   b.end(3, 1); expect((scene.children[0] as InstancedMesh).visible).toBe(false);
+});
+
+test("from a low angle each model is as simple as it is far away, and its shadow simpler still. From the usual angle all go by the distance of the view", () => {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera(() => 0, sim.map.size), fx = new Particles(), { part: _, ...rest } = hands(), plain = new MeshBasicMaterial();
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...rest, quality: { budget: 1e6, sharp: 1 }, scene: new Scene(), skin: { paint: plain, depth: plain }, level: 3 });
+  cam.w = 1440; cam.h = 860; cam.jump(1024, 1200, 200); cam.orbit(0, -1000); for (let i = 0; i < 200; i++) cam.update(1 / 60);
+  const { at, f } = cam.pose, all = [150, 350, 550, 900].map((far) => { const u = sim.spawn("tank", 0, 1024, 0, 1); u.y = u.py = 0; u.z = u.pz = at.z + Math.sign(f.z) * Math.sqrt(far * far - at.y * at.y); return u; });
+  /** for each tank: the version of its body that is drawn, and the one that its shadow is made from. 3 is the finest */
+  const drawn = () => {
+    draw(scene, -1); const out = new Map<number, number[]>();
+    for (const { mesh } of [...(scene["parts"] as Map<string, Batch>)].filter(([k]) => k.startsWith("tankbody")).map(([, b]) => b)) {
+      const lod = mesh.geometry.userData.lod as { start: number; count: number }[], which = () => lod.findIndex((r) => r.start === mesh.geometry.drawRange.start && r.count === mesh.geometry.drawRange.count), body = which();
+      (mesh.onBeforeShadow as () => void)(); const shadow = which(); (mesh.onAfterShadow as () => void)();
+      for (let i = 0; i < mesh.count && mesh.visible; i++) out.set(Math.round(mesh.instanceMatrix.array[i * 16 + 14]!), [body, shadow]);
+    }
+    return all.map((u) => out.get(Math.round(u.z)));
+  };
+  expect(drawn()).toEqual([[3, 2], [2, 1], [1, 0], [0, 0]]);
+  cam.straighten(); for (let i = 0; i < 400; i++) cam.update(1 / 60);
+  for (const [dist, as] of [[100, [3, 2]], [160, [3, 1]], [300, [2, 1]], [500, [1, 0]]] as const) { cam.jump(1024, all[1]!.z, dist); expect([dist, cam.free, drawn()[1]]).toEqual([dist, 0, [...as]]); }
 });
 
 test("how to draw is settled before the frame is drawn, from all of the time since the last one", () => {

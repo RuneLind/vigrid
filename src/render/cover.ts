@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Size } from "../sim/defs.ts";
 import type { GameMap } from "../sim/map.ts";
 import { Rng } from "../sim/rng.ts";
+import type { View } from "./camera.ts";
 import { SLAB, SPREAD } from "./earth.ts";
 import { BERRY, FERN, GRASS, HEATHER, HERB, LEAF, REED } from "./leaves.ts";
 import { growth } from "./plants.ts";
@@ -131,7 +132,7 @@ export class Cover {
   }
 
   /** @param view the part of the land that is on the screen */
-  update(x: number, z: number, dist: number, view: { x0: number; x1: number; z0: number; z1: number }): void {
+  update(x: number, z: number, dist: number, view: View): void {
     this.eye.value.set(x, z);
     this.box.value.set(view.x0, view.x1, view.z0, view.z1);
     for (const { ring, mesh, size } of this.rings) { size.value = Math.min(1, 1 - (dist - ring.full) / (ring.gone - ring.full)); mesh.visible = size.value > 0; }

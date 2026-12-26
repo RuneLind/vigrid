@@ -56,7 +56,7 @@ const duel = () => { const s = new Sim(7, [{ name: "a" }, { name: "b" }]); s.ste
 /** The volume of a sound: the first one on its way out. */
 const volume = (n: Knot): Param => (n instanceof Level ? n.gain : volume(n.to[0] as Knot));
 const hurt = (s: Sim, u: Unit) => (s as unknown as { hurt(v: Unit, dmg: number, by: number): void }).hurt(u, 1, 1 - u.owner);
-const above = (s: Sim, dist = 200): Ear => { const b = s.commander(0)!; return { x: b.x, z: b.z, dist, wide: dist * 0.7 }; };
+const above = (s: Sim, dist = 200): Ear => { const b = s.commander(0)!; return { x: b.x, z: b.z, dist, wide: dist * 0.7, turn: 0 }; };
 
 describe("what the player is told", () => {
   test("is heard in the loudest battle, and no battle sound cuts it off", () => {

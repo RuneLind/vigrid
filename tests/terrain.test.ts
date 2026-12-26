@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as THREE from "three";
+import { StrategicCamera } from "../src/render/camera.ts";
 import type { Kind } from "../src/render/plants.ts";
 import { Terrain, shared } from "../src/render/terrain.ts";
 import { SIZES, type SizeName } from "../src/sim/defs.ts";
@@ -34,6 +35,22 @@ test("the fog leaves out what any of the sides on show sees, has seen or has on 
   expect(fog(a, b)).toEqual([1, "110", "010", "110", "001", "000"]);
   expect(fog(a)).toEqual([1, "110", "010", "000", "000", "000"]); // nothing of the other side is left
   expect(fog()[0]).toBe(0);
+});
+
+test("steep land throws a shadow. What is too flat for that is not drawn for it from the usual angle, nor what is far away from a low one", () => {
+  for (const seed of [7, 12]) {
+    const { s, t } = land(seed), cam = new StrategicCamera((x, z) => s.height(x, z), s.map.size), { at, steep, across } = t["relief"] as unknown as { at: { mesh: THREE.Mesh<THREE.InstancedBufferGeometry>; list: THREE.InstancedBufferAttribute }[]; steep: Float32Array; across: number };
+    cam.w = 1440; cam.h = 860;
+    /** the squares that are drawn: how steep each is, how far away, and whether it can throw a shadow */
+    const squares = () => { const view = cam.bounds(60); t.update(0, s.nav, cam.dist, view); return at.flatMap(({ mesh, list }) => Array.from({ length: mesh.visible ? mesh.geometry.instanceCount : 0 }, (_, i) => { const x = list.getX(i), z = list.getY(i); return { steep: steep[(z / 64) * across + x / 64]!, far: view.free?.far(x + 32, s.height(x + 32, z + 32), z + 32) ?? 0, casts: mesh.castShadow }; })); };
+    for (const dist of [100, 300, 700]) {
+      cam.jump(1024, 1024, dist); const all = squares(), cliffs = all.filter((q) => q.steep > 0.74), flat = all.filter((q) => q.steep <= 0.74);
+      expect([seed, dist, cliffs.filter((q) => !q.casts).length, flat.filter((q) => q.casts).length]).toEqual([seed, dist, 0, 0]);
+    }
+    cam.jump(1024, 1400, 300); cam.orbit(0, -1000); for (let i = 0; i < 200; i++) cam.update(1 / 60);
+    const all = squares(), near = all.filter((q) => q.steep > 0.74 && q.far < 900), far = all.filter((q) => q.far > 1300);
+    expect([near.length > 10, near.filter((q) => !q.casts).length, far.length > 10, far.filter((q) => q.casts).length]).toEqual([true, 0, true, 0]);
+  }
 });
 
 describe("what grows and lies on the land", () => {

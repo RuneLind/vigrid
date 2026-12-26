@@ -2,12 +2,12 @@ import * as THREE from "three";
 import { sectorSide } from "../llm/places.ts";
 import { CLIFF, LITTER, MEADOW, SAND, SCREE, SLAB, SOIL, SPREAD, TURF } from "./earth.ts";
 import { SHAPE, type Relief } from "./relief.ts";
-import { LAND } from "./soil.ts";
+import { COVER, LAND, SNOW } from "./soil.ts";
 import { FOG, shared } from "./terrain.ts";
 
 const f = (n: number) => n.toFixed(4);
 /** The colour of what is not grass, which has one of its own at each place. */
-const EARTH = "vec3(.150, .116, .078)", STONE = "vec3(.168, .158, .146)", BEACH = "vec3(.262, .232, .168)", NEEDLES = "vec3(.088, .078, .050)", ROCK = "vec3(.158, .150, .144)", SNOW = "vec3(.56, .62, .68)";
+const EARTH = "vec3(.150, .116, .078)", STONE = "vec3(.168, .158, .146)", BEACH = "vec3(.262, .232, .168)", NEEDLES = "vec3(.088, .078, .050)", ROCK = "vec3(.158, .150, .144)";
 
 /**
  * How the land is painted. From the bottom up: earth, grass, what falls from trees, scree, sand and rock. Each covers what
@@ -20,7 +20,7 @@ export function ground(relief: Relief): THREE.Material {
     s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\nvarying vec3 vW; ${SHAPE(size)}`).replace("#include <beginnormal_vertex>", "vec3 objectNormal = vec3(0., 1., 0.);").replace("#include <begin_vertex>", "vec3 transformed = vW = landAt(position);");
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", /* glsl */ `#include <common>
-        varying vec3 vW; varying vec2 vMap; uniform sampler2D uForm, uMarks, uSoil; uniform sampler2DArray uTops, uBumps; ${LAND(size)}${FOG(size)}
+        varying vec3 vW; varying vec2 vMap; uniform sampler2D uForm, uMarks, uSoil; uniform sampler2DArray uTops, uBumps; ${LAND(size)}${FOG(size)}${COVER}
         vec3 facing; float open, shine, shadow, near;
         // what has been laid so far: its colour, how high it stands, how it slopes and how open it lies
         vec3 topC = vec3(0.), topT = vec3(0.); float topH = -1., topO = 1.;
@@ -39,11 +39,11 @@ export function ground(relief: Relief): THREE.Material {
         shadow = mix(1., .3 + .7*texture2D(uFog, uv).r, uFogOn); // weak where the player does not see now, or the land could not be read there
         vec4 g1 = texture2D(uSoil, p/61.), g2 = texture2D(uSoil, B*p/223.); float far = smoothstep(.06, .45, px), soft = mix(.09, .5, far);
         // snow lies high up, and is as white on the strategic map as from close up
-        float snow = smoothstep(84., 104., h + (g1.r - .5)*22. + (g2.r - .5)*20.)*smoothstep(.62, .86, n0.y), white = 0.;
+        float snow = snowy(h, n0.y, g1.r, g2.r), white = 0.;
         if (uStrat < 1.) {
           vec2 dx = dFdx(p), dy = dFdy(p), mark = texture2D(uMarks, uv).rg; vec3 wx = dFdx(vW), wy = dFdy(vW);
           near = 1. - smoothstep(.20, .32, px); float track = smoothstep(.10, .55, mark.r + (g1.r - .5)*.3*mark.r), burnt = clamp(mark.g*1.3 + (g1.r - .5)*mark.g*1.2, 0., 1.);
-          float rock = clamp(grass.a*1.3 - smoothstep(.70, .93, n0.y)*.66*step(.02, grass.a), 0., 1.), bare = clamp(max(part.r, max(track*.80, burnt)), 0., 1.), cut = 1. - max(track*.5, burnt);
+          float rock = rocky(grass.a, n0.y), bare = clamp(max(part.r, max(track*.80, burnt)), 0., 1.), cut = 1. - max(track*.5, burnt);
           const vec3 X = vec3(1., 0., 0.), Y = vec3(0., 1., 0.), Z = vec3(0., 0., 1.), Ax = vec3(.80, 0., -.60), Ay = vec3(.60, 0., .80), Bx = vec3(.28, 0., -.96), By = vec3(.96, 0., .28);
           if (bare > .03) lay(1., ${f(SOIL)}, ${EARTH}*(.80 + .40*land.a)*mix(1., .74, track), soft, p/${f(SPREAD[SOIL]!)}, dx/${f(SPREAD[SOIL]!)}, dy/${f(SPREAD[SOIL]!)}, X, Z);
           if (bare < .99) { bool lush = land.g + (g1.a - .5)*.5 > .5; float w = lush ? ${f(SPREAD[MEADOW]!)} : ${f(SPREAD[TURF]!)}; lay(1. - bare, lush ? ${f(MEADOW)} : ${f(TURF)}, grass.rgb*grass.rgb, soft, A*p/w, A*dx/w, A*dy/w, Ax, Ay); }

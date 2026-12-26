@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import * as THREE from "three";
+import { WOODED } from "../src/render/beyond.ts";
 import { ICON_FROM, ICON_FULL } from "../src/render/camera.ts";
 import { Beams, Particles } from "../src/render/fx.ts";
 import { RIM } from "../src/render/signs.ts";
@@ -10,12 +11,12 @@ sameLuck();
 
 /** The shapes of particles, see `aSiz` in `fx.ts`. */
 const GLOW = 2, DUST = 3, FLASH = 5, SPIT = 7, CLOD = 8;
-type Made = { y: number; way: number[]; shape: number; size: number; end: number; /** how bright it is */ light: number; /** it burns, or shines */ fire: boolean; /** seconds until it is there */ later: number };
+type Made = { y: number; /** how far from the middle of the explosion */ out: number; way: number[]; shape: number; size: number; end: number; /** how bright it is */ light: number; /** it burns, or shines */ fire: boolean; /** seconds until it is there */ later: number };
 /** All that comes of something that happens at second 1. */
 const from = (f: (fx: Particles) => void): Made[] => {
   const fx = new Particles(), [a, b, c, d] = ["aPos", "aVel", "aCol", "aSiz"].map((k) => fx.mesh.geometry.getAttribute(k)) as [THREE.BufferAttribute, THREE.BufferAttribute, THREE.BufferAttribute, THREE.BufferAttribute], out: Made[] = [];
   fx.update(1); f(fx);
-  for (let i = 0; i < a.count; i++) if (a.getW(i) >= 1) out.push({ y: a.getY(i), way: [b.getX(i), b.getY(i), b.getZ(i)], shape: d.getW(i), size: d.getX(i), end: d.getY(i), light: c.getX(i) + c.getY(i) + c.getZ(i), fire: c.getW(i) === 1, later: a.getW(i) - 1 });
+  for (let i = 0; i < a.count; i++) if (a.getW(i) >= 1) out.push({ y: a.getY(i), out: Math.hypot(a.getX(i) - 50, a.getZ(i) - 50), way: [b.getX(i), b.getY(i), b.getZ(i)], shape: d.getW(i), size: d.getX(i), end: d.getY(i), light: c.getX(i) + c.getY(i) + c.getZ(i), fire: c.getW(i) === 1, later: a.getW(i) - 1 });
   return out;
 };
 /** What an explosion at this height makes, over land at height 10. */
@@ -41,6 +42,14 @@ test("an explosion throws up earth, or water where it hits a lake, and nothing w
     expect(mean(lake) / mean(land)).toBeGreaterThan(4);
   }
   expect(clods(12, 2.4).length).toBeGreaterThan(clods(12, 0.5).length * 2);
+});
+
+test("a great explosion throws its earth up from all over the place, a moment after its flash, and not out of one point in front of it", () => {
+  for (const [big, great] of [[1.2, false], [3, true], [7, true]] as const) {
+    const all = made(12, big).filter((p) => !p.fire && p.out < 40 && (p.shape === CLOD || (p.shape === 0 && p.y === 10.5))), near = all.filter((p) => p.out < 4).length / all.length;
+    expect([big, all.length > 12, all.some((p) => p.later === 0), near > 0.5]).toEqual([big, true, !great, !great]);
+    if (great) { expect(Math.max(...all.map((p) => p.later))).toBeLessThan(0.4); expect(all.filter((p) => p.shape === CLOD && p.later < 0.1).length).toBeGreaterThan(5); } // the first of it while the flash is still there
+  }
 });
 
 test("something large goes off again and again, and throws out burning pieces with smoke behind them", () => {
@@ -92,7 +101,7 @@ describe("the shaders keep to what GLSL defines", () => {
       const edges: string[] = [];
       for (let i = m.index + m[0].length, from = i, deep = 0; edges.length < 2; i++) { const c = text[i]; if (c === "(" || c === "{") deep++; else if (c === ")" || c === "}") deep--; else if (c === "," && !deep) { edges.push(text.slice(from, i)); from = i + 1; } }
       // work both out for small and large values of everything they are made of; one that is not listed here fails
-      const make = new Function("px", "size", "BARE", "min", "max", `const share = min(1, size), aa = px, small = size, w = .013 + size, wide = .012 + size, soft = .09 + .41*share, fine = share, d1 = share, rag = share - .5, vC = { x: 0, y: size }, ICON_FROM = ${ICON_FROM}, ICON_FULL = ${ICON_FULL}, RIM = ${RIM}; return [${edges.map((e) => e.replace(/\$\{(.*?)\}/g, "+($1)")).join(", ")}];`) as (...a: unknown[]) => [number, number];
+      const make = new Function("px", "size", "BARE", "min", "max", `const share = min(1, size), aa = px, small = size, w = .013 + size, wide = .012 + size, soft = .09 + .41*share, fine = share, d1 = share, rag = share - .5, vC = { x: 0, y: size }, ICON_FROM = ${ICON_FROM}, ICON_FULL = ${ICON_FULL}, RIM = ${RIM}, WOODED = ${WOODED}; return [${edges.map((e) => e.replace(/\$\{(.*?)\}/g, "+($1)")).join(", ")}];`) as (...a: unknown[]) => [number, number];
       seen++;
       for (const px of [1e-4, 0.05, 3]) for (const size of [0, 0.5, 60]) { const [a, b] = make(px, size, 9, Math.min, Math.max); if (!(+a < +b)) { wrong.push(`${f}: ${m[0]}${edges}`); break; } }
     }
