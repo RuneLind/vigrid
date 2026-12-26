@@ -169,7 +169,7 @@ const spec: Record<DefId, Spec> = {
     build: { power: 15, range: 90, options: STRUCTURES },
   },
   heavy_flak: {
-    name: "Heimdall", role: "heavy mobile anti-air: stands behind the tanks and stops bombers and the fighters with them, cannot shoot ground",
+    name: "Heimdall", role: "heavy mobile anti-air: stops bombers and the fighters with them, cannot shoot ground",
     cls: "ground", level: 2, metal: 450, energy: 4000, work: 380, hp: 1900, radius: 8, height: 12, speed: 32, turn: 2.4, vision: 260,
     weapon: { kind: "missile", range: 270, damage: 160, reload: 0.8, speed: 360, splash: 45, hits: "air" },
   },

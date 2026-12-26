@@ -50,7 +50,7 @@ One zoom goes all the way from a single tank to the whole map, where units turn 
 | **Berserk** | heavy tank, slow and tough, that breaks a line of Huskarls |
 | **Ull** | long-range gun that kills Berserks from behind the line, but is fragile and slow to reload |
 | **Sindre** | heavy builder that works three times as fast as a Brokk, and the only one that can start a bastion, a fusion plant or a Forge |
-| **Heimdall** | heavy anti-air that stands behind the tanks of an army and stops bombers, also those with fighters around them |
+| **Heimdall** | heavy anti-air that lets an army live under bombers, also with fighters around them: one for every three or four aircraft |
 | **Hugin** | fighter, only hits aircraft |
 | **Valkyrie** | bomber, only hits the ground |
 | **Munin** | heavy fighter that beats Hugins and lasts longer over missile towers |

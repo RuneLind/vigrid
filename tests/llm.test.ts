@@ -109,7 +109,7 @@ describe("report", () => {
     const a = buildBrief(duel(), 0, "");
     expect(a).toContain("land_factory_2 makes: engineer, scout, raider, tank, artillery, flak, heavy_tank, sniper, engineer_2, heavy_flak.");
     expect(a).toContain("land_factory makes: engineer, scout, raider, tank, artillery, flak.");
-    expect(a).toContain("about one heavy_flak for every 4 of their aircraft, and the rest of its metal in what beats their ground army"); expect(a).toContain("Only a land_factory_2 makes it: until you have one, make flak.");
+    expect(a).toContain("one for every 3 or 4 of their aircraft, and at least one. flak for the same metal does much worse. If they have ground units too, make the rest of the army heavy_tank"); expect(a).toContain("Only a land_factory_2 makes it: until you have one, make flak.");
     expect(a).toContain("forge makes: jotun.");
     expect(a).toContain("Builders (commander, engineer, engineer_2) can build: mex, solar, land_factory, air_factory, laser_tower, aa_tower, radar, silo, fabricator. Only an engineer_2 can start: bastion, fusion, forge. Any builder can assist one that has begun. An engineer_2 builds 3 times as fast as an engineer.\n");
     expect(a).toContain("One engineer_2 is enough for bastions, a fusion and a forge. Unless you want bastions sooner, it is of little use before about 40 M/s. A fusion costs 2200 M and 9000 E, and gives as much as 22 solars.");
