@@ -7,7 +7,7 @@ import { FOG, shared } from "./terrain.ts";
 
 const f = (n: number) => n.toFixed(4);
 /** The colour of what is not grass, which has one of its own at each place. */
-const EARTH = "vec3(.150, .116, .078)", STONE = "vec3(.168, .158, .146)", BEACH = "vec3(.262, .232, .168)", NEEDLES = "vec3(.088, .078, .050)", ROCK = "vec3(.158, .150, .144)";
+const EARTH = "vec3(.150, .116, .078)", STONE = "vec3(.168, .158, .146)", BEACH = "vec3(.262, .232, .168)", NEEDLES = "vec3(.088, .078, .050)", ROCK = "vec3(.158, .150, .144)", SNOW = "vec3(.56, .62, .68)";
 
 /**
  * How the land is painted. From the bottom up: earth, grass, what falls from trees, scree, sand and rock. Each covers what
@@ -37,10 +37,12 @@ export function ground(relief: Relief): THREE.Material {
         vec3 n0 = normalize(form.xyz*2. - 1.), c; facing = n0; open = .30 + .70*land.a; shine = land.b;
         float h = vW.y, px = length(fwidth(p)), dry = step(0., h);
         shadow = mix(1., .3 + .7*texture2D(uFog, uv).r, uFogOn); // weak where the player does not see now, or the land could not be read there
+        vec4 g1 = texture2D(uSoil, p/61.), g2 = texture2D(uSoil, B*p/223.); float far = smoothstep(.06, .45, px), soft = mix(.09, .5, far);
+        // snow lies high up, first in what is low. It is as white on the strategic map as from close up
+        float snow = smoothstep(84., 104., h + (g1.r - .5)*22. + (g2.r - .5)*20.)*smoothstep(.62, .86, n0.y), white = 0.;
         if (uStrat < 1.) {
           vec2 dx = dFdx(p), dy = dFdy(p), mark = texture2D(uMarks, uv).rg; vec3 wx = dFdx(vW), wy = dFdy(vW);
-          vec4 g1 = texture2D(uSoil, p/61.), g2 = texture2D(uSoil, B*p/223.);
-          float far = smoothstep(.06, .45, px); near = 1. - smoothstep(.20, .32, px); float soft = mix(.09, .5, far), track = smoothstep(.10, .55, mark.r + (g1.r - .5)*.3*mark.r), burnt = clamp(mark.g*1.3 + (g1.r - .5)*mark.g*1.2, 0., 1.);
+          near = 1. - smoothstep(.20, .32, px); float track = smoothstep(.10, .55, mark.r + (g1.r - .5)*.3*mark.r), burnt = clamp(mark.g*1.3 + (g1.r - .5)*mark.g*1.2, 0., 1.);
           float rock = clamp(grass.a*1.3 - smoothstep(.70, .93, n0.y)*.66*step(.02, grass.a), 0., 1.), bare = clamp(max(part.r, max(track*.80, burnt)), 0., 1.), cut = 1. - max(track*.5, burnt);
           const vec3 X = vec3(1., 0., 0.), Y = vec3(0., 1., 0.), Z = vec3(0., 0., 1.), Ax = vec3(.80, 0., -.60), Ay = vec3(.60, 0., .80), Bx = vec3(.28, 0., -.96), By = vec3(.96, 0., .28);
           if (bare > .03) lay(1., ${f(SOIL)}, ${EARTH}*(.80 + .40*land.a)*mix(1., .74, track), soft, p/${f(SPREAD[SOIL]!)}, dx/${f(SPREAD[SOIL]!)}, dy/${f(SPREAD[SOIL]!)}, X, Z);
@@ -59,11 +61,13 @@ export function ground(relief: Relief): THREE.Material {
           // larger patches, so that no picture is seen to repeat
           c = topC*(1. + (g1.r - .5)*.42 + (g2.r - .5)*.50); c = mix(c, c*vec3(1.13, .99, .80), smoothstep(.44, .70, g1.a*.5 + g2.a*.5)*.45*(1. - rock));
           topO = mix(1., topO, near); open *= topO; c *= mix(1., topO, .30);
-          // snow lies high up, first in what is low
-          float snow = smoothstep(84., 104., h + (g1.r - .5)*22. + (g2.r - .5)*20.)*smoothstep(.62, .86, n0.y); if (snow > 0.) { float k = smoothstep(.36 - soft*.3, .60 + soft*.3, snow + (.45 - topH)*.35); c = mix(c, vec3(.56, .62, .68)*(.94 + .12*g1.r), k); topT *= 1. - .75*k; }
+          if (snow > 0.) { white = smoothstep(.36 - soft*.3, .60 + soft*.3, snow + (.45 - topH)*.35); c = mix(c, ${SNOW}*(.94 + .12*g1.r), white); topT *= 1. - .75*white; }
           c = mix(c, vec3(.013, .012, .011)*(.5 + 1.1*g1.r + topH), burnt*.93);
           facing = normalize(mix(n0 - topT*near, n0, uStrat));
-        } else c = mix(mix(mix(mix(grass.rgb*grass.rgb, ${EARTH}, part.r), ${NEEDLES}, part.a), ${BEACH}, part.b), ${ROCK}, grass.a);
+        } else {
+          c = mix(mix(mix(mix(grass.rgb*grass.rgb, ${EARTH}, part.r), ${NEEDLES}, part.a), ${BEACH}, part.b), ${ROCK}, grass.a);
+          white = smoothstep(.36 - soft*.3, .60 + soft*.3, snow)*step(.001, snow); c = mix(c, ${SNOW}*(.94 + .12*g1.r), white);
+        }
         // wet along the water, and dark under it
         c *= 1. - .42*(1. - smoothstep(-.4, 1.7, h)); c = mix(c, vec3(.020, .054, .058), 1. - smoothstep(-13., -.5, h));
         if (uStrat > 0.) {
@@ -71,7 +75,7 @@ export function ground(relief: Relief): THREE.Material {
           float cl = abs(fract(h/11.-.5)-.5) / max(fwidth(h/11.), 1e-4), slope = 1. - n0.y;
           vec3 chart = mix(vec3(.080,.105,.075), vec3(.205,.196,.150), smoothstep(0., 90., h));
           chart = mix(chart, vec3(.108,.104,.103), smoothstep(.06,.2,slope)*.8);
-          chart = mix(vec3(.030,.062,.080), chart, dry);
+          chart = mix(vec3(.030,.062,.080), mix(chart, ${SNOW}, white), dry);
           // no tree is drawn from this far up: a wood is a dark, uneven patch
           vec4 crowns = texture2D(uSoil, p/71.); float wood = smoothstep(.35, .75, part.a + (crowns.r - .5)*.7)*dry;
           c = mix(c, vec3(.030, .050, .020)*(.45 + 1.1*crowns.r), wood*uStrat*.85);
