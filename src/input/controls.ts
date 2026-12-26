@@ -26,15 +26,16 @@ export interface Choice { def: DefId; key: string }
 export const foreman = (sel: Unit[], me: number): Unit | undefined => sel.reduce<Unit | undefined>((a, b) => (b.owner === me && b.def.build && b.def.cls !== "building" && (!a || b.def.level > a.def.level) ? b : a), undefined);
 /** What a builder can start. The key goes by the building, so where a builder lacks one the others keep theirs. */
 export const builderMenu = (d: UnitDef): Choice[] => d.build!.options.map((def) => ({ def, key: GRID_KEYS[STRUCTURES.indexOf(def)]! }));
-/** The player's own factories, once they are finished. */
-export const factories = (sel: Unit[], me: number): Unit[] => sel.filter((u) => u.owner === me && u.def.build && u.def.cls === "building" && u.progress >= 1);
-/** The buildings that take what the keys and the panel order: those, and the extractors that can be upgraded. */
+/** The player's own factories. One still being built takes orders too, and begins on them once it stands. */
+export const factories = (sel: Unit[], me: number): Unit[] => sel.filter((u) => u.owner === me && u.def.build && u.def.cls === "building");
+/** The buildings that take what the keys and the panel order: those, and the finished extractors that can be upgraded. */
 export const makers = (sel: Unit[], me: number): Unit[] => [...factories(sel, me), ...sel.filter((u) => u.owner === me && u.def.grows && u.progress >= 1)];
-/** The choices of the factory with the highest level, the first of them if there are more, or of the extractors if there is no factory. Whatever else can be upgraded comes last. */
+/** The choices of the factory with the highest level, the first of them if there are more, or of the extractors if there is no factory. One still being built counts only if none is finished. Whatever else can be upgraded comes last. */
 export function factoryMenu(sel: Unit[], me: number): { maker: Unit; choices: Choice[] } | null {
   const all = makers(sel, me);
   if (!all.length) return null;
-  const maker = all.reduce((a, b) => (b.def.build && b.def.level > a.def.level ? b : a)), own = offers(maker.def);
+  const works = all.filter((u) => u.def.build), stand = works.filter((u) => u.progress >= 1);
+  const maker = (stand.length ? stand : works.length ? works : all).reduce((a, b) => (b.def.level > a.def.level ? b : a)), own = offers(maker.def);
   const more = new Set(all.flatMap((u) => offers(u.def).filter((d) => DEFS[d].from && !own.includes(d))));
   return { maker, choices: [...own.map((def, i) => ({ def, key: DEFS[def].from ? UPGRADE_KEY : FACTORY_KEYS[i] ?? "" })), ...[...more].map((def) => ({ def, key: "" }))] };
 }

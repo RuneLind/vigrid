@@ -93,6 +93,21 @@ describe("economy and building", () => {
     expect(until(s, () => { s.players[0]!.metal = s.players[0]!.energy = 900; return scouts().length >= 5; })).toBe(true);
   });
 
+  test("a factory still being built keeps the orders it gets, pays for none of them, and begins once it stands", () => {
+    const s = duel(), b = boss(s), at = s.findPlacement("land_factory", b.x + 80, b.z)!, p = s.players[0]!, f = s.spawn("land_factory", 0, at.x, at.z, 0.5), ask = (def: DefId, count: number) => s.issue(0, { c: "produce", factory: f.id, def, count });
+    b.x = b.z = 1900; // out of the way, or he would build it
+    const had = [p.metal, p.energy];
+    expect([ask("scout", 3), ask("land_factory_2", 1), ask("scout", -1), s.issue(0, { c: "repeat", factory: f.id, on: true })]).toEqual([null, null, null, null]);
+    expect([p.metal, p.energy]).toEqual(had);
+    run(s, 5);
+    expect([f.progress, f.making, f.queue, f.repeat, p.useM]).toEqual([0.5, null, [{ def: "scout", n: 2 }, { def: "land_factory_2", n: 1 }], true, 0]);
+    const e = s.spawn("engineer", 0, at.x + 50, at.z, 1), rich = () => Object.assign(p, { metal: 900, energy: 900 });
+    s.issue(0, { c: "order", units: [e.id], order: { t: "repair", target: f.id } });
+    expect(until(s, () => { rich(); return f.making !== null; })).toBe(true);
+    expect([f.progress, f.making!.def]).toEqual([1, "scout"]);
+    expect(until(s, () => { rich(); return f.def.id === "land_factory_2"; })).toBe(true);
+  });
+
   describe.each<{ from: DefId; small: DefId; large: DefId; other: DefId; added: DefId[] }>([
     { from: "land_factory", small: "scout", large: "tank", other: "raider", added: ["heavy_tank", "sniper", "engineer_2", "heavy_flak"] },
     { from: "air_factory", small: "fighter", large: "bomber", other: "bomber", added: ["heavy_fighter", "heavy_bomber"] },

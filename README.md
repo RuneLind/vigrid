@@ -27,7 +27,7 @@ On the start screen you choose the map by its number, and how large it is. Large
 
 "Begin with" says what both sides have when the match starts: only the commander, or a small economy too. That is 3 extractors and 4 solar arrays, already built, so that you can begin with a land factory.
 
-You start with one commander, the Jarl. It builds extractors on the metal spots, solar arrays for energy, and then factories. A finished land factory or air factory can be upgraded where it stands, and then makes heavier units, and a finished extractor can be upgraded to mine twice the metal. The level 2 land factory also makes a heavy builder, the Sindre, and nobody else can start a bastion, a fusion plant or a Forge. Everything you build draws metal and energy little by little while it is being built, so running out slows all of it down. Destroy the enemy's Jarl to win. Lose yours and the match is over.
+You start with one commander, the Jarl. It builds extractors on the metal spots, solar arrays for energy, and then factories. A finished land factory or air factory can be upgraded where it stands, and then makes heavier units, and a finished extractor can be upgraded to mine twice the metal. The level 2 land factory also makes a heavy builder, the Sindre, and nobody else can start a bastion, a fusion plant or a Forge. A factory takes orders while it is still being built, and begins on them once it stands. Everything you build draws metal and energy little by little while it is being built, so running out slows all of it down. Destroy the enemy's Jarl to win. Lose yours and the match is over.
 
 ![A base with solar arrays, extractors, two land factories and an air factory, while builders put up more](docs/images/base.jpg)
 

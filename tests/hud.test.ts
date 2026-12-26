@@ -104,16 +104,22 @@ test("the panel upgrades extractors without taking them for factories", async ()
   m.making = null; m.def = two; h.ctl.selection = [m]; expect([says(), build()]).toEqual([`${two.name}${two.role}${m.hp} of ${two.hp} hit points`, []]);
 });
 
-test("the panel offers what your own, finished factories make, whatever else is selected", async () => {
+test("the panel offers what your own factories make, whatever else is selected, and an unfinished one takes orders too", async () => {
   const { s, f } = setup(), h = await panel(s, [f]), foe = s.spawn("land_factory_2", 1, f.x + 90, f.z + 90, 1), forge = s.spawn("forge", 0, f.x, f.z + 200, 0.5), site = s.spawn("land_factory", 0, f.x + 200, f.z, 0.5);
   const offers = () => $("build").children.map((b) => `${b.children[0]?.textContent ?? ""} ${b.children.at(-1)?.textContent ?? ""}`).join(), icons = () => $("build").children.map((b) => b.children[1]?.src).join(), alone = [offers(), icons()];
-  foe.queue = [{ def: "tank", n: 7 }]; forge.queue = [{ def: "jotun", n: 3 }]; site.queue = [{ def: "tank", n: 4 }];
+  foe.queue = [{ def: "tank", n: 7 }]; forge.queue = [{ def: "jotun", n: 3 }];
   for (const other of [foe, forge, site]) for (const both of [[f, other], [other, f]]) {
-    h.ctl.selection = [other]; h.draw(); expect($("build").children.length).toBe(0);
+    h.ctl.selection = [other]; h.draw(); expect($("build").children.length).toBe(other === foe ? 0 : other.def.build!.options.length + 1); // and Repeat
     h.ctl.selection = both; h.draw();
     expect([offers(), icons()]).toEqual(alone); // nor does a button count or show what is the enemy's
-    h.click("Repeat", () => {}); expect([f.repeat, other.repeat]).toEqual([true, false]); f.repeat = false;
+    h.click("Repeat", () => {}); expect([f.repeat, other.repeat]).toEqual([true, other !== foe]); f.repeat = other.repeat = false;
   }
+  // the badge counts what waits in the unfinished one too, and alone it says so
+  const tank = DEFS.tank.name, badge = () => h.button(tank).children.at(-1)!.textContent;
+  f.queue = [{ def: "tank", n: 1 }]; site.queue = [{ def: "tank", n: 4 }]; h.ctl.selection = [f, site]; h.draw(); expect(badge()).toBe("5");
+  h.ctl.selection = [site]; h.draw(); expect([badge(), $("info").textContent.includes("Under construction, 50%")]).toEqual(["4", true]);
+  expect(h.click(tank, () => { site.progress = 1; })).toEqual([`queue tank 1`]); // it is finished during a slow click
+  site.progress = 0.5; f.queue = []; site.queue = [];
   const digger = s.spawn("engineer", 1, f.x, f.z - 90, 1);
   for (const both of [[f, digger], [digger, f]]) { h.ctl.selection = both; h.draw(); expect(offers()).toBe(alone[0]!); }
   // what is too dear goes by your own metal
@@ -251,9 +257,9 @@ test("another selection gets its own buttons", async () => {
   h.ctl.selection = [f, other]; h.draw();
   h.click("Repeat the queue", () => { h.ctl.selection = [other]; });
   expect(other.repeat).toBe(true);
-  // an unfinished one has nothing to repeat yet
+  // an unfinished one can be told before it begins
   other.progress = 0.5; h.draw();
-  expect(h.button("Repeat")).toBeUndefined();
+  h.click("Repeat", () => {}); expect(other.repeat).toBe(false);
 });
 
 test("the panel follows the match and the selection", async () => {
@@ -306,6 +312,7 @@ test("through the eyes of the other side one sees its money, its news, its facto
   expect([$("info").textContent.includes(`Building ${DEFS.tank.name}, 50%, then 3 ${DEFS.raider.name}`), h.all().length]).toEqual([true, 0]);
   s.tick = 20; news(theirs, "engineer"); news(mine, "solar"); d.report = "REPORT 2"; f.queue = [{ def: "raider", n: 2 }, { def: "tank", n: 1 }, { def: "raider", n: 4 }]; h.draw();
   expect([says(), told().textContent.includes("REPORT 2"), $("info").textContent.includes(`6 ${DEFS.raider.name}`)]).toEqual([[`${DEFS.engineer.name} lost`], true, true]);
+  f.making = null; f.progress = 0.5; f.queue = [{ def: "raider", n: 2 }]; h.draw(); expect($("info").textContent).toContain(`Under construction, 50%, then 2 ${DEFS.raider.name}`);
 });
 
 test("one who only watches sees no money until a side is chosen", async () => {
