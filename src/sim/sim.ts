@@ -177,8 +177,8 @@ export class Sim {
   }
 
   /**
-   * Puts up what the sides begin with: extractors on the nearest metal spots, and solar arrays in a block behind the commander, who keeps room
-   * to walk and to build. A place is found for the first side, and the other gets it turned half around the middle, as the land is, so that both have it as good.
+   * Puts up what the sides begin with: extractors on the nearest metal spots, and solar arrays behind the commander, in a block where the land and the
+   * metal leave room for one. The commander keeps room to walk and to build. A place is found for the first side, and the other gets it turned half around the middle, as the land is, so that both have it as good.
    */
   private settle(): void {
     const { mex, solar } = OUTSETS[this.outset], { world } = this, s = this.map.starts[0]!, room = [{ def: "land_factory" as const, ...s }];
