@@ -214,14 +214,14 @@ export class Controls {
     this.canvas.focus();
     getSelection()?.removeAllRanges(); // the browser keeps text marked when the click is on a picture
     this.finger = isFinger(e);
-    if (this.finger) { this.onMap = true; return this.fingers.down(e.pointerId, e.clientX, e.clientY); }
+    if (this.finger) { this.onMap = true; this.shift(e.shiftKey); return this.fingers.down(e.pointerId, e.clientX, e.clientY); }
     const b = e.button === 0 && e.ctrlKey ? 2 : e.button;
     this.down = { b, x: e.clientX, y: e.clientY, world: this.scene.cam.pick(e.clientX, e.clientY), moved: false };
     this.canvas.setPointerCapture(e.pointerId);
   }
 
   private move(e: PointerEvent): void {
-    if (isFinger(e)) return this.fingers.move(e.pointerId, e.clientX, e.clientY);
+    if (isFinger(e)) { this.shift(e.shiftKey); return this.fingers.move(e.pointerId, e.clientX, e.clientY); }
     this.finger = false;
     const px = this.mx, py = this.my;
     this.mx = e.clientX; this.my = e.clientY;
@@ -245,7 +245,7 @@ export class Controls {
     }
   }
 
-  private release(e: PointerEvent): void { if (isFinger(e)) this.fingers.up(e.pointerId, e.clientX, e.clientY); else this.letUp(e); }
+  private release(e: PointerEvent): void { if (!isFinger(e)) return this.letUp(e); this.shift(e.shiftKey); this.fingers.up(e.pointerId, e.clientX, e.clientY); }
 
   private letUp(e: Click): void {
     const d = this.down, box = this.box, line = this.stroke;
@@ -275,16 +275,17 @@ export class Controls {
     else this.select([u.id], e.shiftKey && this.selection.every((v) => v.owner === u.owner));
   }
 
-  private click(x: number, y: number): Click { return { clientX: x, clientY: y, shiftKey: this.queue, altKey: false }; }
+  /** A click of a finger, with Shift or with what stands for it. */
+  private click(x: number, y: number): Click { return { clientX: x, clientY: y, shiftKey: this.shifted || this.queue, altKey: false }; }
 
   /** A finger has one kind of click for two buttons: a unit of one's own is selected, and anything else is an order, if somebody is selected who takes one. */
   private tap(x: number, y: number): void {
     const e = this.click(x, y);
     this.mx = x; this.my = y;
-    if (this.overlay.place) return this.placeNow(this.queue, null);
+    if (this.overlay.place) return this.placeNow(e.shiftKey, null);
     if (this.mode) return this.modeClick(e);
     const heeds = this.me >= 0 && !this.sim.over && this.selection.some((u) => u.owner === this.me && (u.def.cls !== "building" || u.def.build));
-    if (heeds && this.unitAt(x, y)?.owner !== this.me) this.context(x, y, this.queue); else this.choose(e);
+    if (heeds && this.unitAt(x, y)?.owner !== this.me) this.context(x, y, e.shiftKey); else this.choose(e);
   }
   /** Where a finger lies that can draw a box now, or null */
   get held(): { x: number; y: number } | null { const d = this.down; return this.finger && d?.b === 0 && !d.moved && !this.mode && !this.overlay.place ? d : null; }

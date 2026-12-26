@@ -966,6 +966,16 @@ describe("fingers", () => {
     t.f.hold(t.free); t.f.move(by(t.free, 50)); t.h.c.army(); t.f.move(by(t.free, 70)); expect([t.h.went(), t.h.c.box]).toEqual([["pan -20 0"], null]);
   });
 
+  test("a real Shift counts for a finger too: it adds to the orders, the row and the selection", async () => {
+    const t = await field(({ e }) => [e]), { h, e, a, b } = t, shift = { shiftKey: true, pointerType: "touch" }, tap = (p: { x: number; z: number }) => h.tap(p, shift);
+    tap(t.free); tap(by(t.free, 80)); expect(told(e)).toEqual(["move", "move"]);
+    h.c.setMode("patrol"); tap(t.free); expect([told(e), h.c.mode]).toEqual([["move", "move", "patrol"], "patrol"]); h.c.setMode(null);
+    const at = t.s.findPlacement("solar", 1024, 1200)!; h.c.startPlace("solar"); tap(at); expect([told(e), h.c.overlay.place?.def]).toEqual([["move", "move", "patrol", "build"], "solar"]);
+    h.c.select([a.id]); tap(b); expect(t.picked()).toEqual([a.id, b.id]);
+    h.c.select([b.id]); h.hold(by(a, -40, -40), 0, { ...shift }); h.c.update(0.4); win.emit("pointermove", { ...shift, clientX: a.x + 40, clientY: a.z + 40, pointerId: 1 }); win.emit("pointerup", { ...shift, clientX: a.x + 40, clientY: a.z + 40, pointerId: 1 }); expect(t.picked().sort()).toEqual([a.id, b.id].sort());
+    h.tap(t.free, { pointerType: "touch" }); expect(told(a)).toEqual(["move"]); h.tap(by(t.free, 50), { pointerType: "touch" }); expect(told(a)).toEqual(["move"]); // it was let go of
+  });
+
   test("a mode called off while the finger is held does nothing more", async () => {
     for (const slide of [0, 40]) {
       const t = await field(({ a }) => [a]), { f, h, a } = t;
