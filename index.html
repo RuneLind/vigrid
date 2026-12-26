@@ -24,6 +24,7 @@
       <label class="seed">Map <input id="seed" type="number" min="1" max="99999" value="7"></label>
       <button id="reroll" type="button">Another map</button>
       <button id="open-matches" type="button" title="Read the matches that were played">Recordings</button>
+      <button id="open-tree" type="button" title="What makes what, from the commander to level 3">Tech tree</button>
       <button id="menu-save" type="button" title="All that happened in the match you just left, in one file" hidden>Save last match</button>
       <button id="start" type="button" class="go">Start match</button>
     </div>
@@ -51,7 +52,7 @@
   <nav id="clock">
     <b id="time">0:00</b>
     <button id="slower" title="Slower (J)">−</button><button id="pause" title="Pause (K)">Pause</button><button id="faster" title="Faster (L)">+</button><span id="speed">1×</span>
-    <button id="help" title="Controls (?)">Controls</button><button id="quit">Quit</button>
+    <button id="help" title="Controls (?)">Controls</button><button id="show-tree" title="Tech tree (U)">Tech tree</button><button id="quit">Quit</button>
   </nav>
   <aside id="right"><div id="llms"></div><section id="graphs" class="graphs" aria-label="How each side does" hidden></section></aside>
   <div id="toasts" aria-live="polite"></div>
@@ -93,6 +94,7 @@
       <dt>V</dt><dd>see the match through the other side's eyes</dd>
       <dt>T</dt><dd>graphs, when you watch or the match is over</dd>
       <dt>O</dt><dd>fog of war, likewise, with both sides on show</dd>
+      <dt>U</dt><dd>tech tree: what makes what</dd>
       <dt>Esc</dt><dd>cancel, deselect</dd>
       <dt>F</dt><dd>full screen, on and off</dd>
     </dl>
@@ -105,6 +107,8 @@
   </div>
   <form method="dialog"><button class="go">Back to the match</button></form>
 </dialog>
+
+<dialog id="tree" aria-label="Tech tree"></dialog>
 
 <dialog id="end"><h2 id="end-title"></h2><p id="end-text"></p><table id="end-stats"></table><div class="row"><button id="end-look">Look around</button><button id="end-save" title="All that happened in this match, in one file" hidden>Save recording</button><button id="end-menu" class="go">New match</button></div></dialog>
 <script type="module" src="./src/main.ts"></script>

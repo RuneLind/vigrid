@@ -35,7 +35,7 @@ export function factoryMenu(sel: Unit[], me: number): { maker: Unit; choices: Ch
   return { maker, choices: [...own.map((def, i) => ({ def, key: DEFS[def].from ? UPGRADE_KEY : FACTORY_KEYS[i] ?? "" })), ...[...more].map((def) => ({ def, key: "" }))] };
 }
 
-export interface Hooks { speed(step: number): void; pause(): void; help(): void; full(): void; changed(): void; sound(id: SoundId): void }
+export interface Hooks { speed(step: number): void; pause(): void; help(): void; tree(): void; full(): void; changed(): void; sound(id: SoundId): void }
 
 /** Mouse, touchpad and keyboard for the human side (or for a spectator, who can only look). */
 export class Controls {
@@ -75,9 +75,14 @@ export class Controls {
     canvas.addEventListener("contextmenu", (e) => e.preventDefault(), o);
     window.addEventListener("keydown", (e) => this.key(e), o);
     window.addEventListener("keyup", (e) => { this.keys.delete(e.key); this.overlay.showOrders = e.shiftKey; this.alt = e.altKey; }, o);
-    window.addEventListener("blur", () => { this.keys.clear(); this.down = this.box = this.stroke = this.overlay.line = null; this.overlay.showOrders = false; }, o);
+    window.addEventListener("blur", () => this.letGo(), o);
   }
   dispose(): void { this.off.abort(); }
+  /** The controls, and the tech tree: by their keys or their buttons. */
+  help(): void { this.letGo(); this.hooks.help(); }
+  tree(): void { this.letGo(); this.hooks.tree(); }
+  /** What is held down counts no more: from now on another window or a dialog has the mouse and the keys. */
+  private letGo(): void { this.keys.clear(); this.down = this.box = this.stroke = this.overlay.line = null; this.overlay.showOrders = false; }
 
   /** The side that takes orders here now. -1 = none: who looks through the eyes of a side that somebody else plays can only look. */
   get me(): number { return this.overlay.plans ? -1 : this.side; }
@@ -377,7 +382,8 @@ export class Controls {
     }
     if (k === " ") { e.preventDefault(); this.scene.cam.toggleOverview(this.mx, this.my); return; }
     if (k === "Escape") { if (this.mode || this.overlay.place || this.buildKeys) this.cancel(); else this.select([]); return; }
-    if (k === "?") return this.hooks.help();
+    if (k === "?") return this.help();
+    if (k === "u" && plain) return this.tree();
     if (k === "f" && !this.buildKeys && plain) return this.hooks.full();
     if (k === "j") return this.hooks.speed(-1);
     if (k === "k") return this.hooks.pause();

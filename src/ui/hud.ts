@@ -119,7 +119,7 @@ export class Hud {
     const m = $("mini");
     const jump = (e: PointerEvent) => { const r = m.getBoundingClientRect(); scene.cam.flyTo(((e.clientX - r.left) / r.width) * WORLD, ((e.clientY - r.top) / r.height) * WORLD, scene.cam.goal > 1500 ? 700 : undefined); };
     m.onpointerdown = (e) => { m.setPointerCapture(e.pointerId); jump(e); };
-    m.onpointermove = (e) => { if (e.buttons & 1) jump(e); };
+    m.onpointermove = (e) => { if (e.buttons & 1 && !document.querySelector("dialog[open]")) jump(e); }; // the pointer that went down on it is still its own when a dialog opens
   }
 
   private addCard(d: LlmDriver, name: string): void {
@@ -150,7 +150,7 @@ export class Hud {
     this.slowT = 0.12;
     const { sim, ctl } = this;
     $("time").textContent = mmss(sim.time);
-    $("speed").textContent = state.waiting ? "waiting for the LLM" : `${state.speed}×`;
+    $("speed").textContent = state.waiting ? "waiting" : `${state.speed}×`; $("speed").title = state.waiting ? "for the LLM to answer" : ""; // a longer word would push the buttons down
     $("pause").textContent = state.paused ? "Resume" : "Pause";
     $("pause").classList.toggle("on", state.paused);
     $("top").hidden = ctl.eyes < 0;

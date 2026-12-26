@@ -17,8 +17,8 @@ let last: { dispose(): void } | null = null;
 /** The player's hands on a map seen from straight above, where one pixel is one unit of ground. */
 async function hands(s: Sim, sel: Unit[], side = 0) {
   const { Controls } = await import("../src/input/controls.ts"), canvas = target(), heard: string[] = [];
-  const cam = { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false }) };
-  const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, side, {} as never, { speed() {}, pause() {}, help() {}, full: () => heard.push("full"), changed() {}, sound: (id) => heard.push(id) });
+  const cam = { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false }), bounds: () => ({ x0: 0, z0: 0, x1: WORLD, z1: WORLD }) };
+  const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, side, {} as never, { speed() {}, pause() {}, help: () => heard.push("help"), tree: () => heard.push("tree"), full: () => heard.push("full"), changed() {}, sound: (id) => heard.push(id) });
   last?.dispose(); last = c; // or those of the test before would hear the same keys
   c.select(sel.map((u) => u.id));
   const at = (p: { x: number; z: number }, more = {}) => ({ clientX: p.x, clientY: p.z, shiftKey: true, altKey: false, target: canvas, pointerId: 1, ...more });
@@ -44,6 +44,37 @@ const setup = (id: DefId = "engineer") => { const s = new Sim(7, [{ name: "A" },
 /** An extractor that holds its metal spot, as one built in a match does. */
 const mex = (s: Sim, owner: number, p: { id: string; x: number; z: number }, def: DefId = "mex") => { const m = s.spawn(def, owner, p.x, p.z, 1); (s as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
 const far = (s: Sim) => s.commander(1)!;
+
+test("U asks for the tech tree, whatever is going on, but Ctrl+U is the browser's and a U in a text is a letter", async () => {
+  const { s, e } = setup(), h = await hands(s, [e]), press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more });
+  h.heard();
+  press("u"); press("U"); expect(h.heard()).toEqual(["tree", "tree"]);
+  press("?"); h.c.help(); h.c.tree(); expect(h.heard()).toEqual(["help", "help", "tree"]); // their buttons call these
+  press("b"); press("u"); expect([h.heard(), h.c.buildKeys]).toEqual([["tree"], true]);
+  h.c.startPlace("solar"); press("u"); expect([h.heard(), h.c.overlay.place?.def]).toEqual([["tree"], "solar"]);
+  h.c.select([s.spawn("land_factory_2", 0, e.x + 60, e.z, 1).id]); h.heard(); press("u"); expect(h.heard()).toEqual(["tree"]);
+  h.c.look(1); press("u"); expect(h.heard()).toEqual(["tree"]); // through the other side's eyes
+  for (const more of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { repeat: true }, { target: { closest: () => ({}) } }]) press("u", more);
+  expect(h.heard()).toEqual([]);
+  h.c.dispose();
+});
+
+test("a button or an arrow key that is down when the tree or the controls open does nothing more under them", async () => {
+  for (const key of ["", "u", "?", "tree", "help"]) { // the last two are what their buttons call
+    const { s, e } = setup(), h = await hands(s, [e]), plain = { shiftKey: false }, open = (more = {}) => { if (key === "tree" || key === "help") h.c[key](); else if (key) win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more }); };
+    const site = s.findPlacement("solar", e.x + 60, e.z)!, off = { x: site.x + 40, z: site.z + 40 }, did = !key; // without a dialog each of them does what it is for
+    h.hold(site, 2, plain); open(); h.drop(site, plain); expect([key, "a walk", e.orders.length > 0]).toEqual([key, "a walk", did]);
+    s.issue(0, { c: "stop", units: [e.id] }); h.c.startPlace("solar"); h.over(site); h.hold(site, 0, plain); open(); h.drop(site, { button: 0, ...plain });
+    expect([key, "a building", e.orders.length > 0, h.c.overlay.place?.def]).toEqual([key, "a building", did, did ? undefined : "solar"]);
+    h.c.cancel(); h.c.select([e.id]); h.hold(site, 0, plain); h.pull([off]); open(); expect([key, "a box", !!h.c.box]).toEqual([key, "a box", did]);
+    h.drop(off, { button: 0, ...plain }); expect([key, "a box", h.c.selection.length]).toEqual([key, "a box", did ? 0 : 1]);
+    h.c.select([e.id, s.commander(0)!.id]); h.draw([site, { x: site.x + 30, z: site.z }, off], plain); expect(!!h.c.overlay.line).toBe(true); open(); expect([key, "a line", !!h.c.overlay.line]).toEqual([key, "a line", did]);
+    h.drop(off, plain);
+    win.emit("keydown", { key: "ArrowLeft", code: "", target: {}, preventDefault() {} }); open(); expect([key, "an arrow", (h.c as unknown as { keys: Set<string> }).keys.size]).toEqual([key, "an arrow", did ? 1 : 0]);
+    h.over(off); open({ shiftKey: true }); expect([key, "the routes", h.c.overlay.showOrders]).toEqual([key, "the routes", did]); // Shift shows them
+    h.c.dispose();
+  }
+});
 
 test("F asks for full screen, except where it is the letter of a structure", async () => {
   const { s, e } = setup(), h = await hands(s, [e]), press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more });

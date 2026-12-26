@@ -34,7 +34,7 @@ export class El {
   scrollIntoView() {}
   click() { this.onclick?.({}); }
   /** Nothing comes of it for what cannot have the focus. */
-  focus(o?: { preventScroll?: boolean }) { const d = doc(); if (!d || !d.body.contains(this) || this.closest(SHUT) || (this.tabIndex === undefined && !/^(button|input|select|a|summary)$/.test(this.tag))) return; if (!o?.preventScroll) d.jumps++; d.on = this; }
+  focus(o?: { preventScroll?: boolean }) { const d = doc(); if (!d || !d.body.contains(this) || this.closest(SHUT) || (this.tabIndex === undefined && !/^(button|input|select|a|summary)$/.test(this.tag))) return; if (!o?.preventScroll) d.jumps++; d.on = this; this.onfocus?.(); }
   get isConnected(): boolean { return !!doc()?.body.contains(this); }
   contains(e: El | null): boolean { return e === this || (!!e?.up && this.contains(e.up)); }
   /** It goes off the page. */
@@ -61,6 +61,12 @@ export class El {
   get textContent(): string { return this.kids.map((e) => (e instanceof El ? e.textContent : e)).join(""); }
   set textContent(t: string) { this.replaceChildren(t); }
   setAttribute() {}
+  /** A dialog, and the keys it hears. */
+  showModal() { this.open = true; } close() { this.open = false; }
+  private heard: ((e: object) => void)[] = [];
+  addEventListener(_: string, f: (e: object) => void) { this.heard.push(f); }
+  press(key: string, more = {}) { for (const f of this.heard) f({ key, repeat: false, ctrlKey: false, metaKey: false, altKey: false, ...more }); }
+  innerHTML = ""; onfocus: (() => void) | null = null;
   /** A picture remembers its colours. */
   getContext() { return new Proxy(ink, { set: (_, k, v) => { if (k === "fillStyle") this.src += v; return true; } }); }
   toDataURL() { return this.src; }
