@@ -17,6 +17,7 @@ import { clock } from "./ui/clock.ts";
 import { keepEsc, toggleFull } from "./ui/full.ts";
 import { History } from "./ui/graphs.ts";
 import { Matches } from "./ui/matches.ts";
+import { load, save } from "./ui/saved.ts";
 import { Tree, owned } from "./ui/tree.ts";
 import { $, Hud, drawMap, el, mmss } from "./ui/hud.ts";
 
@@ -26,9 +27,6 @@ interface Setup { sides: [Side, Side]; seed: number; size: SizeName; wait: boole
 
 /** The code this page was made from. Bun's development server changes a page piece by piece, and then nobody knows. */
 const VERSION = import.meta.hot ? "unknown" : version();
-const KEY = "idavoll", OLD = "vigrid"; // the game was called Vigrid until December 2026, and what was set then still counts
-const load = <T,>(k: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(`${KEY}.${k}`) ?? localStorage.getItem(`${OLD}.${k}`) ?? "{}") }; } catch { return d; } };
-const save = (k: string, v: unknown) => localStorage.setItem(`${KEY}.${k}`, JSON.stringify(v));
 
 const prefs = load<WheelPrefs & SoundPrefs>("prefs", { scroll: "pan", zoomSpeed: 1, volume: 0.7, muted: false });
 const sound = new Sound(prefs);

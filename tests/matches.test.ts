@@ -261,6 +261,7 @@ describe("\"Save as a file\"", () => {
 
   test("a file that is cut inside its drawing opens, and the page says that it is not whole", async () => {
     const trail = (b: Uint8Array) => { const t = new Trail(); t.add(b); return t; }, file = await pack({ log: trail(new TextEncoder().encode(LOGGED)), drawing: trail(DRAWN) }), p = await served();
+    expect((p.m["file"] as unknown as { accept: string }).accept.split(",")).toEqual([".idavoll", ".vigrid"]); // the old name of the game too
     const give = async (b: Uint8Array) => { const input = p.m["file"] as unknown as { files: Blob[]; onchange(): void }; input.files = [Object.assign(new Blob([b as Uint8Array<ArrayBuffer>]), { name: "a.idavoll" })]; input.onchange(); await p.until(() => p.opened()); const say = p.saying(); await p.press("All matches"); return say; };
     expect(await give(file)).toBe("");
     expect(await give(file.slice(0, file.length - 9000))).toContain("This file is not whole");
