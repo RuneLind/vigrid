@@ -6,7 +6,7 @@
  * `tick` is a tenth of a second of the match. What is ordered at a tick is ordered after that step and before the next.
  * An answer has the tick when it came: a tick per 100 ms after its report, but for pauses and other speeds in the browser.
  */
-import { SIZES, USUAL, isSize, type DefId, type Size, type SizeName, type UnitDef } from "../sim/defs.ts";
+import { BARE, OUTSETS, SIZES, USUAL, isOutset, isSize, type DefId, type OutsetName, type Size, type SizeName, type UnitDef } from "../sim/defs.ts";
 import type { Command, From, Player } from "../sim/sim.ts";
 import type { Outcome } from "../llm/commander.ts";
 import type { TurnInfo } from "../llm/schema.ts";
@@ -33,7 +33,7 @@ export interface Economy {
   stats: Player["stats"];
 }
 type Entry =
-  | { e: "match"; format: number; /** when it began */ started: string; /** of the map. None: the usual one, as in logs from before there was a choice. One this game does not have is refused by `sizeOf` */ size?: string; types: Record<DefId, TypeInfo> } & MatchInfo
+  | { e: "match"; format: number; /** when it began */ started: string; /** of the map. None: the usual one, as in logs from before there was a choice. One this game does not have is refused by `sizeOf` */ size?: string; /** what the sides had at the start. None: only their commanders */ outset?: string; types: Record<DefId, TypeInfo> } & MatchInfo
   // orders, from anyone. `refused`: why. `took`: who has the order, when that is not all of them. `from`: the turn of a model, and the place of the order in its answer
   | { e: "command"; side: number; cmd: Command; refused?: string; took?: number[]; from?: From }
   // a model
@@ -52,7 +52,7 @@ type Entry =
   | { e: "paused"; ms: number; on: boolean }
   | { e: "speed"; ms: number; speed: number }
   // units and buildings. What stands on the map: all `started`, and all `finished` with a factory, but for those `lost` or `fell`
-  | { e: "started"; x: number; z: number; /** how far it is built. 1 for a commander */ built: number } & Thing
+  | { e: "started"; x: number; z: number; /** how far it is built. 1 for what was there from the start */ built: number } & Thing
   | { e: "making"; factory: number; type: DefId; side: number }
   | { e: "finished"; x: number; z: number; factory?: number } & Thing
   | { e: "upgraded"; was: DefId } & Thing
@@ -85,7 +85,7 @@ const ORDERS: Record<string, Is> = { order: has({ units: all(num), order }), sto
 const of = (all: Record<string, Is>, kind: string): Is | undefined => (Object.hasOwn(all, kind) ? all[kind] : undefined);
 /** What each kind of line must have. Only what the page of recorded matches needs, as the first recordings knew less of a type, and later ones can have more kinds. */
 const NEEDS: Record<string, Is> = {
-  match: has({ started: text, version: text, seed: id, size: maybe(text), types: each(has({ name: maybe(text), metal: maybe(num) })), players: all(has({ name: text, who: oneOf("person", "script", "model"), level: maybe(text), model: maybe(text), effort: maybe(text), gap: known, style: maybe(text) }), 2) }),
+  match: has({ started: text, version: text, seed: id, size: maybe(text), outset: maybe(text), types: each(has({ name: maybe(text), metal: maybe(num) })), players: all(has({ name: text, who: oneOf("person", "script", "model"), level: maybe(text), model: maybe(text), effort: maybe(text), gap: known, style: maybe(text) }), 2) }),
   command: has({ side, cmd: (v) => has({ c: text })(v) && !!of(ORDERS, (v as { c: string }).c)?.(v), refused: maybe(text), took: maybe(all(num)), from: maybe(has({ turn: num, order: num })) }),
   brief: has({ side, text }), said: has({ to: side, text }), conversation: has({ ...turn, why: text }), report: has({ ...turn, text }), unused: has({ ...turn, why: text }), answer: has({ ...turn, ...took, text }), failed: has({ side, turn: maybe(num), why: text, ...took }),
   orders: has({ ...turn, orders: all((v) => has({ got: oneOf("taken", "part", "refused", "too many", "unreadable"), why: maybe(text) })(v) && ((v as Fate).got === "unreadable" || each(plain)((v as Fate).order))) }),
@@ -104,6 +104,13 @@ export function sizeOf({ size = USUAL }: { size?: string }): Size {
 }
 /** Why a match on such a map cannot be read. */
 export const notOurs = (size: string): string => `the map has the size “${size.slice(0, 30)}”, which this version of the game does not have`;
+/** What the sides began with. Throws when this game does not have it: played again, the match would go another way. To read it nobody needs to know. */
+export function outsetOf({ outset = BARE }: { outset?: string }): OutsetName {
+  if (!isOutset(outset)) throw new Error(`the sides began with “${outset.slice(0, 30)}”, which this version of the game does not have`);
+  return outset;
+}
+/** The same for whoever reads about the match, or nothing when it was only the commanders. */
+export const outsetCalled = (outset: string = BARE): string => (outset === BARE ? "" : `began with a ${isOutset(outset) ? OUTSETS[outset].called.toLowerCase() : outset.slice(0, 30)}`);
 /** "map 7", or "map 7 (large)": the same number is another land in another size. */
 export const mapCalled = (seed: number | null | undefined, size: string = USUAL): string => `map ${seed ?? "not known"}${size === USUAL ? "" : ` (${isSize(size) ? SIZES[size].called.toLowerCase() : size.slice(0, 30)})`}`;
 /** The same in the name of a folder or a file: "map7", or "map7-large". */

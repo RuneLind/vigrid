@@ -361,8 +361,8 @@ class UnitsView implements View {
   }
 
   /** Of one that is not gone: how it was at the end, or as far as the recording goes: the match may go on. */
-  private stood({ finished, started, types }: Life): string {
-    const { s } = this, site = finished === undefined && started !== undefined && types[0]!.type !== "commander";
+  private stood({ finished, started, first }: Life): string {
+    const { s } = this, site = finished === undefined && started !== undefined && !first;
     return s.how ? (site ? "never finished" : "stood to the end") : `${site ? "not finished" : "still standing"} at ${at(s.length)}`;
   }
   private line(u: Life): Node[] {

@@ -38,7 +38,7 @@ export interface Turn {
 interface Thing { id: number; type: DefId; side: number }
 export interface Life {
   id: number; side: number; /** what it was, and what it was upgraded to since */ types: { tick: number; type: DefId }[];
-  started?: number; finished?: number; factory?: number;
+  started?: number; /** it was there, finished, when the match began */ first?: boolean; finished?: number; factory?: number;
   gone?: { tick: number; how: "lost" | "fell"; x: number; z: number; built: number; by?: Thing; blast?: true };
 }
 /** How what it was in went: destroyed, or down with its commander. */
@@ -65,7 +65,7 @@ export interface Means {
 /** The economy of one side as it was last written down before a moment. `now`: not after its commander fell. */
 export interface Moment { fell?: number; now?: Economy; short?: Shortage["of"]; /** until then */ stats?: Player["stats"] }
 export interface Story {
-  info: MatchInfo & { started: string; types: Record<string, Partial<TypeInfo>> };
+  info: MatchInfo & { started: string; outset?: string; types: Record<string, Partial<TypeInfo>> };
   /** of the map */ size: Size;
   lines: Line[]; /** it has an end, and could be read to the last line */ whole: boolean; /** in ticks */ length: number; /** none: it has no end */ how?: Of<"end">["how"]; winner?: number;
   sides: Side[]; turns: Turn[]; orders: OrderRow[]; units: Map<number, Life>;
@@ -127,7 +127,7 @@ const becoming = (s: Pick<Story, "info">, l: Of<"lost" | "fell">): boolean => !!
 
 /**
  * The totals of each side. They count as `Player.stats` in the match does, so that they agree with its last screen:
- * - built: each building that was finished, each upgrade, and each unit that left a factory. The commander one starts with is not built.
+ * - built: each building that was finished, each upgrade, and each unit that left a factory. What one starts with is not built.
  * - lost: all that was destroyed, also the commander, and a site that was never finished. Not what was still inside a factory, nor an upgrade that was not finished.
  * - destroyed: what this side shot. What a blast took is to nobody's credit, though the log says what blew up.
  * - What went down with its commander is in none of these. The match does not count it, so it stands apart.
@@ -290,7 +290,7 @@ export function tell({ lines, whole }: ReturnType<typeof readLog>): Story {
       orders.push(...own.filter((r) => r.place === undefined || r.place >= l.orders.length));
       break;
     }
-    case "started": born(l).started = l.tick; break;
+    case "started": Object.assign(born(l), { started: l.tick, first: l.built >= 1 }); break;
     case "finished": Object.assign(born(l), { finished: l.tick, factory: l.factory }); break;
     case "upgraded": born(l).types.push({ tick: l.tick, type: l.type }); break;
     case "lost": case "fell": {

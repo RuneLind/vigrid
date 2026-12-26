@@ -34,6 +34,19 @@ export const SIZES = Object.fromEntries((Object.keys(TABLE) as SizeName[]).map((
 /** Is it the name of a size? For what comes from outside: a file, an address, or what the browser has kept. */
 export const isSize = (name: unknown): name is SizeName => typeof name === "string" && Object.hasOwn(TABLE, name);
 
+/**
+ * What each side can have beside its commander when a match begins, the usual first. `called`: its name in the menu. `mex`, `solar`: how
+ * many of each stand there, finished. Four solar arrays and the commander together give what one land factory takes at work.
+ */
+export const OUTSETS = {
+  bare: { called: "Commander only", mex: 0, solar: 0 },
+  economy: { called: "Small economy", mex: 3, solar: 4 },
+};
+export type OutsetName = keyof typeof OUTSETS;
+/** What whoever says nothing of it means, as with `USUAL`. */
+export const BARE: OutsetName = "bare";
+export const isOutset = (name: unknown): name is OutsetName => typeof name === "string" && Object.hasOwn(OUTSETS, name);
+
 export type DefId =
   | "commander" | "engineer" | "scout" | "raider" | "tank" | "artillery" | "flak" | "heavy_tank" | "sniper" | "engineer_2" | "jotun"
   | "fighter" | "bomber" | "heavy_fighter" | "heavy_bomber"

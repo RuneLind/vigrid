@@ -10,7 +10,7 @@ import { pack } from "./record/pack.ts";
 import { Recorder } from "./record/recorder.ts";
 import { Shelf } from "./record/shelf.ts";
 import { Scene3D, TEAM, prepare } from "./render/scene.ts";
-import { SIZES, TICK, USUAL, isSize, type SizeName } from "./sim/defs.ts";
+import { BARE, OUTSETS, SIZES, TICK, USUAL, isOutset, isSize, type OutsetName, type SizeName } from "./sim/defs.ts";
 import { generateMap } from "./sim/map.ts";
 import { Sim } from "./sim/sim.ts";
 import { clock } from "./ui/clock.ts";
@@ -23,7 +23,7 @@ import { $, Hud, drawMap, el, mmss } from "./ui/hud.ts";
 
 type Who = "you" | "script" | "llm";
 interface Side { who: Who; level: Level; model: string; effort: string; style: string; gap: number }
-interface Setup { sides: [Side, Side]; seed: number; size: SizeName; wait: boolean }
+interface Setup { sides: [Side, Side]; seed: number; size: SizeName; outset: OutsetName; wait: boolean }
 
 /** The code this page was made from. Bun's development server changes a page piece by piece, and then nobody knows. */
 const VERSION = import.meta.hot ? "unknown" : version();
@@ -31,8 +31,9 @@ const VERSION = import.meta.hot ? "unknown" : version();
 const prefs = load<WheelPrefs & SoundPrefs>("prefs", { scroll: "pan", zoomSpeed: 1, volume: 0.7, muted: false });
 const sound = new Sound(prefs);
 const side = (who: Who): Side => ({ who, level: "normal", model: "claude-opus-5-6", effort: "low", style: "", gap: 5 });
-const setup: Setup = load("setup", { sides: [side("you"), side("llm")], seed: 7, size: USUAL, wait: false } as Setup);
+const setup: Setup = load("setup", { sides: [side("you"), side("llm")], seed: 7, size: USUAL, outset: BARE, wait: false } as Setup);
 if (!isSize(setup.size)) setup.size = USUAL; // of another version of the game
+if (!isOutset(setup.outset)) setup.outset = BARE;
 let llm: { provider: string | null; models: string[]; efforts: string[] } = { provider: null, models: [], efforts: [] };
 let served = true; // false on a static host such as GitHub Pages, where nothing can run an LLM
 let match: Match | null = null;
@@ -65,7 +66,8 @@ function sidesForm(): void {
       t.oninput = () => { s.style = t.value; save("setup", setup); };
       kids.push(el("label", {}, "How it should play", t));
     }
-    if (s.who === "you") kids.push(el("p", { textContent: "You start with a commander. Build extractors on the metal spots, solar arrays, then a land factory." }));
+    const { mex, solar } = OUTSETS[setup.outset];
+    if (s.who === "you") kids.push(el("p", { textContent: mex ? `You start with a commander, ${mex} extractors and ${solar} solar arrays. Build a land factory, then take more metal spots.` : "You start with a commander. Build extractors on the metal spots, solar arrays, then a land factory." }));
     box.replaceChildren(...kids);
   });
   const uses = setup.sides.some((s) => s.who === "llm");
@@ -119,7 +121,7 @@ class Match {
     const old = $("world"), canvas = old.cloneNode() as HTMLCanvasElement;
     old.replaceWith(canvas);
     const names = s.sides.map(nameOf);
-    this.sim = new Sim(s.seed, s.sides.map((p, i) => ({ name: names[i]!, incomeMul: p.who === "script" ? levelIncome(p.level) : 1 })), s.size);
+    this.sim = new Sim(s.seed, s.sides.map((p, i) => ({ name: names[i]!, incomeMul: p.who === "script" ? levelIncome(p.level) : 1 })), s.size, s.outset);
     this.history = new History(this.sim);
     this.rec = new Recorder(this.sim, {
       version: VERSION, seed: s.seed, wait: s.wait,
@@ -229,6 +231,10 @@ const sizes = $<HTMLSelectElement>("size");
 sizes.replaceChildren(...Object.values(SIZES).map((s) => el("option", { value: s.name, textContent: s.called })));
 sizes.value = setup.size;
 sizes.onchange = () => { setup.size = sizes.value as SizeName; changed(); preview(); };
+const outsets = $<HTMLSelectElement>("outset");
+outsets.replaceChildren(...Object.entries(OUTSETS).map(([value, o]) => el("option", { value, textContent: o.called })));
+outsets.value = setup.outset;
+outsets.onchange = () => { setup.outset = outsets.value as OutsetName; changed(); };
 $("pause").onclick = () => match?.togglePause();
 $("slower").onclick = () => match?.setSpeed(-1);
 $("faster").onclick = () => match?.setSpeed(1);

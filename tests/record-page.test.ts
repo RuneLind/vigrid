@@ -318,6 +318,8 @@ describe("in a match without an end, what was so as far as the recording goes: i
     });
   });
   test("and in one with an end, the end", async () => {
+    const v = await open([PERSON, PERSON], start(1, "commander", 0), start(6, "solar", 1), site, end(225)); // a building can be there from the start too
+    expect([6, 9].map((id) => v["units"]["stood"](v.s.units.get(id)!))).toEqual(["stood to the end", "never finished"]);
     expect(await see(end(225, [none, { ...none, metalMade: 50 }]))).toEqual({ units: [["stood to the end", []], ["stood to the end", []], ["never finished", []]], sums: ["Never short of metal or energy.", "50 metal gathered in all."], told: "In the whole match: no answers", totals: expect.stringContaining("The end screen said") });
   });
 });
