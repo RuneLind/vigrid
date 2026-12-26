@@ -18,7 +18,7 @@ const UNEVEN = 0.05;
 /** The share of the decided fights that the first of the two is to win, from and to. */
 const LIMITS: Record<string, [number, number]> = { "heavy_tank:tank": [0.6, 1], "bastion:heavy_tank": [0.6, 1], "tank+sniper:heavy_tank": [0.6, 1], "tank+sniper:tank": [0, 0.45],
   "heavy_fighter:fighter": [0.6, 1], "aa_tower:heavy_fighter": [0.6, 1], "fighter:heavy_bomber": [0.6, 1], "flak:heavy_bomber": [0.6, 1],
-  "tank*2+heavy_flak*1:bomber*3+fighter*1": [0.6, 1], "tank*1+heavy_flak*1:bomber*3+fighter*1": [0.6, 1], "heavy_flak:tank": [0, 0.4] };
+  "tank*2+heavy_flak*1:bomber*3+fighter*1": [0.6, 1], "heavy_tank*2+heavy_flak*1:tank*4+bomber*3+fighter*1": [0.6, 1], "heavy_flak:tank": [0, 0.4] };
 export interface Tally { won: number; lost: number; even: number; /** maps without room for a battle */ skipped: number }
 
 /** The most open stretch of land in the middle of the map, or nothing if there is none. */
