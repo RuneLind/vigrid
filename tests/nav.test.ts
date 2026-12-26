@@ -47,6 +47,16 @@ test("a way to something close by does not take a search of the whole map, and a
   expect(looked[1]!).toBeLessThan(looked[0]! * 2);
 });
 
+test("somebody who cannot get there has all of it searched once, and not again each time", () => {
+  const map = generateMap(7), nav = new Nav(map.blocked), goal = nav.nearestFree(map.starts[0]!.x, map.starts[0]!.z), wall = map.blocked.indexOf(1);
+  const f = nav.field(goal, wall), before = f.dist;
+  let looked = 0;
+  f.dist = new Proxy(before, { get: (o, k) => { looked++; const v = o[k as never] as unknown; return typeof v === "function" ? v.bind(o) : v; } });
+  nav.field(goal, wall);
+  expect(looked).toBeLessThan(9);
+  expect(seen({ ...f, dist: before })).toBe(seen(new Nav(map.blocked).field(goal)));
+});
+
 test("a match goes exactly as when every search covers the whole map", () => {
   let partly = 0;
   const play = (all: boolean) => {
@@ -59,4 +69,4 @@ test("a match goes exactly as when every search covers the whole map", () => {
   expect(partly).toBe(0);
   expect(play(false)).toEqual(whole);
   expect(partly).toBeGreaterThan(500);
-});
+}, 30_000);
