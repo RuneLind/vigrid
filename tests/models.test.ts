@@ -36,6 +36,28 @@ describe("models", () => {
     }
   });
 
+  test("no light on a unit lies in the same plane as what is around it, where the two would flicker", () => {
+    type P = [number, number];
+    /** Whether two triangles have more than an edge in common. */
+    const over = (a: P[], b: P[]) => [a, b].every((t) => t.every(([x, y], i) => {
+      const [u, v] = t[(i + 1) % 3]!, nx = v - y, ny = x - u, l = Math.hypot(nx, ny) || 1, along = (q: P[]) => q.map(([c, d]) => (c * nx + d * ny) / l), p = along(a), q = along(b);
+      return Math.max(...p) > Math.min(...q) + 0.03 && Math.max(...q) > Math.min(...p) + 0.03;
+    }));
+    for (const [id, part, g] of parts) if (DEFS[id].cls !== "building") for (const q of [2, 3]) {
+      const { start, count } = (g.userData.lod as Lod)[q]!, planes = new Map<string, { lit: boolean; at: P[] }[]>();
+      for (let i = start; i < start + count; i += 3) {
+        const c = [0, 1, 2].map((k) => g.index!.array[i + k]!), [a, b, d] = c.map((n) => [0, 1, 2].map((k) => g.getAttribute("position").getComponent(n, k))) as [number[], number[], number[]];
+        const u = b.map((x, k) => x - a[k]!), v = d.map((x, k) => x - a[k]!), n = [0, 1, 2].map((k) => u[(k + 1) % 3]! * v[(k + 2) % 3]! - u[(k + 2) % 3]! * v[(k + 1) % 3]!), l = Math.hypot(...n);
+        if (l < 0.05) continue;
+        const flat = n.map(Math.abs).indexOf(Math.max(...n.map(Math.abs))), key = [...n.map((x) => x / l), n.reduce((s, x, k) => s + (x / l) * a[k]!, 0), ...[0, 1, 2, 3].map((k) => g.getAttribute("move").getComponent(c[0]!, k))].map((x) => (x + 0).toFixed(2)).join();
+        if (!planes.has(key)) planes.set(key, []);
+        planes.get(key)!.push({ lit: g.getAttribute("info").getComponent(c[0]!, 1) > 0, at: [a, b, d].map((p) => p.filter((_, k) => k !== flat) as P) });
+      }
+      const both = [...planes].filter(([, all]) => all.some((x) => x.lit && all.some((y) => !y.lit && over(x.at, y.at)))).map(([key]) => key);
+      expect([id, part, q, both]).toEqual([id, part, q, []]);
+    }
+  });
+
   test("no side of a model is inside out, in any version", () => {
     for (const id of ids) for (const [part, f] of [["body", plans[id].body], ["turret", plans[id].turret], ...Object.entries(plans[id].legs?.parts ?? {})] as [string, ((k: Kit) => void) | undefined][]) {
       if (f) expect([id, part, levels(f, 3).map((k) => measure(k).wrong)]).toEqual([id, part, [0, 0, 0, 0]]);

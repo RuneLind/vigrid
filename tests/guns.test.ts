@@ -11,7 +11,7 @@ const ids = Object.keys(DEFS) as DefId[];
 const armed = ids.filter((id) => DEFS[id].weapon && model(id).turret);
 type Shot = Extract<Fx, { k: "muzzle" }>;
 /** How steeply these point up. The others shoot straight ahead. */
-const UP: Partial<Record<DefId, number>> = { artillery: 0.5, flak: 0.6, aa_tower: 0.7 };
+const UP: Partial<Record<DefId, number>> = { artillery: 0.5, flak: 0.6, heavy_flak: 0.6, aa_tower: 0.7 };
 /** Seen along the guns: x to the left, y up, z to where they shoot. */
 const along = (id: DefId, x: number, y: number, z: number) => { const s = Math.sin(UP[id] ?? 0), c = Math.cos(UP[id] ?? 0); return { x, y: y * c - z * s, z: y * s + z * c }; };
 
@@ -75,7 +75,7 @@ describe("where shots start", () => {
     for (const id of armed) {
       const g = model(id).turret!, [info, move] = [g.getAttribute("info"), g.getAttribute("move")], tips = g.userData.tips as unknown[], moves = new Set<string>();
       for (let i = 0; i < info.count; i++) if (info.getW(i) === KICK) moves.add([move.getX(i) >= 0.4, Math.sign(move.getY(i)), Math.round(move.getZ(i) * 100) / 100].join());
-      if (id === "flak" || id === "aa_tower") expect([id, moves.size]).toEqual([id, 0]); // rockets leave their box as it is
+      if (id === "flak" || id === "heavy_flak" || id === "aa_tower") expect([id, moves.size]).toEqual([id, 0]); // rockets leave their box as it is
       else expect([id, [...moves].sort()]).toEqual([id, (tips.length === 1 ? [[true, 0, UP[id] ?? 0]] : [[true, 1, 0], [true, -1, 0]]).map((m) => m.join()).sort()]);
     }
   });

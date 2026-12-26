@@ -240,7 +240,10 @@ export class SkirmishAI {
   private produce(ready: Unit[], n: (id: DefId) => number, foes: Unit[]): void {
     const { sim, me } = this, p = sim.players[me]!;
     const airThreat = foes.filter((f) => f.def.cls === "air").length, planes = foes.filter((f) => f.def.cls === "air" && sim.sees(me, f)).length;
-    const eng = Math.min(LEVELS[this.level].engineers, 4 + Math.floor(n("mex") / 3)), few = n("engineer") < Math.min(eng, 4), short = (air: number) => air > 1 && n("flak") < air;
+    const eng = Math.min(LEVELS[this.level].engineers, 4 + Math.floor(n("mex") / 3)), few = n("engineer") < Math.min(eng, 4);
+    // a Skjold for each aircraft, or as much metal in Heimdalls. Those on order count too: two factories would make one each
+    const guard = () => n("flak") * DEFS.flak.metal + (n("heavy_flak") + ready.filter((u) => onOrder(u, "heavy_flak")).length) * DEFS.heavy_flak.metal;
+    const lack = (air: number) => air * DEFS.flak.metal - guard(), short = (air: number) => air > 1 && lack(air) > 0;
     // a factory is busy with its upgrade for a long time, so what cannot wait comes first: a few builders, and Skjolds against the aircraft in sight
     const next = this.upgrade(ready, foes), first: DefId = few ? "engineer" : short(planes) ? "flak" : "land_factory_2";
     const lift = next && first === "land_factory_2" ? undefined : this.lift(ready, foes); // not in the same look either
@@ -261,7 +264,8 @@ export class SkirmishAI {
       if (f === next) { make(first); continue; }
       if (few || (n("engineer") < eng && this.rng.next() < 0.5)) { make("engineer"); continue; }
       if (n("scout") < 1 && this.rng.next() < 0.5) { make("scout"); continue; }
-      if (short(airThreat)) { make("flak"); continue; }
+      // A Heimdall only when as much is missing as one costs: that won 667 of 1000 matches against early bombers, as good as with Skjolds alone (670), and one already for two aircraft 650. None before it has seen a bomber: fighters do an army no harm
+      if (short(airThreat)) { make(this.bombers && f.def.id === "land_factory_2" && lack(airThreat) >= DEFS.heavy_flak.metal ? "heavy_flak" : "flak"); continue; }
       if (f.def.id === "land_factory_2") {
         // an Ull is no use against anything but Berserks
         if (this.berserks > 0) { this.berserks--; make("sniper"); continue; }

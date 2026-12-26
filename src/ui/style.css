@@ -146,7 +146,7 @@ dialog { background: #10171b; color: var(--text); border: 1px solid var(--line2)
 .about { display: grid; grid-template-columns: 52px minmax(0, 1.2fr) minmax(0, 1fr); gap: 4px 22px; height: 114px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); line-height: 1.2; overflow: auto; } .about > img { width: 52px; } .about h3 { font-size: 22px; line-height: 1; font-weight: 600; } .about p { color: var(--mute); } .about .fine { color: var(--ok); } .about .yet { color: var(--volt); }
 .about dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; align-content: start; } .about dt { color: var(--mute); } .about dd { margin: 0; }
 @media (max-width: 760px) { .about { grid-template-columns: 52px minmax(0, 1fr); height: 284px; } .about dl { grid-column: 2; } }
-@media (max-width: 1180px) { #build { width: 289px; max-height: 330px; overflow: auto; } #info { width: 170px; } #right { width: 230px; } }
+@media (max-width: 1180px) { #build { width: 289px; max-height: 360px; overflow: auto; } #info { width: 170px; } #right { width: 230px; } }
 @media (max-width: 880px) { #hint { margin-right: 0; } }
 /* metal and energy go to the right of the clock where they would lie under it, and above it where there is no room for that either */
 @media (max-width: 1240px) { #top { left: calc(var(--clock) + 20px); transform: none; gap: 16px; padding-inline: 14px; } .res { grid-template-columns: auto auto 80px auto; } }

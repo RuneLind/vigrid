@@ -2,6 +2,7 @@
  * Who beats whom: two armies of about equal price meet on open land, on each map from both sides.
  *   bun scripts/fights.ts                                  the pairs below, over all sizes. Fails if one misses its limit
  *   bun scripts/fights.ts tank+sniper:heavy_tank 3500      a pair and a size of your own, half the metal for each kind
+ *   bun scripts/fights.ts "tank*2+heavy_flak*1:bomber"     2 parts of the metal for the one and 1 for the other
  *   bun scripts/fights.ts --maps 41-80                     other maps
  * The size of the armies changes who wins, so the limits are for the sum over all five.
  * So does the order of the kinds, because the first stands in front: tank+sniper wins 68% against heavy_tank on maps 1-40, sniper+tank 7%.
@@ -16,7 +17,8 @@ const OFF = 0.15;
 const UNEVEN = 0.05;
 /** The share of the decided fights that the first of the two is to win, from and to. */
 const LIMITS: Record<string, [number, number]> = { "heavy_tank:tank": [0.6, 1], "bastion:heavy_tank": [0.6, 1], "tank+sniper:heavy_tank": [0.6, 1], "tank+sniper:tank": [0, 0.45],
-  "heavy_fighter:fighter": [0.6, 1], "aa_tower:heavy_fighter": [0.6, 1], "fighter:heavy_bomber": [0.6, 1], "flak:heavy_bomber": [0.6, 1] };
+  "heavy_fighter:fighter": [0.6, 1], "aa_tower:heavy_fighter": [0.6, 1], "fighter:heavy_bomber": [0.6, 1], "flak:heavy_bomber": [0.6, 1],
+  "tank*2+heavy_flak*1:bomber*3+fighter*1": [0.6, 1], "heavy_tank*2+heavy_flak*1:tank*4+bomber*3+fighter*1": [0.6, 1], "heavy_flak:tank": [0, 0.4] };
 export interface Tally { won: number; lost: number; even: number; /** maps without room for a battle */ skipped: number }
 
 /** The most open stretch of land in the middle of the map, or nothing if there is none. */
@@ -30,8 +32,13 @@ function field(s: Sim): { x: number; z: number } | null {
   return least > 12 ? null : best;
 }
 
-/** The units of an army, the first kind first: with an equal share of the metal for each. */
-const muster = (army: string, metal: number): DefId[] => (army.split("+") as DefId[]).flatMap((id, _, kinds) => Array<DefId>(Math.round(metal / kinds.length / DEFS[id].metal)).fill(id));
+/** The kinds in an army and the metal for each: an equal share, or as many parts as stand after the star. */
+function shares(army: string, metal: number): { id: DefId; metal: number }[] {
+  const kinds = army.split("+").map((k) => { const [id, parts = "1"] = k.split("*"); return { id: id as DefId, parts: Number(parts) }; }), all = kinds.reduce((n, k) => n + k.parts, 0);
+  return kinds.map(({ id, parts }) => ({ id, metal: (metal * parts) / all }));
+}
+/** The units of an army, the first kind first. */
+const muster = (army: string, metal: number): DefId[] => shares(army, metal).flatMap((k) => Array<DefId>(Math.round(k.metal / DEFS[k.id].metal)).fill(k.id));
 const price = (army: string, metal: number): number => muster(army, metal).reduce((n, id) => n + DEFS[id].metal, 0);
 
 /** What both armies cost at each size where one is clearly dearer than the other. */
@@ -83,14 +90,14 @@ export function read(args: string[]): { names: string[]; sizes: number[]; from: 
     const a = args[i]!, armies = a.split(":");
     if (a === "--maps" && /^\d+-\d+$/.test(args[i + 1] ?? "")) maps = args[++i]!;
     else if (/^\d+$/.test(a)) sizes.push(Number(a));
-    else if (armies.length === 2 && armies.every((x) => x.split("+").every((id) => KINDS.includes(id as DefId)))) pairs.push(a);
-    else throw new Error(`"${a}" is not a pair, a size or --maps from-to. A pair is two armies such as tank+sniper:heavy_tank, made of ${KINDS.join(" ")}`);
+    else if (armies.length === 2 && armies.every((x) => x.split("+").every((k) => /^\w+(\*[1-9]\d*)?$/.test(k) && KINDS.includes(k.split("*")[0] as DefId)))) pairs.push(a);
+    else throw new Error(`"${a}" is not a pair, a size or --maps from-to. A pair is two armies such as tank+sniper:heavy_tank or tank*2+sniper*1:heavy_tank, made of ${KINDS.join(" ")}`);
   }
   const [from, to] = maps.split("-").map(Number) as [number, number], full = !sizes.length, asked = { names: pairs.length ? [...new Set(pairs)] : Object.keys(LIMITS), sizes: full ? SIZES : [...new Set(sizes)], from, to, full };
   if (from > to) throw new Error(`--maps ${maps} runs backwards`);
   for (const metal of asked.sizes) for (const army of asked.names.flatMap((pair) => pair.split(":"))) {
     const team = muster(army, metal), cost = price(army, metal);
-    for (const id of army.split("+") as DefId[]) if (!team.includes(id)) throw new Error(`${metal} metal buys no ${id} in ${army}: its share is ${Math.round(metal / army.split("+").length)} and one costs ${DEFS[id].metal}`);
+    for (const { id, metal: share } of shares(army, metal)) if (!team.includes(id)) throw new Error(`${metal} metal buys no ${id} in ${army}: its share is ${Math.round(share)} and one costs ${DEFS[id].metal}`);
     if (Math.abs(cost - metal) > metal * OFF) throw new Error(`${army} costs ${cost} at ${metal} metal, so the armies would not be of equal price. Name a size that fits`);
   }
   return asked;

@@ -107,8 +107,16 @@ test("each thing a factory can make has a key of its own, none of them one that 
   for (const d of Object.values(DEFS)) if (d.build && d.cls === "building") {
     const keys = factoryMenu([s.spawn(d.id, 0, e.x + 60, e.z, 1)], 0)!.choices.map((c) => c.key);
     const upgrade = d.build.options.findIndex((id) => DEFS[id].from), units = d.build.options.length - +(upgrade >= 0);
-    expect([d.id, keys]).toEqual([d.id, [...["q", "w", "e", "r", "a", "s", "d", "z", ""].slice(0, units), ...(upgrade < 0 ? [] : ["d"])]]); // an upgrade is last, and on D wherever it is. The ninth unit of a factory has no key left: F is full screen, X the army, C the commander, V the view
+    expect([d.id, keys]).toEqual([d.id, [...["q", "w", "e", "r", "a", "s", "d", "z", "", ""].slice(0, units), ...(upgrade < 0 ? [] : ["d"])]]); // an upgrade is last, and on D wherever it is. The ninth and tenth units of a factory have no key left: F is full screen, X the army, C the commander, V the view
   }
+  const heavy = factoryMenu([s.spawn("land_factory_2", 0, e.x + 60, e.z, 1)], 0)!.choices;
+  expect(heavy.map((c) => `${c.key} ${c.def}`)).toEqual(["q engineer", "w scout", "e raider", "r tank", "a artillery", "s flak", "d heavy_tank", "z sniper", " engineer_2", " heavy_flak"]); // what comes later takes no key from what is there
+});
+
+test("the list of keys names each unit that has a button but no key", async () => {
+  const { factoryMenu } = await import("../src/input/controls.ts"), { s, e } = setup(), page = await Bun.file(new URL("../index.html", import.meta.url)).text();
+  const bare = factoryMenu([s.spawn("land_factory_2", 0, e.x + 60, e.z, 1)], 0)!.choices.filter((c) => !c.key).map((c) => DEFS[c.def].name);
+  expect(page.match(/selected factory\. (.*?) (?:has|have) a button but no key/)?.[1]?.split(" and ")).toEqual(bare);
 });
 
 test("with factories of two levels selected the keys follow the higher one, and each order goes to those that can take it", async () => {
