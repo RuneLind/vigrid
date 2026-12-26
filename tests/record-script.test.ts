@@ -12,7 +12,7 @@ import { Sim } from "../src/sim/sim.ts";
 
 const kind = <E extends Line["e"]>(lines: Line[], e: E) => lines.filter((l): l is Extract<Line, { e: E }> => l.e === e);
 const PLAYERS: MatchInfo["players"] = ["A", "B"].map((name) => ({ name, who: "script", incomeMul: 1 }));
-const tmp = mkdtempSync(join(tmpdir(), "vigrid-script-")), script = join(import.meta.dir, "../scripts/llm-match.ts");
+const tmp = mkdtempSync(join(tmpdir(), "idavoll-script-")), script = join(import.meta.dir, "../scripts/llm-match.ts");
 afterAll(() => rmSync(tmp, { recursive: true }));
 
 // a stand-in for the claude command. What it does at its n-th turn, the first is 1, is in TURN

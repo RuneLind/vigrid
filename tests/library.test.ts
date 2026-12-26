@@ -11,7 +11,7 @@ import { readLog } from "../src/record/log.ts";
 import { pack, ungzip, unpack } from "../src/record/pack.ts";
 import { tell } from "../src/record/story.ts";
 
-const tmp = mkdtempSync(join(tmpdir(), "vigrid-library-")), { rec } = play(20, 3000, true), log = rec!.log.from(), drawing = rec!.drawing.from(), text = new TextDecoder().decode(log);
+const tmp = mkdtempSync(join(tmpdir(), "idavoll-library-")), { rec } = play(20, 3000, true), log = rec!.log.from(), drawing = rec!.drawing.from(), text = new TextDecoder().decode(log);
 afterAll(() => rmSync(tmp, { recursive: true }));
 let n = 0;
 const place = () => { const dir = join(tmp, String(n++)); mkdirSync(dir); return dir; };
@@ -85,7 +85,12 @@ test("a file that was cut off or damaged is read as far as it goes", async () =>
   // the same for one that was saved by hand
   const file = await pack(rec!), part = await unpack(file.slice(0, 6000)), s = tell(readLog(part.log));
   expect([text.startsWith(part.log), s.how, s.length > 0]).toEqual([true, undefined, true]);
-  for (const bad of ["hello", "", '{"vigrid":2}\n', "null\n"]) { const b = new TextEncoder().encode(bad); for (const f of [b, new Uint8Array(gzipSync(b))]) expect(unpack(f)).rejects.toThrow("this is not a recording of Vigrid"); }
+  // and for one from when the game was called Vigrid
+  const old = await ungzip(file), end = old.indexOf(10), head = new TextDecoder().decode(old.subarray(0, end));
+  expect(head).toStartWith('{"idavoll":1,');
+  const was = await unpack(new Uint8Array(gzipSync(Buffer.concat([Buffer.from(head.replace("idavoll", "vigrid")), old.subarray(end)]))));
+  expect([was.log === text, Buffer.from(was.drawing).equals(Buffer.from(drawing)), was.whole]).toEqual([true, true, true]);
+  for (const bad of ["hello", "", '{"vigrid":2}\n', '{"idavoll":2}\n', "null\n"]) { const b = new TextEncoder().encode(bad); for (const f of [b, new Uint8Array(gzipSync(b))]) expect(unpack(f)).rejects.toThrow("this is not a recording of Idavoll"); }
 });
 
 describe("who may read", () => {
@@ -119,12 +124,12 @@ describe("who may read", () => {
 
   test("another website, another name for this machine, and no website at all, are refused", async () => {
     for (const path of ["", `/${WHOLE}/log`]) for (const [headers, status] of [
-      [{ "Sec-Fetch-Site": "cross-site" }, 403], [{ "Sec-Fetch-Site": "same-site" }, 403], [{ "Sec-Fetch-Site": "none" }, 403], [{ "Sec-Fetch-Site": "cross-site", "x-vigrid": "1" }, 403],
-      [{ ...OWN, Host: "evil.test" }, 403], [{ "x-vigrid": "1", Host: `evil.test:${new URL(base).port}` }, 403], [{ ...OWN, Origin: "http://evil.test" }, 403], [{ ...OWN, Origin: "null" }, 403],
-      [{}, 403], [{ "x-vigrid": "1" }, 200], [{ ...OWN, Origin: `http://${host}` }, 200],
+      [{ "Sec-Fetch-Site": "cross-site" }, 403], [{ "Sec-Fetch-Site": "same-site" }, 403], [{ "Sec-Fetch-Site": "none" }, 403], [{ "Sec-Fetch-Site": "cross-site", "x-idavoll": "1" }, 403],
+      [{ ...OWN, Host: "evil.test" }, 403], [{ "x-idavoll": "1", Host: `evil.test:${new URL(base).port}` }, 403], [{ ...OWN, Origin: "http://evil.test" }, 403], [{ ...OWN, Origin: "null" }, 403],
+      [{}, 403], [{ "x-idavoll": "1" }, 200], [{ ...OWN, Origin: `http://${host}` }, 200],
     ] as [Record<string, string>, number][]) expect([headers, (await get(path, headers)).status]).toEqual([headers, status]);
     // a page of another website must ask first to send that header, and is never told yes
-    const ask = await fetch(`${base}/api/recordings`, { method: "OPTIONS", headers: { Origin: "http://evil.test", "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "x-vigrid" } });
+    const ask = await fetch(`${base}/api/recordings`, { method: "OPTIONS", headers: { Origin: "http://evil.test", "Access-Control-Request-Method": "GET", "Access-Control-Request-Headers": "x-idavoll" } });
     expect([ask.ok, ask.headers.get("access-control-allow-headers"), ask.headers.get("access-control-allow-origin")]).toEqual([false, null, null]);
     expect(mayRead(new Request("http://x/", { headers: { Host: "localhost:1", ...OWN } }), new Set(["localhost"]))).toBe(true);
   });

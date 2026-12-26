@@ -138,9 +138,9 @@ describe("the list of recorded matches", () => {
 
   test("comes also when an opening failed before the first answer", async () => {
     const p = await page();
-    void p.m["open"]("a.vigrid", () => Promise.reject(new Error("it is empty"))); await settle();
+    void p.m["open"]("a.idavoll", () => Promise.reject(new Error("it is empty"))); await settle();
     await p.reply(listed(names(3), 0));
-    expect(p.text()).toContain("match-2"); expect(p.says()).toContain("a.vigrid cannot be opened: it is empty");
+    expect(p.text()).toContain("match-2"); expect(p.says()).toContain("a.idavoll cannot be opened: it is empty");
   });
 
   test("is not asked for any more by one who went back to the menu, and is where it was when one comes again", async () => {
@@ -205,7 +205,7 @@ describe("\"Save as a file\"", () => {
       await p.press("Save as a file"); p.of("/m0/log").send(LOGGED); fault(p.of("/m0/drawing")); await p.until(() => files.length || /not|cannot/i.test(p.saying()));
       expect(files.length).toBe(0); expect(p.saying()).toContain("Nothing was saved");
       await p.press("Save as a file"); p.of("/m0/log").send(LOGGED); p.of("/m0/drawing").send(gzipSync(DRAWN)); await p.until(() => files.length); await settle();
-      expect(await saved()).toEqual([1, "m0.vigrid", true, true]); expect(p.saying()).toBe("");
+      expect(await saved()).toEqual([1, "m0.idavoll", true, true]); expect(p.saying()).toBe("");
     });
 
   test("saves what there is when the server has no drawing, or only a part of one, or the match has no end, and says what is missing", async () => {
@@ -238,7 +238,7 @@ describe("\"Save as a file\"", () => {
     await back(p); await p.open(0, LOGGED); await fail(); expect(p.saying()).toContain(FAILED);
     fail = await saving(p); expect(p.saying()).toBe(""); await back(p); expect(p.says()).not.toContain(FAILED);
     p.twice(5); await fail(); p.of("/m0/log").send(LOGGED); await p.until(() => p.opened()); expect(p.saying()).toContain(FAILED);
-    await back(p); void p.m["open"]("a.vigrid", async () => ({ log: LOGGED })); await p.until(() => p.opened()); expect(p.saying()).toBe("");
+    await back(p); void p.m["open"]("a.idavoll", async () => ({ log: LOGGED })); await p.until(() => p.opened()); expect(p.saying()).toBe("");
   });
 
   test("a failure stays when what is new is read, and what the reading said stays when a save goes well", async () => {
@@ -261,7 +261,7 @@ describe("\"Save as a file\"", () => {
 
   test("a file that is cut inside its drawing opens, and the page says that it is not whole", async () => {
     const trail = (b: Uint8Array) => { const t = new Trail(); t.add(b); return t; }, file = await pack({ log: trail(new TextEncoder().encode(LOGGED)), drawing: trail(DRAWN) }), p = await served();
-    const give = async (b: Uint8Array) => { const input = p.m["file"] as unknown as { files: Blob[]; onchange(): void }; input.files = [Object.assign(new Blob([b as Uint8Array<ArrayBuffer>]), { name: "a.vigrid" })]; input.onchange(); await p.until(() => p.opened()); const say = p.saying(); await p.press("All matches"); return say; };
+    const give = async (b: Uint8Array) => { const input = p.m["file"] as unknown as { files: Blob[]; onchange(): void }; input.files = [Object.assign(new Blob([b as Uint8Array<ArrayBuffer>]), { name: "a.idavoll" })]; input.onchange(); await p.until(() => p.opened()); const say = p.saying(); await p.press("All matches"); return say; };
     expect(await give(file)).toBe("");
     expect(await give(file.slice(0, file.length - 9000))).toContain("This file is not whole");
   });
@@ -441,8 +441,8 @@ describe("who uses the keys keeps the place", () => {
   test("back in the list: where one opened the match", async () => {
     const p = await page(true); await p.reply(listed(names(3), 0));
     find(p.root, "Open it")!.focus(); await p.press("Open it"); expect(at()).toBe("h2"); await p.press("All matches"); expect(at()).toBe("Open it");
-    find(p.root, "Open a file")!.focus(); void p.m["open"]("a.vigrid", async () => ({ log: LOG })); await settle(); await p.press("All matches"); expect(at()).toBe("Open a file");
-    p.box.focus(); void p.m["open"]("a.vigrid", async () => ({ log: LOG })); await settle(); await p.press("All matches"); expect(at()).toBe("Matches");
+    find(p.root, "Open a file")!.focus(); void p.m["open"]("a.idavoll", async () => ({ log: LOG })); await settle(); await p.press("All matches"); expect(at()).toBe("Open a file");
+    p.box.focus(); void p.m["open"]("a.idavoll", async () => ({ log: LOG })); await settle(); await p.press("All matches"); expect(at()).toBe("Matches");
   });
 });
 

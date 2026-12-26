@@ -1,4 +1,4 @@
-# Publishes the game at https://runelind.github.io/vigrid/ whenever main moves.
+# Publishes the game at https://runelind.github.io/idavoll/ whenever main moves.
 name: Pages
 on:
   push:

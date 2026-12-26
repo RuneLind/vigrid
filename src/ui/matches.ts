@@ -28,7 +28,7 @@ function bill(s: Story): string[] {
   return [[...models.map(({ p, i }) => `${HOUSE[i]} ${spent(p)}`), ...(known.length ? [`${models.some(({ p }) => p.unpriced) ? "at least " : ""}${sum} together`] : [])].join(", ")];
 }
 /** The header says that this is the game's own page: see `mayRead` in server/library.ts. */
-const ask = async (path: string): Promise<Response> => { const r = await fetch(`/api/recordings${path}`, { headers: { "x-vigrid": "1" }, cache: "no-store" }); if (!r.ok) throw new Error(r.status === 404 ? "the recording is not there any more" : `the server said no (HTTP ${r.status})`, { cause: r.status }); return r; };
+const ask = async (path: string): Promise<Response> => { const r = await fetch(`/api/recordings${path}`, { headers: { "x-idavoll": "1" }, cache: "no-store" }); if (!r.ok) throw new Error(r.status === 404 ? "the recording is not there any more" : `the server said no (HTTP ${r.status})`, { cause: r.status }); return r; };
 const bytes = async (r: Response | Blob) => new Uint8Array(await r.arrayBuffer());
 /** The log of a match, and what the page has to say of where it came from. */
 interface Read { log: string; note?: string }
@@ -54,7 +54,7 @@ export class Matches {
   private saves = new Map<string, string>(); private unsaved = el("div", { role: "alert" });
   /** what had the focus when the list was left for a match. It is there that one comes back to */
   private came: HTMLElement | null = null;
-  private file = el("input", { type: "file", accept: ".vigrid", hidden: true }) as HTMLInputElement;
+  private file = el("input", { type: "file", accept: ".idavoll,.vigrid", hidden: true }) as HTMLInputElement;
   private holder = el("div", { className: "holder" });
   private title = el("h2", { tabIndex: -1 }); private facts = el("p", { className: "facts" }); private warn = el("p", { className: "warn" });
   /** what came of "Read what is new", and of a save. Each has its own line, as the two can be under way at once */
@@ -73,7 +73,7 @@ export class Matches {
     this.rows = new Rows("Matches", 46, (m) => this.line(m), (m, go) => { if (go) void this.fetch(m); });
     this.rows.box.classList.add("matches");
     this.file.onchange = () => { const [f] = this.file.files ?? []; this.file.value = ""; if (f) void this.open(f.name, async () => { const { log, whole } = await unpack(await bytes(f)); return { log, note: whole ? "" : "This file is not whole: it was cut off or damaged, and at least a part of the drawing is missing." }; }); };
-    this.list = el("div", { className: "list" }, el("header", {}, button("Back to the menu", () => this.hide()), el("h1", { textContent: "Recorded matches" }), button("Open a file", () => this.file.click(), { className: "go", title: "A recording you have saved, with the ending .vigrid" }), this.file), this.note, this.mine, this.trouble, this.unsaved, this.unread, this.rows.box);
+    this.list = el("div", { className: "list" }, el("header", {}, button("Back to the menu", () => this.hide()), el("h1", { textContent: "Recorded matches" }), button("Open a file", () => this.file.click(), { className: "go", title: "A recording you have saved, with the ending .idavoll (or .vigrid, from before the game changed its name)" }), this.file), this.note, this.mine, this.trouble, this.unsaved, this.unread, this.rows.box);
     this.one.append(el("header", {}, button("All matches", () => this.close(), { title: "Back to the list (Esc)" }), this.title, this.again, this.save, this.facts, this.warn, this.said, this.saved), this.holder);
     root.append(this.list, this.one);
     document.addEventListener("keydown", (e) => this.key(e));
@@ -145,7 +145,7 @@ export class Matches {
     return this.open(m.name, async () => ({ log: text((await get("log")).all) }), m, async () => {
       // the log can be read without a drawing, but only when there is none may the file lack it
       const [log, drawing] = await Promise.all([get("log"), get("drawing").catch((e: Error) => { if (e.cause === 404) return null; throw e; })]);
-      const a = el("a", { href: URL.createObjectURL(new Blob([await pack({ log: trail(log.all), drawing: trail(drawing?.all) })])), download: `${m.name}.vigrid` }) as HTMLAnchorElement;
+      const a = el("a", { href: URL.createObjectURL(new Blob([await pack({ log: trail(log.all), drawing: trail(drawing?.all) })])), download: `${m.name}.idavoll` }) as HTMLAnchorElement;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
       const lacks = [glance(text(log.all))?.how ? "" : "the match has no end in it", !drawing?.all.length ? "the server has no drawing of this match" : drawing.whole ? "" : "a part of the drawing is missing"].filter(Boolean);

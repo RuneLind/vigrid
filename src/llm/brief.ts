@@ -40,7 +40,7 @@ export function buildBrief(sim: Sim, me: number, style: string): string {
     .map(({ s, d }) => `${s.id}@${sectorOf(s.x, s.z, size)}(${Math.round(d)})`)
     .join(" ");
 
-  return `You command one side in Vigrid, a real-time strategy game in the style of Supreme Commander and Beyond All Reason. The game keeps running while you think. Every few seconds you get a REPORT and answer with ORDERS. Destroy the enemy commander to win. If your commander dies you lose.
+  return `You command one side in Idavoll, a real-time strategy game in the style of Supreme Commander and Beyond All Reason. The game keeps running while you think. Every few seconds you get a REPORT and answer with ORDERS. Destroy the enemy commander to win. If your commander dies you lose.
 ${style ? `\nHow to play this match: ${style}\n` : ""}
 ECONOMY
 Metal (M) and energy (E) flow in per second and are spent gradually while things are built. If either runs dry, ALL construction slows down together. Extractors (mex) on metal spots are the main metal income and solars the first energy source. As a rule of thumb each 1 M/s you spend needs ${perMetal("land_factory_2")} E/s, but on aircraft ${perMetal("air_factory_2")} E/s: an air_factory_2 at work takes about ${takes("metal")} M/s and ${takes("energy")} E/s. Storage is limited, so do not float: a full bar means you should build more factories, units or engineers.

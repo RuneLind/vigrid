@@ -72,4 +72,4 @@ const server = Bun.serve({
   fetch: () => new Response("not found", { status: 404 }),
 });
 
-console.log(`Vigrid: http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${server.port}   LLM: ${provider?.name ?? "none (log in to Claude Code or set ANTHROPIC_API_KEY)"}`);
+console.log(`Idavoll: http://${HOST === "0.0.0.0" ? "localhost" : HOST}:${server.port}   LLM: ${provider?.name ?? "none (log in to Claude Code or set ANTHROPIC_API_KEY)"}`);

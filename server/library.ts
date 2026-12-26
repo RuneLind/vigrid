@@ -101,5 +101,5 @@ export function mayRead(req: Request, allowed: ReadonlySet<string>): boolean {
   const host = req.headers.get("host") ?? "", origin = req.headers.get("origin"), site = req.headers.get("sec-fetch-site");
   if (!allowed.has(host.replace(/:\d+$/, ""))) return false;
   if (origin !== null && !(URL.canParse(origin) && new URL(origin).host === host)) return false;
-  return site !== null ? site === "same-origin" : req.headers.get("x-vigrid") !== null;
+  return site !== null ? site === "same-origin" : req.headers.get("x-idavoll") !== null;
 }

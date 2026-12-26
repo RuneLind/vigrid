@@ -11,7 +11,7 @@ import type { Recorder } from "../src/record/recorder.ts";
 import { Sender } from "../src/record/sender.ts";
 import { Shelf } from "../src/record/shelf.ts";
 
-const under = mkdtempSync(join(tmpdir(), "vigrid-test-")), real = globalThis.fetch;
+const under = mkdtempSync(join(tmpdir(), "idavoll-test-")), real = globalThis.fetch;
 afterAll(() => rmSync(under, { recursive: true }));
 afterEach(() => { globalThis.fetch = real; });
 let n = 0;
