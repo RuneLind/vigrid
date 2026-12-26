@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { BufferAttribute, BufferGeometry } from "three";
+import { Matrix4, type BufferAttribute, type BufferGeometry } from "three";
 import { buildings } from "../src/render/buildings.ts";
 import { GRID, Kit, LINK, ROLL, SHIFT, assemble } from "../src/render/kit.ts";
-import { levels, model } from "../src/render/models.ts";
+import { levels, model, seat } from "../src/render/models.ts";
 import { units, type Plan } from "../src/render/units.ts";
 import { DEFS, type DefId } from "../src/sim/defs.ts";
 import { measure, mixed } from "./measure.ts";
@@ -152,5 +152,6 @@ describe("models", () => {
     expect([front < back - 0.1, Math.abs(f - b) < 0.02]).toEqual([true, true]);
     const { body: trunk, turret: head, ty, tz } = plans.fenrir, grid = DEFS.fenrir.radius / 7, shade = (at: number) => [...assemble(levels(trunk, Math.max(2.4, grid)), levels(head!, Math.max(2.4, grid)), ty!, at, true).body.getAttribute("color").array].join(), drawn = [...model("fenrir").body.getAttribute("color").array].join();
     expect([drawn === shade(tz!), drawn === shade(0)]).toEqual([true, false]);
+    expect(seat(new Matrix4(), model("fenrir")).elements.slice(12, 15)).toEqual([0, ty!, tz!]); // where the head is drawn
   });
 });
