@@ -475,7 +475,7 @@ export const units: Partial<Record<DefId, Plan>> = {
       // what it sees with: a wide panel that goes round, over the back
       k.lathe([[0, 2.8], [0.8, 2.8], [0.55, 4.6], [0, 4.6]], 0, 0, -3, DARK, MP).box(1.5, 2, 1.4, 0, 2, -3.4, IRON, { lod: 1, bevel: 0.14 });
       const turn: Opt = { move: { kind: SPIN, at: [0, 0, -3], a: 1.3 } };
-      k.box(6.2, 1.9, 0.36, 0, 5.6, -3, PALE, { ...MP, ...turn, bevel: 0.12 }).box(5.4, 0.2, 0.44, 0, 6.05, -2.96, WHITE, { ...shine(1.1, 2), ...turn }).box(5.4, 0.2, 0.44, 0, 5.2, -2.96, WHITE, { ...shine(1.1, 2), ...turn }).box(1, 1.3, 0.7, 0, 5.4, -3.4, DARK, { ...M, ...turn });
+      k.box(6.2, 1.9, 0.36, 0, 5.6, -3, PALE, { ...MP, ...turn, bevel: 0.12 }).box(5.4, 0.2, 0.3, 0, 6.05, -2.89, WHITE, { ...shine(1.1, 2), ...turn }).box(5.4, 0.2, 0.3, 0, 5.2, -2.89, WHITE, { ...shine(1.1, 2), ...turn }).box(1, 1.3, 0.7, 0, 5.4, -3.4, DARK, { ...M, ...turn });
       k.box(1.9, 0.9, 1, 0, 1.6, 2, DARK, M).box(1.2, 0.36, 0.12, 0, 1.68, 2.54, "#9fe0ff", { ...SP, glow: 1 });
       const up = Math.sin(0.6), out = Math.cos(0.6);
       k.muzzle(4.3, 2.9 + up * 5.04, out * 5.04).muzzle(-4.3, 2.9 + up * 5.04, out * 5.04);

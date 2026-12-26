@@ -113,6 +113,12 @@ test("each thing a factory can make has a key of its own, none of them one that 
   expect(heavy.map((c) => `${c.key} ${c.def}`)).toEqual(["q engineer", "w scout", "e raider", "r tank", "a artillery", "s flak", "d heavy_tank", "z sniper", " engineer_2", " heavy_flak"]); // what comes later takes no key from what is there
 });
 
+test("the list of keys names each unit that has a button but no key", async () => {
+  const { factoryMenu } = await import("../src/input/controls.ts"), { s, e } = setup(), page = await Bun.file(new URL("../index.html", import.meta.url)).text();
+  const bare = factoryMenu([s.spawn("land_factory_2", 0, e.x + 60, e.z, 1)], 0)!.choices.filter((c) => !c.key).map((c) => DEFS[c.def].name);
+  expect(page.match(/selected factory\. (.*?) (?:has|have) a button but no key/)?.[1]?.split(" and ")).toEqual(bare);
+});
+
 test("with factories of two levels selected the keys follow the higher one, and each order goes to those that can take it", async () => {
   const { s, e } = setup(), [a, b] = [0, 1].map((i) => s.spawn("land_factory", 0, e.x + 60, e.z + 90 * i, 1)) as [Unit, Unit], two = s.spawn("land_factory_2", 0, e.x + 160, e.z, 1);
   const press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more }), queues = () => [a, b, two].map((f) => f.queue.splice(0).map((q) => `${q.n} ${q.def}`).join());
