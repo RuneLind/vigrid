@@ -76,8 +76,8 @@ export class Frame {
     float get(ivec2 p){ return texelFetch(tDepth, min(p, ivec2(uDots) - 1), 0).r; }
     void main(){
       // the middle of a CSS pixel can lie between the dots of the world. Depth changes evenly along a flat surface, so in between is right there; across an edge the nearer side counts.
-      // Where it lies right on a dot, the ones beside it have no say: what is near would get a rim without smoke
-      vec2 p = gl_FragCoord.xy*uDots/uView - .5, f = fract(p); ivec2 i = ivec2(p), o = ivec2(step(vec2(.01), f));
+      // Where it lies right on a dot, the ones beside it have no say: what is near would get a rim without smoke. A graphics card may divide a hair beside it, so that is rounded off
+      vec2 p = floor((gl_FragCoord.xy*uDots/uView - .5)*64. + .5)/64., f = fract(p); ivec2 i = ivec2(p), o = ivec2(ceil(f));
       vec4 d = vec4(get(i), get(i + ivec2(o.x, 0)), get(i + ivec2(0, o.y)), get(i + o)), z = uRange.x*uRange.y/(uRange.y - (uRange.y - uRange.x)*d);
       float near = min(min(z.x, z.y), min(z.z, z.w)), far = max(max(z.x, z.y), max(z.z, z.w)), mid = mix(mix(d.x, d.y, f.x), mix(d.z, d.w, f.x), f.y);
       gl_FragColor = vec4(far - near < near*.004 ? uRange.x*uRange.y/(uRange.y - (uRange.y - uRange.x)*mid) : near); }`);

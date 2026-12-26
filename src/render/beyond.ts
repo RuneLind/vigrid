@@ -12,6 +12,8 @@ import { leafMaterial } from "./woods.ts";
 
 /** Edge of the land around the map, in units. The map lies in the middle of it. */
 const WIDE = 17000;
+/** No place outside is further away than this from any on the map, however high it lies. */
+export const FARTHEST = ({ world }: Size) => Math.hypot((WIDE + world) / 2, (WIDE + world) / 2, 3500);
 /** Rings of corners from the edge of the map outwards. Each is this much further out than the one before, and the first are `STEP` apart. */
 const RINGS = 150, GROW = 1.033, STEP = 8;
 /** The layer that has only this in it, and the lights. */

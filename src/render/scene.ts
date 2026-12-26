@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { CELL, DEFS, TICK, wasOnce, type DefId, type UnitDef } from "../sim/defs.ts";
 import { angleDiff, type Order, type Sim, type Unit, type Wreck } from "../sim/sim.ts";
 import { Bands } from "./bands.ts";
-import { Beyond } from "./beyond.ts";
+import { Beyond, FARTHEST } from "./beyond.ts";
 import { DRAWN, FOV, StrategicCamera } from "./camera.ts";
 import { Cover } from "./cover.ts";
 import { Detail } from "./detail.ts";
@@ -565,7 +565,7 @@ export class Scene3D {
     shared.uFree.value = this.beyond ? free : 0;
     this.haze.set(free * 0.00016, c.dist * 1.3);
     this.camera.near = Math.max(2, c.dist * (0.08 - 0.07 * free));
-    this.camera.far = c.dist * 3 + 1200 + free * 9000;
+    this.camera.far = c.dist * 3 + 1200 + (free && FARTHEST(this.sim.map.size));
     this.camera.updateProjectionMatrix();
     this.camera.position.set(p.x + sx, p.y, p.z + sz);
     this.camera.quaternion.setFromRotationMatrix(this.m3.set(right.x, u.x, -f.x, 0, right.y, u.y, -f.y, 0, right.z, u.z, -f.z, 0, 0, 0, 0, 1));

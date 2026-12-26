@@ -211,10 +211,10 @@ export class Woods {
   dispose(): void { this.thick.dispose(); }
 }
 
-/** Where a leaf is, with the wind in it, and drawn in where the ground under the tree is burnt. */
-const SWAY = ({ world }: Size) => /* glsl */ `attribute vec4 leaf; varying vec4 vLeaf; uniform float uTime; uniform sampler2D uMarks;
+/** Where a leaf is, with the wind in it, and drawn in where the ground under the tree is burnt. @param out for trees outside the map, where nothing burns: the marks at its edge would go on for ever */
+const SWAY = ({ world }: Size, out = false) => /* glsl */ `attribute vec4 leaf; varying vec4 vLeaf; uniform float uTime; uniform sampler2D uMarks;
 vec3 sway(vec3 p, vec3 root, out float burnt){
-  vLeaf = leaf; burnt = smoothstep(.22, .55, texture2D(uMarks, root.xz/${world.toFixed(1)}).g);
+  vLeaf = leaf; burnt = ${out ? "0." : `smoothstep(.22, .55, texture2D(uMarks, root.xz/${world.toFixed(1)}).g)`};
   if (leaf.z > 0.) { p.xz *= 1. - burnt*.86; p.y *= 1. - burnt*.22; }
   float gust = .5 + .5*sin(uTime*.9 + root.x*.019 + root.z*.023);
   p.xz += leaf.w*(vec2(sin(uTime*2.1 + root.x + p.y*.7 + p.x), cos(uTime*1.7 + root.z + p.y*.6 + p.z))*.09 + vec2(.20, .12)*gust);
@@ -232,10 +232,10 @@ export function leafMaterial(size: Size, off?: { uForm: { value: THREE.Texture }
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, shared, off && { uForm: off.uForm });
     s.vertexShader = s.vertexShader
-      .replace("#include <common>", `#include <common>\nattribute vec4 color; varying vec3 vW, vAt; varying vec4 vTint, vOwn; ${NOISE}${SWAY(size)}${off?.glsl ?? ""}`)
+      .replace("#include <common>", `#include <common>\nattribute vec4 color; varying vec3 vW, vAt; varying vec4 vTint, vOwn; ${NOISE}${SWAY(size, !!off)}${off?.glsl ?? ""}`)
       // where a tree has fallen, the light falls on the side that is now on top
       .replace("#include <beginnormal_vertex>", "vec3 sky = vec3(instanceMatrix[0].y, instanceMatrix[1].y, instanceMatrix[2].y)/length(instanceMatrix[1].xyz), objectNormal = normalize(mix(sky*1.2 + normal*.5, normal, smoothstep(.2, .9, sky.y)));")
-      .replace("#include <begin_vertex>", "vec3 root = instanceMatrix[3].xyz; float burnt; vec3 transformed = sway(position, root, burnt); vOwn = vec4(hash21(root.xz*.37), hash21(root.zx*.53), burnt, 0.); vTint = color; vAt = position;" + (off ? " vec4 land = textureLod(uForm, wideUv(root.xz), 0.); burnt = 0.; transformed = land.a < 4. || land.a > 200. || dot(land.xy, land.xy) > .42 ? vec3(0., -9999., 0.) : transformed + vec3(0., land.a/instanceMatrix[1].y, 0.);" : "") + " vW = (instanceMatrix*vec4(transformed, 1.)).xyz;");
+      .replace("#include <begin_vertex>", "vec3 root = instanceMatrix[3].xyz; float burnt; vec3 transformed = sway(position, root, burnt); vOwn = vec4(hash21(root.xz*.37), hash21(root.zx*.53), burnt, 0.); vTint = color; vAt = position;" + (off ? " vec4 land = textureLod(uForm, wideUv(root.xz), 0.); transformed = land.a < 4. || land.a > 200. || dot(land.xy, land.xy) > .42 ? vec3(0., -9999., 0.) : transformed + vec3(0., land.a/instanceMatrix[1].y, 0.);" : "") + " vW = (instanceMatrix*vec4(transformed, 1.)).xyz;");
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", `#include <common>\nvarying vec3 vW, vAt; varying vec4 vTint, vOwn, vLeaf; uniform sampler2D uSoil; ${FOG(size)}${LEAF}${EXTRA}`)
       .replace("#include <color_fragment>", /* glsl */ `

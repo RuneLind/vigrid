@@ -3,7 +3,7 @@ import { ClampToEdgeWrapping, CubeCamera, Mesh, ShaderLib, ShaderMaterial, Vecto
 import { Scene3D } from "../src/render/scene.ts";
 import { FOG, shared } from "../src/render/terrain.ts";
 import { water } from "../src/render/water.ts";
-import { SIZES } from "../src/sim/defs.ts";
+import { SIZES, type SizeName } from "../src/sim/defs.ts";
 import { Sim } from "../src/sim/sim.ts";
 import { card } from "./card.ts";
 
@@ -14,8 +14,8 @@ afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Rec
 
 const OUT = "screen, with the land outside";
 /** A match that somebody watches, and what is drawn in each frame: "land" when the ground gets its colours, "mirror" for each side of what the lakes mirror, "screen" for the view itself, or "screen, with the land outside". `off`: how far each of those who drew the sky was from the middle of it. `fog`: whether the fog of war was on for them. */
-function watched() {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), scene = new Scene3D(card().canvas, sim), { gl, cam } = scene, draw = gl.render.bind(gl), did: string[] = [], off: number[] = [], fog: number[] = [];
+function watched(size: SizeName = "normal") {
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }], size), scene = new Scene3D(card().canvas, sim), { gl, cam } = scene, draw = gl.render.bind(gl), did: string[] = [], off: number[] = [], fog: number[] = [];
   const { soil } = scene["terrain"] as unknown as { soil: { paint(...a: unknown[]): void } }, paint = soil.paint.bind(soil);
   soil.paint = (...a) => { did.push("land"); paint(...a); };
   const sky = new Vector3();
@@ -99,6 +99,29 @@ test("the fog of war goes on outside the map as it is at the edge, on the land, 
   const [, seen, known, radar] = /float seen = ([^;]*?), known = ([^;]*?), radar = ([^;]*?);/.exec(FOG(SIZES.normal))!, k = (on: number) => [seen, known, radar].map((l) => new Function("f", "on", "mix", `return ${l}`)({ r: 0.2, g: 0.4, b: 0.6 }, on, (a: number, b: number, v: number) => a + (b - a) * v) as number);
   expect([k(0), k(1)]).toEqual([[1, 1, 0], [0.2, 0.4, 0.6].map((v) => expect.closeTo(v, 9))]); expect(FOG(SIZES.normal).split("uFogOn").length).toBe(3); // where it is declared, and in the line above
   const { wrapS, wrapT } = shared.uFog.value!; expect([wrapS, wrapT]).toEqual([ClampToEdgeWrapping, ClampToEdgeWrapping]); // that is where it is looked up from out there
+}, 30000);
+
+test("all of the land outside is near enough to be drawn, from wherever one looks at it", () => {
+  for (const size of ["normal", "large"] as const) {
+    const { scene, cam, frame } = watched(size), { world } = SIZES[size];
+    for (const [x, z] of [[0, 0], [world, 0], [0, world], [world, world]] as const) for (const dist of [70, 700, SIZES[size].farthest]) for (const free of [0.02, 9]) {
+      frame(0); cam.jump(x, z, dist); frame(free); const eye = scene["camera"], at = (scene["beyond"]!.group.children[1] as Mesh).geometry.getAttribute("position"), v = new Vector3();
+      let most = 0; for (let i = at.count - 1200; i < at.count; i++) most = Math.max(most, v.fromBufferAttribute(at, i).setY(1500).distanceTo(eye.position));
+      expect([size, x, z, dist, free, cam.free > 0, most > 8000, most < eye.far]).toEqual([size, x, z, dist, free, true, true, true]);
+    }
+  }
+}, 60000);
+
+test("an explosion at the edge of the map burns the trees on it, and does nothing to those outside", () => {
+  const { scene, frame } = watched(); frame();
+  /** how burnt each tree in there is, with its shadow */
+  const burnt = (what: Object3D) => {
+    const all = new Set<Material>(), found = new Set<string>(); what.traverse((o) => { if (o instanceof Mesh) for (const m of [o.material, o.customDepthMaterial]) if (m) all.add(m as Material); });
+    for (const m of all) { const s = { uniforms: {}, vertexShader: ShaderLib.lambert.vertexShader, fragmentShader: ShaderLib.lambert.fragmentShader }; m.onBeforeCompile(s as never, null as never); const [, how] = /burnt = ([^;]*);/.exec(s.vertexShader) ?? []; if (how) found.add(`${m.type}: ${how}`); }
+    return [...found].sort();
+  };
+  const marks = "smoothstep(.22, .55, texture2D(uMarks, root.xz/2048.0).g)"; expect(burnt(scene["terrain"].woods.group)).toEqual([`MeshDepthMaterial: ${marks}`, `MeshLambertMaterial: ${marks}`]);
+  expect(burnt(scene["beyond"]!.group)).toEqual(["MeshLambertMaterial: 0."]); // where the marks end, those at the edge would go on for ever
 }, 30000);
 
 test("the air takes away colour over long distances from a low angle, and not at all from the usual one", () => {
