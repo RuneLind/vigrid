@@ -1,7 +1,9 @@
 /**
  * Headless match: a real LLM against the scripted AI, or two LLMs.
  *   bun scripts/llm-match.ts --a claude-opus-5-6 --b normal --seed 7 --minutes 10 --gap 5
+ *   bun scripts/llm-match.ts --size large
  * A side is a model from MODELS in server/providers.ts, or easy, normal or hard. --gap 0 sends the next report as soon as the model has answered.
+ * --size is normal (the default) or large. Without --minutes a match ends after 12 minutes, or 25 on a large map.
  * --effort is low (the default), medium or high. -v prints every turn.
  * The match clock advances by the time each answer really took, so slow models pay for it.
  * Every match is recorded under recordings/, see src/record/log.ts.
@@ -12,13 +14,16 @@ import { LlmCommander } from "../src/llm/commander.ts";
 import type { TurnInfo } from "../src/llm/schema.ts";
 import { Folder, ToFolder } from "../src/record/folder.ts";
 import { Recorder } from "../src/record/recorder.ts";
+import { SIZES, USUAL, isSize } from "../src/sim/defs.ts";
 import { Sim } from "../src/sim/sim.ts";
 import { EFFORTS, MODELS, pickProvider, type Effort, type Model } from "../server/providers.ts";
 import { version } from "../server/version.ts";
 
 const arg = (k: string, d: string) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1]! : d; };
-const sides = [arg("a", "claude-opus-5-6"), arg("b", "normal")], seed = Number(arg("seed", "7")), limit = Number(arg("minutes", "12")) * 600, verbose = process.argv.includes("-v");
+const sides = [arg("a", "claude-opus-5-6"), arg("b", "normal")], seed = Number(arg("seed", "7")), size = arg("size", USUAL), verbose = process.argv.includes("-v");
 const gap = Number(arg("gap", "5")) * 10;
+if (!isSize(size)) throw new Error("size: " + Object.keys(SIZES).join(" "));
+const limit = Number(arg("minutes", String(SIZES[size].minutes))) * 600;
 const effort = arg("effort", "low") as Effort;
 if (!EFFORTS.includes(effort)) throw new Error("effort: " + EFFORTS.join(" "));
 const isModel = (s: string): s is Model => (MODELS as readonly string[]).includes(s);
@@ -26,9 +31,9 @@ for (const s of sides) if (!isModel(s) && !["easy", "normal", "hard"].includes(s
 const provider = pickProvider();
 if (!provider) throw new Error("no LLM available");
 
-const sim = new Sim(seed, sides.map((s) => ({ name: s, incomeMul: isModel(s) ? 1 : levelIncome(s as Level) })));
+const sim = new Sim(seed, sides.map((s) => ({ name: s, incomeMul: isModel(s) ? 1 : levelIncome(s as Level) })), size);
 const rec = new Recorder(sim, { version: version(), seed, wait: false, players: sides.map((s) => (isModel(s) ? { name: s, who: "model", incomeMul: 1, model: s, effort, gap: gap / 10, style: "" } : { name: s, who: "script", incomeMul: levelIncome(s as Level), level: s })) });
-const disk = new ToFolder(rec, Folder.make(seed, sides), (why) => console.log(`cannot save the recording: ${why}. The match goes on, and I keep trying`));
+const disk = new ToFolder(rec, Folder.make(seed, sides, undefined, undefined, undefined, sim.map.size.name), (why) => console.log(`cannot save the recording: ${why}. The match goes on, and I keep trying`));
 const stats = sides.map(() => ({ turns: 0, ms: 0, fails: 0, orders: 0, rejected: 0, out: 0, cost: 0 }));
 const script = sides.map((s, i) => (isModel(s) ? null : new SkirmishAI(sim, i, s as Level)));
 const llm = sides.map((s, i) => {

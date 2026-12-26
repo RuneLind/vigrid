@@ -19,8 +19,8 @@
  * speed (from the places), and the fog (from where the units are, with `types` in the log). What a side
  * remembers of the enemy's buildings, and what is in store, stands in the log.
  */
-import { CELL, COLS, DEF_IDS, WORLD, type DefId } from "../sim/defs.ts";
-import { HGRID, type GameMap } from "../sim/map.ts";
+import { CELL, DEF_IDS, type DefId } from "../sim/defs.ts";
+import type { GameMap } from "../sim/map.ts";
 import type { Fx, Order, Projectile, Sim, Unit, Wreck } from "../sim/sim.ts";
 import { In, Out, type Trail } from "./bytes.ts";
 
@@ -69,9 +69,9 @@ export class DrawingWriter {
   private list: number[] = [];
 
   constructor(private sim: Sim, private to: Trail) {
-    const { map } = sim, { spots, starts } = map, head: Head = { format: FORMAT, seed: map.seed, world: WORLD, grid: HGRID, cell: CELL, cols: COLS, spots, starts, types: DEF_IDS };
+    const { map } = sim, { spots, starts, size } = map, head: Head = { format: FORMAT, seed: map.seed, world: size.world, grid: size.grid, cell: CELL, cols: size.cols, spots, starts, types: DEF_IDS };
     this.block(HEAD, new TextEncoder().encode(JSON.stringify(head)));
-    const { out } = this, W = HGRID + 1, h = Int32Array.from(map.heights, (v) => Math.round(v * UP));
+    const { out } = this, W = size.grid + 1, h = Int32Array.from(map.heights, (v) => Math.round(v * UP));
     for (let i = 0; i < h.length; i++) out.s(h[i]! - (i % W ? h[i - 1]! : 0) - (i >= W ? h[i - W]! : 0) + (i % W && i >= W ? h[i - W - 1]! : 0));
     for (const cells of [map.blocked, map.water]) for (let i = 0; i < cells.length; i += 4) out.u(cells[i]! | (cells[i + 1]! << 1) | (cells[i + 2]! << 2) | (cells[i + 3]! << 3));
     this.block(LAND, out.take());

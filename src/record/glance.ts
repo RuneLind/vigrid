@@ -2,7 +2,7 @@
 import { inOrder, sound, type Contestant, type Line } from "./log.ts";
 
 export interface Glance {
-  started?: string; seed?: number; players: Pick<Contestant, "name" | "who" | "level" | "model">[];
+  started?: string; seed?: number; /** of the map, as the log has it, also when this game does not have it */ size?: string; players: Pick<Contestant, "name" | "who" | "level" | "model">[];
   /** in ticks */ length: number; /** none: the log has no end */ how?: Extract<Line, { e: "end" }>["how"]; winner?: number;
   /** none: no model had one */ cost: number | null;
 }
@@ -37,7 +37,7 @@ export class Glancer {
     try {
       const l: unknown = JSON.parse(text);
       if (!sound(l)) { this.broken = true; return; }
-      if (l.e === "match") Object.assign(seen, { started: l.started, seed: l.seed, players: l.players.map(({ name, who, level, model }) => ({ name, who, level, model })) });
+      if (l.e === "match") Object.assign(seen, { started: l.started, seed: l.seed, size: l.size, players: l.players.map(({ name, who, level, model }) => ({ name, who, level, model })) });
       else if (l.e === "over") seen.winner = l.winner;
       else if (l.e === "end") Object.assign(seen, { how: l.how, length: l.tick, winner: l.winner ?? seen.winner });
       else if ((l.e === "answer" || l.e === "failed") && typeof l.costUsd === "number") seen.cost = (seen.cost ?? 0) + l.costUsd;

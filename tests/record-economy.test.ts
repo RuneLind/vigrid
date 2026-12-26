@@ -88,6 +88,7 @@ function byHand(lines: Line[], side: number) {
   }
   return out;
 }
+// on normal maps where both sides had won back metal from wrecks by then
 for (const seed of [13, 11]) test(`map ${seed}: the numbers are those of the match, at every tick of it, and those one counts by hand`, () => {
   const truth = [0, 1].map(() => ({ metal: 0, energy: 0, wrecks: 0, full: 0, slowest: 1 })), notes: Record<string, unknown>[][] = [];
   const { sim, rec } = play(seed, 9000, true, (m) => { if (m.tick) m.players.forEach((p, i) => {

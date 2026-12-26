@@ -1,7 +1,5 @@
-import { CELL, COLS } from "./defs.ts";
+import { CELL } from "./defs.ts";
 
-const N = COLS * COLS;
-const DIRS = [1, -1, COLS, -COLS, COLS + 1, COLS - 1, -COLS + 1, -COLS - 1];
 const COST = [10, 10, 10, 10, 14, 14, 14, 14];
 const INF = 0x3fffffff;
 
@@ -13,36 +11,47 @@ export interface FlowField {
 }
 
 /**
- * Ground navigation on a 128x128 grid. One flow field per destination, shared
+ * Ground navigation on a square grid. One flow field per destination, shared
  * by every unit going there, so an order to 200 tanks costs one search.
  */
 export class Nav {
   /** building id per cell, 0 = none */
-  readonly occupied = new Int32Array(N);
+  readonly occupied: Int32Array;
+  /** cells along an edge */
+  readonly cols: number;
+  /** the steps to the eight neighbours: straight ones first, and of the others those to the right have an even place */
+  private dirs: number[];
   version = 1;
-  private pad = new Uint8Array(N);
+  private pad: Uint8Array;
   private padVersion = 0;
   private cache = new Map<number, FlowField>();
   private clock = 0;
   private budget = 0;
   private buckets: number[][] = Array.from({ length: 64 }, () => []);
 
-  constructor(readonly terrain: Uint8Array) {}
-
-  static cell(x: number, z: number): number {
-    const c = Math.min(COLS - 1, Math.max(0, Math.floor(x / CELL)));
-    const r = Math.min(COLS - 1, Math.max(0, Math.floor(z / CELL)));
-    return r * COLS + c;
+  constructor(readonly terrain: Uint8Array) {
+    const n = terrain.length, C = (this.cols = Math.sqrt(n));
+    this.occupied = new Int32Array(n);
+    this.pad = new Uint8Array(n);
+    this.dirs = [1, -1, C, -C, C + 1, C - 1, -C + 1, -C - 1];
   }
-  static center(i: number): { x: number; z: number } {
-    return { x: ((i % COLS) + 0.5) * CELL, z: (Math.floor(i / COLS) + 0.5) * CELL };
+
+  cell(x: number, z: number): number {
+    const { cols } = this;
+    const c = Math.min(cols - 1, Math.max(0, Math.floor(x / CELL)));
+    const r = Math.min(cols - 1, Math.max(0, Math.floor(z / CELL)));
+    return r * cols + c;
+  }
+  center(i: number): { x: number; z: number } {
+    const { cols } = this;
+    return { x: ((i % cols) + 0.5) * CELL, z: (Math.floor(i / cols) + 0.5) * CELL };
   }
 
   blocked(i: number): boolean {
     return this.terrain[i] !== 0 || this.occupied[i] !== 0;
   }
   blockedAt(x: number, z: number): boolean {
-    return this.blocked(Nav.cell(x, z));
+    return this.blocked(this.cell(x, z));
   }
 
   /** Call once per tick: limits how many outdated fields are rebuilt in it. */
@@ -58,17 +67,17 @@ export class Nav {
 
   /** Nearest free cell by ring search, or -1. */
   nearestFree(x: number, z: number, maxRing = 14): number {
-    const start = Nav.cell(x, z);
+    const { cols } = this, start = this.cell(x, z);
     if (!this.blocked(start)) return start;
-    const c0 = start % COLS, r0 = Math.floor(start / COLS);
+    const c0 = start % cols, r0 = Math.floor(start / cols);
     for (let ring = 1; ring <= maxRing; ring++) {
       let best = -1, bestD = Infinity;
       for (let dr = -ring; dr <= ring; dr++)
         for (let dc = -ring; dc <= ring; dc++) {
           if (Math.max(Math.abs(dr), Math.abs(dc)) !== ring) continue;
           const c = c0 + dc, r = r0 + dr;
-          if (c < 0 || r < 0 || c >= COLS || r >= COLS) continue;
-          const i = r * COLS + c;
+          if (c < 0 || r < 0 || c >= cols || r >= cols) continue;
+          const i = r * cols + c;
           if (this.blocked(i)) continue;
           const d = ((c + 0.5) * CELL - x) ** 2 + ((r + 0.5) * CELL - z) ** 2;
           if (d < bestD) { bestD = d; best = i; }
@@ -93,7 +102,7 @@ export class Nav {
       for (const g of this.cache.values()) if (!old || g.used < old.used) old = g;
       if (old) this.cache.delete(old.goal);
     }
-    f = { goal, dist: new Int32Array(N), version: 0, used: this.clock };
+    f = { goal, dist: new Int32Array(this.terrain.length), version: 0, used: this.clock };
     this.solve(f);
     this.cache.set(goal, f);
     return f;
@@ -104,16 +113,17 @@ export class Nav {
     if (this.padVersion === this.version) return;
     this.padVersion = this.version;
     this.pad.fill(0);
-    for (let i = COLS + 1; i < N - COLS - 1; i++) {
+    const { cols, dirs } = this;
+    for (let i = cols + 1; i < this.pad.length - cols - 1; i++) {
       if (this.blocked(i)) continue;
-      for (const d of DIRS) if (this.blocked(i + d)) { this.pad[i] = 7; break; }
+      for (const d of dirs) if (this.blocked(i + d)) { this.pad[i] = 7; break; }
     }
   }
 
   /** Dijkstra outwards from the goal with a circular bucket queue (Dial). */
   private solve(f: FlowField): void {
     this.refreshPad();
-    const { dist } = f, B = this.buckets, M = B.length;
+    const { cols, dirs, pad } = this, { dist } = f, N = dist.length, B = this.buckets, M = B.length;
     dist.fill(INF);
     for (const b of B) b.length = 0;
     dist[f.goal] = 0;
@@ -125,16 +135,16 @@ export class Nav {
         const i = b.pop()!;
         live--;
         if (dist[i] !== d) continue;
-        const c = i % COLS;
-        if (c === 0 || c === COLS - 1 || i < COLS || i >= N - COLS) continue;
+        const c = i % cols;
+        if (c === 0 || c === cols - 1 || i < cols || i >= N - cols) continue;
         for (let k = 0; k < 8; k++) {
-          const dir = DIRS[k]!, n = i + dir;
+          const n = i + dirs[k]!;
           if (this.blocked(n)) continue;
           if (k >= 4) {
-            const dc = dir === COLS + 1 || dir === -COLS + 1 ? 1 : -1;
+            const dc = k % 2 ? -1 : 1;
             if (this.blocked(i + dc) || this.blocked(n - dc)) continue;
           }
-          const nd = d + COST[k]! + this.pad[n]!;
+          const nd = d + COST[k]! + pad[n]!;
           if (nd < dist[n]!) {
             dist[n] = nd;
             B[nd % M]!.push(n);
@@ -157,19 +167,19 @@ export class Nav {
   }
 
   reachable(f: FlowField, x: number, z: number): boolean {
-    return f.dist[Nav.cell(x, z)]! < INF;
+    return f.dist[this.cell(x, z)]! < INF;
   }
 
   /** Next cell on the way down the field, or the same cell at its bottom and on the rim. */
   down(f: FlowField, i: number): number {
-    const c = i % COLS;
+    const { cols, dirs } = this, c = i % cols, N = f.dist.length;
     let next = i, nd = f.dist[i]!;
-    if (c === 0 || c === COLS - 1 || i < COLS || i >= N - COLS) return i;
+    if (c === 0 || c === cols - 1 || i < cols || i >= N - cols) return i;
     for (let k = 0; k < 8; k++) {
-      const dir = DIRS[k]!, n = i + dir;
+      const n = i + dirs[k]!;
       if (f.dist[n]! >= nd) continue;
       if (k >= 4) {
-        const dc = dir === COLS + 1 || dir === -COLS + 1 ? 1 : -1;
+        const dc = k % 2 ? -1 : 1;
         if (this.blocked(i + dc) || this.blocked(n - dc)) continue;
       }
       nd = f.dist[n]!;
@@ -180,17 +190,17 @@ export class Nav {
 
   /** Point to steer at: the farthest cell down the field that is in plain sight. `left`: how far it is from there to the goal, a little more along walls. */
   waypoint(f: FlowField, x: number, z: number): { x: number; z: number; left: number } | null {
-    let i = Nav.cell(x, z);
+    let i = this.cell(x, z);
     if (f.dist[i]! >= INF) return null;
     let best = i;
     for (let step = 0; step < 9; step++) {
       const next = this.down(f, i);
       if (next === i) break;
       i = next;
-      const p = Nav.center(i);
+      const p = this.center(i);
       if (step > 0 && !this.clear(x, z, p.x, p.z)) break;
       best = i;
     }
-    return { ...Nav.center(best), left: (f.dist[best]! / COST[0]!) * CELL };
+    return { ...this.center(best), left: (f.dist[best]! / COST[0]!) * CELL };
   }
 }

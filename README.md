@@ -23,6 +23,8 @@ To open it from another machine, name the host it is reached by:
 
 ## The game
 
+On the start screen you choose the map by its number, and how large it is. Large is one and a half times as long on each side as Normal, with more metal spots and longer ways between the bases. The same number gives another land on each size.
+
 You start with one commander, the Jarl. It builds extractors on the metal spots, solar arrays for energy, and then factories. A finished land factory or air factory can be upgraded where it stands, and then makes heavier units, and a finished extractor can be upgraded to mine twice the metal. The level 2 land factory also makes a heavy builder, the Sindre, and nobody else can start a bastion, a fusion plant or a Forge. Everything you build draws metal and energy little by little while it is being built, so running out slows all of it down. Destroy the enemy's Jarl to win. Lose yours and the match is over.
 
 ![A base with solar arrays, extractors, two land factories and an air factory, while builders put up more](docs/images/base.jpg)
@@ -115,15 +117,16 @@ Matches also run without a browser:
 ```sh
 bun scripts/llm-match.ts --a claude-opus-5-6 --b hard --seed 7 --minutes 15 -v
 bun scripts/llm-match.ts --a claude-sonnet-5-6 --b claude-haiku-5-5 --gap 0
+bun scripts/llm-match.ts --size large
 ```
 
-`--gap` is the least number of game seconds between reports. The other options are at the top of the script.
+`--gap` is the least number of game seconds between reports. `--size large` plays on a large map. Without `--minutes` a match stops after 12 minutes, or after 25 on a large map. The other options are at the top of the script.
 
 ## Recordings
 
-Every match in the browser and every `scripts/llm-match.ts` match is recorded, in a folder of its own under `recordings/`, such as `2026-12-05_21-14-03_map7_opus-5-6_vs_script-hard`. There is nothing to turn on. The recordings stay on the machine that runs the server, and are sent nowhere else. If you open the game from another machine, that is still where they end up. Once a match is over, its folder can be deleted.
+Every match in the browser and every `scripts/llm-match.ts` match is recorded, in a folder of its own under `recordings/`, such as `2026-12-05_21-14-03_map7_opus-5-6_vs_script-hard`. On a large map the name says `map7-large`. There is nothing to turn on. The recordings stay on the machine that runs the server, and are sent nowhere else. If you open the game from another machine, that is still where they end up. Once a match is over, its folder can be deleted.
 
-- `log.jsonl.gz` is for reading: one JSON object per line, each with its tick. The first line has the version of the game, which is the commit, with `-dirty` when anything in the repository had been changed or a file the game is made from was not in git, or "unknown" (packages in `node_modules` are not looked at), and all the numbers of every unit. Then come all orders and what became of them, the economy of both sides every second, what was built and lost and who did it, and what each side had found out. For an LLM it also has every report and every answer, word for word, with time, tokens and price. For a person it has what was selected, the camera and the pauses. `gzcat log.jsonl.gz | jq 'select(.e == "answer")'` shows the answers.
+- `log.jsonl.gz` is for reading: one JSON object per line, each with its tick. The first line has the version of the game, which is the commit, with `-dirty` when anything in the repository had been changed or a file the game is made from was not in git, or "unknown" (packages in `node_modules` are not looked at), the number and the size of the map, and all the numbers of every unit. A recording without a size is from a normal map. Then come all orders and what became of them, the economy of both sides every second, what was built and lost and who did it, and what each side had found out. For an LLM it also has every report and every answer, word for word, with time, tokens and price. For a person it has what was selected, the camera and the pauses. `gzcat log.jsonl.gz | jq 'select(.e == "answer")'` shows the answers.
 - `drawing.bin.gz` is for playing the match back later: where everything was and what it did, twice a second, and every shot. Nothing shows it yet.
 
 To read them in the game, see [below](#reading-a-match-afterwards).
@@ -158,4 +161,4 @@ Esc goes back. Only the game's own page can read recordings from the server.
 | `src/input/`, `src/ui/` | touchpad, mouse and keyboard; panels, minimap, graphs, the tech tree and the pages of recorded matches |
 | `server/` | serves the page and holds the LLM sessions |
 
-`bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`. After a change to them, run `bun scripts/fights.ts`: armies of equal price fight it out, and it fails if a unit no longer beats what it is meant to beat. After a change to the match itself or to the recorder, run `bun scripts/check-recording.ts`: it plays 20 maps and checks that a recording leaves the match as it was, gives the same match again, and holds all that happened and all that is drawn.
+`bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`. After a change to them, run `bun scripts/fights.ts`: armies of equal price fight it out, and it fails if a unit no longer beats what it is meant to beat. After a change to the match itself or to the recorder, run `bun scripts/check-recording.ts`: it plays 20 maps and checks that a recording leaves the match as it was, gives the same match again, and holds all that happened and all that is drawn. `--size large` plays them on large maps.

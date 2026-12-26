@@ -17,7 +17,7 @@ const STEP = LINK * 0.35;
 
 /** What moving and fighting leave behind: tracks and footprints, dust, trees that have been driven down, burnt ground and burning wrecks. Also how far a unit's belts have rolled. */
 export class Traces {
-  readonly marks = new Marks();
+  readonly marks: Marks;
   readonly gait: Gait;
   /** where each unit last left a mark on the ground */
   private prints = new Map<number, { x: number; z: number }>();
@@ -33,7 +33,7 @@ export class Traces {
   private dt = 0;
   private viewer = -1;
 
-  constructor(private sim: Sim, private fx: Particles, private woods: Woods | null = null) { this.gait = new Gait(sim); }
+  constructor(private sim: Sim, private fx: Particles, private woods: Woods | null = null, most?: number) { this.gait = new Gait(sim); this.marks = new Marks(sim.map.size, most); }
   dispose(): void { this.marks.dispose(); }
 
   /** Call first in every frame. alpha: how far we are between the last two sim ticks. dt: real seconds, which go on while the match is paused. */

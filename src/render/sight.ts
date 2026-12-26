@@ -1,4 +1,3 @@
-import { Nav } from "../sim/nav.ts";
 import type { Player, Sim, Unit } from "../sim/sim.ts";
 
 type Point = readonly [number, number, number];
@@ -12,7 +11,7 @@ export const lookers = (sim: Sim, viewer: number): Player[] => (viewer === BOTH 
 export const inSight = (sim: Sim, viewer: number, x: number, z: number, owner = -1): boolean => viewer === ALL || (viewer === BOTH ? sim.players.some((p) => sim.sees(p.id, { owner, x, z })) : sim.sees(viewer, { owner, x, z }));
 
 /** Has this place ever been in sight? */
-export const explored = (sim: Sim, viewer: number, x: number, z: number): boolean => viewer === ALL || lookers(sim, viewer).some((p) => p.explored[Nav.cell(x, z)]);
+export const explored = (sim: Sim, viewer: number, x: number, z: number): boolean => viewer === ALL || lookers(sim, viewer).some((p) => p.explored[sim.nav.cell(x, z)]);
 
 /** Is a factory seen and heard to be building? With next to nothing to pay with, it stands still. */
 export const building = (sim: Sim, u: Unit): boolean => !!u.making && u.def.cls === "building" && sim.players[u.owner]!.eff > 0.02;

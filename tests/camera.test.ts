@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { isMouseWheel, readWheel, type WheelLike } from "../src/input/wheel.ts";
-import { MAX_DIST, MIN_DIST, StrategicCamera } from "../src/render/camera.ts";
+import { MIN_DIST, StrategicCamera } from "../src/render/camera.ts";
+import { SIZES, type SizeName } from "../src/sim/defs.ts";
 import { Rng } from "../src/sim/rng.ts";
 
 const hills = (x: number, z: number) => 30 + 20 * Math.sin(x / 130) + 15 * Math.cos(z / 90);
-const cam = () => { const c = new StrategicCamera(hills); c.w = 1440; c.h = 860; return c; };
+const cam = () => { const c = new StrategicCamera(hills, SIZES.normal); c.w = 1440; c.h = 860; return c; };
 const settle = (c: StrategicCamera, each?: () => void) => { for (let i = 0; i < 90; i++) { c.update(1 / 60); each?.(); } };
 
 test("the ground under the cursor stays under the cursor in every frame of a zoom", () => {
@@ -27,7 +28,7 @@ test("zoom reaches both ends and never passes them", () => {
   expect(c.dist).toBeCloseTo(MIN_DIST, 0);
   for (let i = 0; i < 60; i++) c.zoom(1.25, 700, 400);
   settle(c);
-  expect(c.dist).toBeCloseTo(MAX_DIST, 0);
+  expect(c.dist).toBeCloseTo(SIZES.normal.farthest, 0);
   expect(c.strategic).toBe(1);
   const nw = c.project(0, 0, 0), se = c.project(2048, 0, 2048);
   expect(nw.x).toBeGreaterThan(0); expect(nw.y).toBeGreaterThan(0);
@@ -78,4 +79,15 @@ test("a real mouse wheel zooms", () => {
   expect(isMouseWheel(ev({ deltaY: 100, wheelDeltaY: -120 }))).toBe(true); // Chrome on Windows
   expect(isMouseWheel(ev({ deltaY: 3, deltaMode: 1 }))).toBe(true); // Firefox
   expect(readWheel(ev({ deltaY: 100, wheelDeltaY: -120 }), prefs).kind).toBe("zoom");
+});
+
+test.each(Object.keys(SIZES) as SizeName[])("on a %s map one sees all of it from farthest away, gets to each corner of it, and comes back from there", (name) => {
+  const { world, farthest, overview } = SIZES[name], asked: number[] = [], c = new StrategicCamera((x, z) => { asked.push(x, z); return 0; }, SIZES[name]); c.w = 1440; c.h = 860; expect([c.x, c.z, c.dist, c.goal]).toEqual([world / 2, world / 2, farthest, farthest]);
+  for (const go of [() => c.jump(9, 9, 1e6), () => c.flyTo(9, 9, 1e6), () => c.zoom(1e6, 700, 400)]) { c.jump(300, 300, 300); go(); expect(c.goal).toBe(farthest); }
+  c.jump(300, 300, 300); c.toggleOverview(700, 400); settle(c); settle(c);
+  expect(Math.hypot(c.x - world / 2, c.z - world / 2)).toBeLessThan(1.5); expect(c.dist).toBeCloseTo(farthest, 0);
+  for (const [k, far] of [[0.99, false], [1.01, true]] as const) { c.jump(world / 2, world / 2, overview * k); expect(c.overview).toBe(far); }
+  c.jump(0, 0, 300); const { x, z } = c; expect([x < 250, z < 150]).toEqual([true, true]);
+  c.jump(1e6, 1e6, 300); expect(world - c.x).toBeCloseTo(x, 6); expect(world - c.z).toBeCloseTo(z, 6);
+  for (const [px, py, side] of [[1439, 5, "x"], [700, 859, "z"]] as const) { asked.length = 0; expect([c.pick(px, py)[side] > world, Math.max(...asked)]).toEqual([true, world]); } // past the edge the land goes on as high as it ends
 });

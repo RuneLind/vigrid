@@ -6,7 +6,7 @@
  * `tick` is a tenth of a second of the match. What is ordered at a tick is ordered after that step and before the next.
  * An answer has the tick when it came: a tick per 100 ms after its report, but for pauses and other speeds in the browser.
  */
-import type { DefId, UnitDef } from "../sim/defs.ts";
+import { SIZES, USUAL, isSize, type DefId, type Size, type SizeName, type UnitDef } from "../sim/defs.ts";
 import type { Command, From, Player } from "../sim/sim.ts";
 import type { Outcome } from "../llm/commander.ts";
 import type { TurnInfo } from "../llm/schema.ts";
@@ -33,7 +33,7 @@ export interface Economy {
   stats: Player["stats"];
 }
 type Entry =
-  | { e: "match"; format: number; /** when it began */ started: string; types: Record<DefId, TypeInfo> } & MatchInfo
+  | { e: "match"; format: number; /** when it began */ started: string; /** of the map. None: the usual one, as in logs from before there was a choice. One this game does not have is refused by `sizeOf` */ size?: string; types: Record<DefId, TypeInfo> } & MatchInfo
   // orders, from anyone. `refused`: why. `took`: who has the order, when that is not all of them. `from`: the turn of a model, and the place of the order in its answer
   | { e: "command"; side: number; cmd: Command; refused?: string; took?: number[]; from?: From }
   // a model
@@ -85,7 +85,7 @@ const ORDERS: Record<string, Is> = { order: has({ units: all(num), order }), sto
 const of = (all: Record<string, Is>, kind: string): Is | undefined => (Object.hasOwn(all, kind) ? all[kind] : undefined);
 /** What each kind of line must have. Only what the page of recorded matches needs, as the first recordings knew less of a type, and later ones can have more kinds. */
 const NEEDS: Record<string, Is> = {
-  match: has({ started: text, version: text, seed: id, types: each(has({ name: maybe(text), metal: maybe(num) })), players: all(has({ name: text, who: oneOf("person", "script", "model"), level: maybe(text), model: maybe(text), effort: maybe(text), gap: known, style: maybe(text) }), 2) }),
+  match: has({ started: text, version: text, seed: id, size: maybe(text), types: each(has({ name: maybe(text), metal: maybe(num) })), players: all(has({ name: text, who: oneOf("person", "script", "model"), level: maybe(text), model: maybe(text), effort: maybe(text), gap: known, style: maybe(text) }), 2) }),
   command: has({ side, cmd: (v) => has({ c: text })(v) && !!of(ORDERS, (v as { c: string }).c)?.(v), refused: maybe(text), took: maybe(all(num)), from: maybe(has({ turn: num, order: num })) }),
   brief: has({ side, text }), said: has({ to: side, text }), conversation: has({ ...turn, why: text }), report: has({ ...turn, text }), unused: has({ ...turn, why: text }), answer: has({ ...turn, ...took, text }), failed: has({ side, turn: maybe(num), why: text, ...took }),
   orders: has({ ...turn, orders: all((v) => has({ got: oneOf("taken", "part", "refused", "too many", "unreadable"), why: maybe(text) })(v) && ((v as Fate).got === "unreadable" || each(plain)((v as Fate).order))) }),
@@ -96,6 +96,18 @@ const NEEDS: Record<string, Is> = {
 const line = has({ tick: num, e: text });
 /** Is it a line with all that its kind must have? */
 export const sound = (v: unknown): v is Line => line(v) && (of(NEEDS, (v as Line).e)?.(v) ?? true);
+
+/** The size of the map a match was played on. Throws when this game does not have it: on another land every place would be wrong. */
+export function sizeOf({ size = USUAL }: { size?: string }): Size {
+  if (!isSize(size)) throw new Error(notOurs(size));
+  return SIZES[size];
+}
+/** Why a match on such a map cannot be read. */
+export const notOurs = (size: string): string => `the map has the size “${size.slice(0, 30)}”, which this version of the game does not have`;
+/** "map 7", or "map 7 (large)": the same number is another land in another size. */
+export const mapCalled = (seed: number | null | undefined, size: string = USUAL): string => `map ${seed ?? "not known"}${size === USUAL ? "" : ` (${isSize(size) ? SIZES[size].called.toLowerCase() : size.slice(0, 30)})`}`;
+/** The same in the name of a folder or a file: "map7", or "map7-large". */
+export const mapTag = (seed: number, size: SizeName): string => `map${Math.trunc(seed)}${size === USUAL ? "" : `-${size}`}`;
 
 /** Ticks from one `economy` to the next. */
 const EVERY = 10;

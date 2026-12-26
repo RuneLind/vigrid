@@ -1,10 +1,10 @@
-import { DEF_IDS, DEFS, WORLD, isEngineer, type DefId } from "../sim/defs.ts";
+import { DEF_IDS, DEFS, isEngineer, type DefId } from "../sim/defs.ts";
 import { heightAt, type GameMap } from "../sim/map.ts";
 import { shortOf } from "../sim/short.ts";
 import type { Sim, Unit } from "../sim/sim.ts";
 import { builderMenu, factories, factoryMenu, foreman, makers, type Choice, type Controls, type Mode } from "../input/controls.ts";
 import type { LlmDriver } from "../llm/driver.ts";
-import { LETTERS, SECTOR } from "../llm/places.ts";
+import { LETTERS, sectorSide } from "../llm/places.ts";
 import { iconUrl } from "../render/icons.ts";
 import { ORDER_COLOR, TEAM, type Scene3D } from "../render/scene.ts";
 import { badges, type Stop } from "../render/routes.ts";
@@ -29,7 +29,7 @@ const marked = (e: HTMLElement) => {
 
 /** Flat picture of the terrain for the minimap and the start screen. */
 export function drawMap(c: CanvasRenderingContext2D, map: GameMap, size: number): void {
-  const img = c.createImageData(size, size), k = WORLD / size;
+  const img = c.createImageData(size, size), k = map.size.world / size;
   for (let y = 0, i = 0; y < size; y++) for (let x = 0; x < size; x++, i += 4) {
     const wx = x * k, wz = y * k, h = heightAt(map, wx, wz), s = (heightAt(map, wx - k, wz - k) - heightAt(map, wx + k, wz + k)) * 2.6;
     const t = Math.min(1, Math.max(0, h / 85)), wet = h < 0;
@@ -80,7 +80,8 @@ function orderIcon(s: Stop, color: string): CanvasImageSource {
 export class Hud {
   private mini = $<HTMLCanvasElement>("mini").getContext("2d")!;
   private miniBg = document.createElement("canvas");
-  private fogCtx = Object.assign(document.createElement("canvas"), { width: 128, height: 128 }).getContext("2d")!;
+  /** one dot for each cell */
+  private fogCtx: CanvasRenderingContext2D;
   private over = $<HTMLCanvasElement>("over");
   private o2 = this.over.getContext("2d")!;
   private sig = "";
@@ -101,6 +102,8 @@ export class Hud {
   private told = -2;
 
   constructor(private sim: Sim, private scene: Scene3D, private ctl: Controls, drivers: LlmDriver[], private names: string[], history: History) {
+    const { world, cols } = sim.map.size;
+    this.fogCtx = Object.assign(document.createElement("canvas"), { width: cols, height: cols }).getContext("2d")!;
     this.miniBg.width = this.miniBg.height = 400;
     drawMap(this.miniBg.getContext("2d")!, sim.map, 400);
     this.looks = [-1, ...sim.players.keys()].map((v) => {
@@ -117,7 +120,7 @@ export class Hud {
     $("toasts").replaceChildren();
     for (const d of drivers) this.addCard(d, names[d.side]!);
     const m = $("mini");
-    const jump = (e: PointerEvent) => { const r = m.getBoundingClientRect(); scene.cam.flyTo(((e.clientX - r.left) / r.width) * WORLD, ((e.clientY - r.top) / r.height) * WORLD, scene.cam.goal > 1500 ? 700 : undefined); };
+    const jump = (e: PointerEvent) => { const r = m.getBoundingClientRect(); scene.cam.flyTo(((e.clientX - r.left) / r.width) * world, ((e.clientY - r.top) / r.height) * world, scene.cam.overview ? 700 : undefined); };
     m.onpointerdown = (e) => { m.setPointerCapture(e.pointerId); jump(e); };
     m.onpointermove = (e) => { if (e.buttons & 1 && !document.querySelector("dialog[open]")) jump(e); }; // the pointer that went down on it is still its own when a dialog opens
   }
@@ -191,11 +194,11 @@ export class Hud {
   }
 
   private drawMini(): void {
-    const c = this.mini, s = 400 / WORLD, v = this.ctl.overlay.viewer, p = v >= 0 ? this.sim.players[v]! : null, eyes = lookers(this.sim, v);
+    const { world, cols } = this.sim.map.size, c = this.mini, s = 400 / world, v = this.ctl.overlay.viewer, p = v >= 0 ? this.sim.players[v]! : null, eyes = lookers(this.sim, v);
     c.drawImage(this.miniBg, 0, 0);
     if (eyes.length) {
-      const img = this.fogCtx.createImageData(128, 128);
-      for (let i = 0; i < 128 * 128; i++) img.data[i * 4 + 3] = eyes.some((e) => e.visible[i]) ? 0 : eyes.some((e) => e.explored[i]) ? 105 : 160;
+      const img = this.fogCtx.createImageData(cols, cols);
+      for (let i = 0; i < cols * cols; i++) img.data[i * 4 + 3] = eyes.some((e) => e.visible[i]) ? 0 : eyes.some((e) => e.explored[i]) ? 105 : 160;
       this.fogCtx.putImageData(img, 0, 0);
       c.drawImage(this.fogCtx.canvas, 0, 0, 400, 400);
     }
@@ -220,8 +223,9 @@ export class Hud {
     c.fillStyle = `rgba(200,214,221,${(k - 0.3) * 1.1})`; c.strokeStyle = `rgba(10,15,18,${(k - 0.3) * 1.2})`; c.lineWidth = 3;
     const cam = this.scene.cam, v = cam.bounds(0), text = (s: string, x: number, y: number) => { c.strokeText(s, x, y); c.fillText(s, x, y); };
     const top = Math.max(76, cam.project(cam.x, 0, 0).y - 12), left = Math.max(14, cam.project(0, 0, cam.z).x - 14);
+    const side = sectorSide(this.sim.map.size);
     for (let i = 0; i < 16; i++) {
-      const w = (i + 0.5) * SECTOR;
+      const w = (i + 0.5) * side;
       if (w > v.x0 && w < v.x1) text(LETTERS[i]!, cam.project(w, 0, cam.z).x, top);
       const y = cam.project(cam.x, 0, w).y;
       if (w > v.z0 && w < v.z1 && y > top + 12) text(String(i + 1), left, y);

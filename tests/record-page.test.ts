@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readLog } from "../src/record/log.ts";
 import { lifeOf, tell } from "../src/record/story.ts";
-import { DEFS } from "../src/sim/defs.ts";
+import { DEFS, SIZES } from "../src/sim/defs.ts";
 import type { MatchView } from "../src/ui/match.ts";
 import { El } from "./page.ts";
 
@@ -12,8 +12,10 @@ afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Rec
 const model = (name: string) => ({ name, who: "model", model: name, incomeMul: 1 }), PERSON = { name: "You", who: "person", incomeMul: 1 };
 const none = { built: 0, lost: 0, killed: 0, metalMade: 0, metalKilled: 0 }, end = (tick: number, stats = [none, none]) => ({ tick, e: "end", ms: 1, how: "over", winner: 0, stats });
 /** The page of a match, with lines of its log, which are put in the order of time. */
-async function open(players: object[], ...lines: { tick: number }[]): Promise<MatchView> {
-  const { MatchView } = await import("../src/ui/match.ts"), first = { tick: 0, e: "match", format: 1, started: "2026-12-25T10:00:00.000Z", version: "v", seed: 3, wait: false, players, types: DEFS };
+const open = (players: object[], ...lines: { tick: number }[]) => openOn(undefined, players, ...lines);
+/** The same, for a match on a map of this size. */
+async function openOn(size: string | undefined, players: object[], ...lines: { tick: number }[]): Promise<MatchView> {
+  const { MatchView } = await import("../src/ui/match.ts"), first = { tick: 0, e: "match", format: 1, started: "2026-12-25T10:00:00.000Z", version: "v", seed: 3, ...(size && { size }), wait: false, players, types: DEFS };
   return new MatchView(tell(readLog([first, ...lines.sort((a, b) => a.tick - b.tick)].map((l) => JSON.stringify(l)).join("\n") + "\n")));
 }
 type Tab = "Turns" | "Orders" | "Units" | "Economy";
@@ -339,4 +341,12 @@ describe("a turn whose answer was not used", () => {
     expect((await see(failed, end(80))).says).toEqual(["Nothing was ordered."]); expect((await see({ tick: 70, e: "failed", side: 0, why: "no conversation" }, end(80))).says).toEqual(["Nothing was ordered."]); expect((await see()).says).toEqual(["Nothing was ordered."]);
     const cut = await see(said(FOCUS)); expect([cut.says, cut.rows]).toEqual([["They had not been carried out yet, as far as the recording goes."], []]);
   });
+});
+
+test("a loss and the story of a unit name the sector where it was, on a map of each size", async () => {
+  for (const { name, world } of Object.values(SIZES)) {
+    const at = { x: world / 2 + 10, z: world - 10 }, v = await openOn(name, [PERSON, PERSON], Object.assign(start(5, "tank", 1), at), Object.assign(lost(150, 5, "tank", 1, foe), at), end(200)); v["units"].open(5);
+    expect([name, v["units"]["story"].children[1]!.textContent]).toEqual([name, "Lost to Huskarl #3 of Fjord at 0:15 in I16"]);
+    expect([name, ...lifeOf(v.s, 5).map((e) => e.text)]).toEqual([name, "Was there from the start in I16", "Lost to Huskarl #3 of Fjord in I16"]);
+  }
 });

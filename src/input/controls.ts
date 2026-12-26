@@ -1,5 +1,4 @@
 import { CELL, DEFS, STRUCTURES, offers, starts, type DefId, type UnitDef } from "../sim/defs.ts";
-import { Nav } from "../sim/nav.ts";
 import type { Order, Sim, Unit } from "../sim/sim.ts";
 import type { Overlay, Scene3D } from "../render/scene.ts";
 import { ALL, BOTH } from "../render/sight.ts";
@@ -299,7 +298,7 @@ export class Controls {
   private wreckAt(x: number, z: number): number {
     let best = 0, bd = Math.max(16, 12 * this.scene.cam.unitsPerPixel);
     const { explored, ghosts } = this.sim.players[this.me]!, stands = (w: { id: number; x: number; z: number }) => { for (const g of ghosts.values()) if (g.x === w.x && g.z === w.z && g.id < w.id) return true; return false; }; // as far as the player knows; an older wreck was there before the building
-    for (const w of this.sim.wrecks.values()) { if (!explored[Nav.cell(w.x, w.z)] || stands(w)) continue; const d = Math.hypot(w.x - x, w.z - z) - w.def.radius * 0.5; if (d < bd) { bd = d; best = w.id; } }
+    for (const w of this.sim.wrecks.values()) { if (!explored[this.sim.nav.cell(w.x, w.z)] || stands(w)) continue; const d = Math.hypot(w.x - x, w.z - z) - w.def.radius * 0.5; if (d < bd) { bd = d; best = w.id; } }
     return best;
   }
 

@@ -29,7 +29,7 @@ const hands = () => ({ o: new Object3D(), m2: new Matrix4(), m3: new Matrix4(), 
 const draw = (scene: Scene3D, viewer: number, plans = false, selected: number[] = []) => scene.render(1, 0.1, { viewer, selected: new Set(selected), hover: -1, place: null, line: null, showOrders: false, plans, next: [] });
 
 test("a wreck that the player does not see now does not glow in the picture either, also when the view changes between two ticks", () => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), tank = sim.spawn("tank", 1, 1024, 1024, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), tank = sim.spawn("tank", 1, 1024, 1024, 1), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles();
   (sim as unknown as { hurt(v: Unit, dmg: number, by: number): void }).hurt(tank, 1e6, 0); sim.step();
   sim.players[0]!.explored.fill(1); sim.players[0]!.visible.fill(0);
   cam.w = 1440; cam.h = 860; cam.jump(tank.x, tank.z, 200);
@@ -42,7 +42,7 @@ test("a wreck that the player does not see now does not glow in the picture eith
 });
 
 test("with the fog over both sides a wreck shows where either has been, and glows where either looks. The fog alone does not wipe the ground", () => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), tank = sim.spawn("tank", 1, 1024, 1024, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), fogs: number[][] = [], [a, b] = sim.players as [Sim["players"][number], Sim["players"][number]];
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), tank = sim.spawn("tank", 1, 1024, 1024, 1), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), fogs: number[][] = [], [a, b] = sim.players as [Sim["players"][number], Sim["players"][number]];
   (sim as unknown as { hurt(v: Unit, dmg: number, by: number): void }).hurt(tank, 1e6, 0); sim.step();
   cam.w = 1440; cam.h = 860; cam.jump(tank.x, tank.z, 200);
   let glow: number | null = null, wiped = 0;
@@ -57,7 +57,7 @@ test("with the fog over both sides a wreck shows where either has been, and glow
 });
 
 test("a builder's beams come out of its tool once it has turned to its work, and never go through its own body", () => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), u = sim.commander(0)!, cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), beams: number[][] = [];
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), u = sim.commander(0)!, cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), beams: number[][] = [];
   const site = sim.findPlacement("silo", u.x - 50, u.z)!, way = Math.atan2(site.x - u.x, site.z - u.z), off = () => Math.abs(angleDiff(u.turret, way));
   u.heading = u.pheading = u.turret = u.pturret = way + Math.PI;
   sim.issue(0, { c: "order", units: [u.id], order: { t: "build", def: "silo", ...site } });
@@ -81,7 +81,7 @@ test("a builder's beams come out of its tool once it has turned to its work, and
 });
 
 test.each([["land_factory", "land_factory_2", "tank"], ["air_factory", "air_factory_2", "bomber"]] as const)("what the upgrade of a %s adds rises on the factory itself, and a unit on its floor", (one, two, made) => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement(one, b.x + 90, b.z)!, f = sim.spawn(one, 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement(one, b.x + 90, b.z)!, f = sim.spawn(one, 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles();
   cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
   const seen: [string, number[], number][] = [], part = (id: string, name: string) => (name === "turret" && id !== "tank" ? null : { put: (m: Matrix4, _c: Color, p: number) => { if (id !== "commander") seen.push([`${id} ${name}`, new Vector3().setFromMatrixPosition(m).toArray(), p]); } });
   const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part }), look = () => { seen.length = 0; draw(scene, -1); return seen.map(([what, , p]) => [what, p]); };
@@ -102,7 +102,7 @@ test.each([["land_factory", "land_factory_2", "tank"], ["air_factory", "air_fact
 });
 
 test("an aircraft on the deck of an air factory is clear of the hangar, the houses and the cranes", () => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("air_factory", b.x + 90, b.z)!, f = sim.spawn("air_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), put: [DefId, Matrix4][] = [];
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("air_factory", b.x + 90, b.z)!, f = sim.spawn("air_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), put: [DefId, Matrix4][] = [];
   cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
   const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part: (id: DefId, name: string) => (name === "turret" ? null : { put: (m: Matrix4) => { if (id !== "commander") put.push([id, m.clone()]); } }) }), hit: string[] = [], tried: string[] = [];
   for (const level of ["air_factory", "air_factory_2"] as const) {
@@ -124,7 +124,7 @@ test("an aircraft on the deck of an air factory is clear of the hangar, the hous
 });
 
 test("an aircraft stands on the deck of its air factory while it is made", () => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("air_factory", b.x + 90, b.z)!, f = sim.spawn("air_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), put: [DefId, Matrix4][] = [];
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("air_factory", b.x + 90, b.z)!, f = sim.spawn("air_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), put: [DefId, Matrix4][] = [];
   cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
   const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part: (id: DefId, name: string) => (name === "turret" ? null : { put: (m: Matrix4) => { if (id !== "commander") put.push([id, m.clone()]); } }) }), over: [string, string][] = [];
   for (const level of ["air_factory", "air_factory_2"] as const) {
@@ -145,7 +145,7 @@ test("an aircraft stands on the deck of its air factory while it is made", () =>
 });
 
 test("an extractor goes on pumping while its upgrade rises around it, and what is added stands clear of the drill", () => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = [...sim.map.spots].sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))[0]!, f = sim.spawn("mex", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = [...sim.map.spots].sort((p, q) => Math.hypot(p.x - b.x, p.z - b.z) - Math.hypot(q.x - b.x, q.z - b.z))[0]!, f = sim.spawn("mex", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles();
   cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
   const seen: [string, number, number][] = [], part = (id: string, name: string) => (name === "turret" ? null : { put: (_m: Matrix4, _c: Color, p: number, _f: number, state: number) => { if (id !== "commander") seen.push([`${id} ${name}`, p, state]); } });
   const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part, clocks: new WeakMap(), now: 0, passed: 0 }), tick = () => { f.making = null; sim.step(); }, look = () => { seen.length = 0; draw(scene, -1); return seen.map(([what, p]) => [what, p]); }, worked = () => -seen[0]![2];
@@ -165,7 +165,7 @@ test("an extractor goes on pumping while its upgrade rises around it, and what i
 });
 
 test.each([["mex", "mex_2"], ["land_factory", "land_factory_2"], ["air_factory", "air_factory_2"]] as const)("under a building the wreck of an upgraded %s lies as low as that of an ordinary one, but not for a player who does not know of the building", (one, two) => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = one === "mex" ? sim.map.spots[0]! : sim.findPlacement(one, b.x + 90, b.z)!, cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), drawn: string[] = [];
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = one === "mex" ? sim.map.spots[0]! : sim.findPlacement(one, b.x + 90, b.z)!, cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), drawn: string[] = [];
   const put = (id: DefId, owner: number, done = 1) => { const u = sim.spawn(id, owner, at.x, at.z, done); sim.nav.setOccupied((u.cells = sim["footprint"](id, at.x, at.z)!), u.id); return u; };
   sim["kill"](put(two, 0), 1); sim.step(); sim.players[0]!.explored.fill(1);
   cam.w = 1440; cam.h = 860; cam.jump(at.x, at.z, 200);
@@ -183,7 +183,7 @@ test.each([["mex", "mex_2"], ["land_factory", "land_factory_2"], ["air_factory",
 });
 
 test("the cranes of a land factory go clear of every unit that is made under them", () => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("land_factory", b.x + 90, b.z)!, f = sim.spawn("land_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles();
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("land_factory", b.x + 90, b.z)!, f = sim.spawn("land_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles();
   cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
   const put: [DefId, "body" | "turret", Matrix4][] = [], scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part: (id: DefId, name: "body") => (name === "turret" as string && !model(id).turret ? null : { put: (m: Matrix4) => { if (id !== "commander") put.push([id, name, m.clone()]); } }) });
   const hit = new Set<string>(), thin = new Set<string>();
@@ -210,7 +210,7 @@ test("the cranes of a land factory go clear of every unit that is made under the
 });
 
 test("the beams of a factory play over what an upgrade adds, where it is being built, and over a unit on the floor", () => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("land_factory", b.x + 90, b.z)!, f = sim.spawn("land_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), beams: number[][] = [];
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), b = sim.commander(0)!, at = sim.findPlacement("land_factory", b.x + 90, b.z)!, f = sim.spawn("land_factory", 0, at.x, at.z, 1), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), beams: number[][] = [];
   cam.w = 1440; cam.h = 860; cam.jump(f.x, f.z, 200);
   const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), beams: { begin: () => { beams.length = 0; }, end: () => {}, flash: () => {}, put: (...a: number[]) => beams.push(a) } });
   const g = model("land_factory_2").extra!, all = pieces(g), low = Math.min(...all.map((p) => p.box.min.y)), top = Math.max(...all.map((p) => p.box.max.y)), sides = new Set<string>();
@@ -229,24 +229,24 @@ test("the beams of a factory play over what an upgrade adds, where it is being b
 });
 
 test("what an enemy builds out of sight leaves the metal and the trees there as they are, until the player has seen it", () => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), land = new Terrain(sim.map), me = sim.players[0]!, inner = sim as unknown as { hurt(v: Unit, dmg: number, by: number): void; footprint(def: string, x: number, z: number): number[] };
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), land = new Terrain(sim.map), me = sim.players[0]!, inner = sim as unknown as { hurt(v: Unit, dmg: number, by: number): void; footprint(def: string, x: number, z: number): number[] };
   const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands(), terrain: { setFog: () => {}, wear: () => {}, paint: () => {}, forget: land.forget.bind(land), update: land.update.bind(land) } });
   cam.w = 1440; cam.h = 860;
   const around = (p: { x: number; z: number }, viewer = 0) => { cam.jump(p.x, p.z, 200); draw(scene, viewer); return things(land).filter((o) => Math.hypot(o.x - p.x, o.z - p.z) < 60).map((o) => `${o.kind} ${o.x} ${o.z}`); };
-  const wait = () => { for (let i = 0; i < 12; i++) sim.step(); }, hidden = (p: { x: number; z: number }) => !me.explored[Nav.cell(p.x, p.z)];
+  const wait = () => { for (let i = 0; i < 12; i++) sim.step(); }, hidden = (p: { x: number; z: number }) => !me.explored[sim.nav.cell(p.x, p.z)];
   const build = (id: "mex" | "solar", p: { x: number; z: number }) => { const u = sim.spawn(id, 1, p.x, p.z, 1); sim.nav.setOccupied((u.cells = inner.footprint(id, p.x, p.z)), u.id); return u; };
   land.update(0, new Nav(sim.nav.terrain), 200, { x0: 0, x1: 2048, z0: 0, z1: 2048 });
   const ore = sim.map.spots.find((s) => hidden(s) && things(land).some((o) => o.kind === "ore" && Math.hypot(o.x - s.x, o.z - s.z) < 1))!, tree = things(land).find((o) => o.kind === "spruce" && hidden(o) && Math.hypot(o.x - ore.x, o.z - ore.z) > 400 && sim.canPlace("solar", o.x, o.z))!, spots = [ore, sim.snap("solar", tree.x, tree.z)];
   wait(); const free = spots.map((p) => around(p));
   expect([free[0]!.filter((s) => s.startsWith("ore")).length, free[1]!.includes(`spruce ${tree.x} ${tree.z}`)]).toEqual([1, true]);
-  const mex = build("mex", ore), solar = build("solar", spots[1]!), covered = (s: string) => [...mex.cells!, ...solar.cells!].includes(Nav.cell(+s.split(" ")[1]!, +s.split(" ")[2]!));
+  const mex = build("mex", ore), solar = build("solar", spots[1]!), covered = (s: string) => [...mex.cells!, ...solar.cells!].includes(sim.nav.cell(+s.split(" ")[1]!, +s.split(" ")[2]!));
   wait(); expect(spots.map(hidden)).toEqual([true, true]); expect(spots.map((p) => around(p))).toEqual(free);
-  const scouts = spots.map((p) => { const q = Nav.center(sim.nav.nearestFree(p.x + 50, p.z)); return sim.spawn("scout", 0, q.x, q.z, 1); });
+  const scouts = spots.map((p) => { const q = sim.nav.center(sim.nav.nearestFree(p.x + 50, p.z)); return sim.spawn("scout", 0, q.x, q.z, 1); });
   wait(); expect([me.ghosts.has(mex.id), me.ghosts.has(solar.id)]).toEqual([true, true]);
   const seen = free.map((l) => l.filter((s) => !covered(s))); expect([seen[0]!.some((s) => s.startsWith("ore")), spots.map((p) => around(p))]).toEqual([false, seen]);
   // the mine is lost while nobody looks: the player only learns that by looking again
   for (const u of scouts) inner.hurt(u, 1e6, 1); wait(); inner.hurt(mex, 1e6, 0); inner.hurt(solar, 1e6, 0); wait(); expect(spots.map((p) => around(p))).toEqual(seen);
-  for (const p of spots) { const q = Nav.center(sim.nav.nearestFree(p.x + 50, p.z)); sim.spawn("scout", 0, q.x, q.z, 1); }
+  for (const p of spots) { const q = sim.nav.center(sim.nav.nearestFree(p.x + 50, p.z)); sim.spawn("scout", 0, q.x, q.z, 1); }
   wait(); expect(spots.map((p) => around(p))).toEqual(free.map((l) => l.filter((s) => s.startsWith("ore") || !covered(s))));
   const last = sim.map.spots.find(hidden)!; build("mex", last); wait(); // after the match the fog is lifted, and all of it shows
   expect([0, -1].map((viewer) => around(last, viewer).some((s) => s.startsWith("ore")))).toEqual([true, false]);
@@ -258,7 +258,7 @@ test("what an enemy builds out of sight leaves the metal and the trees there as 
 });
 
 test("an explosion and a beam that one side saw are gone from the picture when another side looks", () => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), foe = sim.commander(1)!, cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), beams = new Beams();
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), foe = sim.commander(1)!, cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), beams = new Beams();
   const scene = staged({ sim, cam, fx, beams, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands() }), at = (name: string) => fx.mesh.geometry.getAttribute(name) as InstancedBufferAttribute, inner = scene as unknown as { time: number; shake: number }, time = () => inner.time;
   const live = () => { let n = 0; for (let i = 0; i < at("aPos").count; i++) if (at("aPos").getW(i) + at("aVel").getW(i) > time()) n++; return n; }, strips = () => (beams.mesh.geometry as InstancedBufferGeometry).instanceCount;
   const blast = () => { fx.boom(foe.x, foe.y, foe.z, 2, foe.y); beams.flash([0, 0, 0, 9, 9, 9], 1, new Color(), time(), 9); };
@@ -273,7 +273,7 @@ test("an explosion and a beam that one side saw are gone from the picture when a
 });
 
 test("a side that somebody else plays shows all it has on order, or that of the selected units, and one's own only what is selected", () => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), sites: string[] = [], [mine, foe] = [0, 1].map((p) => sim.commander(p)!) as [Unit, Unit], e = sim.spawn("engineer", 1, foe.x + 40, foe.z + 40, 1);
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), sites: string[] = [], [mine, foe] = [0, 1].map((p) => sim.commander(p)!) as [Unit, Unit], e = sim.spawn("engineer", 1, foe.x + 40, foe.z + 40, 1);
   const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands(), sketch: (id: string) => { sites.push(id); } });
   cam.w = 1440; cam.h = 860; cam.jump(foe.x, foe.z, 400);
   const order = (u: Unit, def: "solar" | "radar" | "silo", queue = false) => { const at = sim.findPlacement(def, u.x + (queue ? 130 : -130), u.z)!; expect(sim.issue(u.owner, { c: "order", units: [u.id], order: { t: "build", def, ...at }, queue })).toBeNull(); };
@@ -286,10 +286,10 @@ test("a side that somebody else plays shows all it has on order, or that of the 
 });
 
 test("the metal under an extractor nobody has found looks as free from above as any other", () => {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z)), fx = new Particles(), at: string[] = [];
+  const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), at: string[] = [];
   const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands(), icons: { begin: () => { at.length = 0; }, end: () => {}, put: (...a: number[]) => { if (a[4] === ICON_SPOT) at.push(`${a[0]} ${a[2]}`); } } });
   cam.w = 1440; cam.h = 860; cam.jump(1024, 1024, 2400);
-  const spots = sim.map.spots.filter((p) => !sim.players[0]!.explored[Nav.cell(p.x, p.z)]), hold = (owner: number, p: (typeof spots)[number]) => { const m = sim.spawn("mex", owner, p.x, p.z, 1); (sim as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
+  const spots = sim.map.spots.filter((p) => !sim.players[0]!.explored[sim.nav.cell(p.x, p.z)]), hold = (owner: number, p: (typeof spots)[number]) => { const m = sim.spawn("mex", owner, p.x, p.z, 1); (sim as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
   const [found, lost, own] = [hold(1, spots[0]!), hold(1, spots.at(-1)!), hold(0, spots[1]!)];
   sim.players[0]!.ghosts.set(found.id, { id: found.id, def: found.def, owner: 1, x: found.x, z: found.z });
   const free = (viewer: number) => { draw(scene, viewer); return [found, lost, own].map((m) => at.includes(`${m.x} ${m.z}`)); };

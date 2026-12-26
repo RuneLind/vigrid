@@ -2,7 +2,8 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { Controls } from "../src/input/controls.ts";
 import type { LlmDriver } from "../src/llm/driver.ts";
 import type { Scene3D } from "../src/render/scene.ts";
-import { DEFS, WORLD, type DefId } from "../src/sim/defs.ts";
+import { DEFS, SIZES, type DefId } from "../src/sim/defs.ts";
+import type { GameMap } from "../src/sim/map.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 import { ALL, BOTH } from "../src/render/sight.ts";
 import { El } from "./page.ts";
@@ -14,13 +15,13 @@ beforeAll(() => { Object.assign(globalThis, browser); });
 afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Record<string, unknown>)[k]; }); // other test files share this process
 
 /** The panel of a match, and what its buttons ask for. */
-async function panel(s: Sim, sel: Unit[], more: object = {}, drivers: object[] = []) {
+async function panel(s: Sim, sel: Unit[], more: object = {}, drivers: object[] = [], cam: object = { strategic: 0, bounds: () => ({ x0: 0, z0: 0, x1: 100, z1: 100 }) }) {
   const { Hud } = await import("../src/ui/hud.ts"), { History } = await import("../src/ui/graphs.ts"), asked: string[] = [], history = new History(s);
   const ctl = {
     me: 0, side: 0, eyes: 0, views: [0, 1], open: false, graphs: false, setFog: (on: boolean) => asked.push(`fog ${on}`), overlay: { viewer: 0, place: null as object | null, showOrders: false, plans: false }, mode: null as string | null, buildKeys: false, box: null, selection: sel,
     queueUnit: (d: DefId, n: number) => asked.push(`queue ${d} ${n}`), startPlace: (d: DefId) => asked.push(`place ${d}`), setMode: (m: string) => asked.push(`mode ${m}`), stop: () => asked.push("stop"), select: (ids: number[]) => asked.push(`select ${ids.join()}`), look: (v: number) => asked.push(`look ${v}`), ...more,
   };
-  const hud = new Hud(s, { cam: { strategic: 0, bounds: () => ({ x0: 0, z0: 0, x1: 100, z1: 100 }) }, plan: { legs: [], stops: [] } } as unknown as Scene3D, ctl as unknown as Controls, drivers as LlmDriver[], ["You", "Foe"], history);
+  const hud = new Hud(s, { cam, plan: { legs: [], stops: [] } } as unknown as Scene3D, ctl as unknown as Controls, drivers as LlmDriver[], ["You", "Foe"], history);
   const draw = () => hud.update(1, { paused: false, speed: 1, waiting: false });
   draw();
   const all = () => ["info", "cmds", "build"].flatMap((id) => { const out: El[] = [], dig = (e: El) => { for (const k of e.children) { if (k.tag === "button") out.push(k); dig(k); } }; dig($(id)); return out; });
@@ -377,10 +378,10 @@ test("a drag on the minimap takes the view along, but not under an open dialog",
   Object.assign(h.hud["scene"].cam, { flyTo: (x: number) => went.push(x) });
   const mini = Object.assign($("mini"), { setPointerCapture() {} }) as unknown as { onpointerdown(e: object): void; onpointermove(e: object): void }, at = { clientX: 237, clientY: 28 }; // the middle of it
   const pull = (buttons: number) => { mini.onpointermove({ ...at, buttons }); return went.splice(0); };
-  mini.onpointerdown(at); expect(went.splice(0)).toEqual([WORLD / 2]); // a click is enough
-  expect([pull(1), pull(0), pull(2)]).toEqual([[WORLD / 2], [], []]);
+  mini.onpointerdown(at); expect(went.splice(0)).toEqual([s.map.size.world / 2]); // a click is enough
+  expect([pull(1), pull(0), pull(2)]).toEqual([[s.map.size.world / 2], [], []]);
   dialog = {}; expect(pull(1)).toEqual([]); // the minimap still hears the pointer that went down on it
-  dialog = null; expect(pull(1)).toEqual([WORLD / 2]);
+  dialog = null; expect(pull(1)).toEqual([s.map.size.world / 2]);
 });
 
 test("the minimap is dark where no side on show sees", async () => {
@@ -481,4 +482,40 @@ test("both lines of a graph share an axis that ends at a round number", async ()
   h.draw();
   expect(text).toEqual(["0", "50"]);
   expect(lines.slice(0, 2)).toEqual([{ color: "#3fa9dc", at: [[151, 29], [268, 8]] }, { color: "#ee6234", at: [[151, 49], [268, 39]] }]);
+});
+
+/** A canvas that remembers what is written on it and put into it. */
+class Pad extends El {
+  words = new Map<string, number>(); puts: { w: number; data: Uint8ClampedArray }[] = []; rects = new Set<string>();
+  setPointerCapture() {}
+  override getContext() {
+    const nothing = () => {}, made = (w: number, h: number) => ({ w, data: new Uint8ClampedArray(w * h * 4) });
+    return new Proxy({}, { get: (_, k) => (k === "createImageData" ? made : k === "putImageData" ? (i: Pad["puts"][0]) => this.puts.push(i) : k === "fillText" ? (t: string, x: number, y: number) => this.words.set(t, /\d/.test(t) ? y : x) : k === "fillRect" ? (...at: number[]) => this.rects.add(at.map((v) => v.toFixed(3)).join()) : k === "canvas" ? this : nothing), set: () => true }) as ReturnType<El["getContext"]>;
+  }
+}
+test("the picture of the land shows all of it, to the last corner", async () => {
+  const { drawMap } = await import("../src/ui/hud.ts");
+  for (const size of Object.values(SIZES)) {
+    const W = size.grid + 1, heights = Float32Array.from({ length: W * W }, (_, i) => (i % W > size.grid * 0.9 && i > W * W * 0.9 ? -5 : 50)), at = (x: number, y: number) => img.data[(y * 100 + x) * 4]!; // a lake in the last corner
+    let img = { data: new Uint8ClampedArray() };
+    drawMap({ createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }), putImageData: (i: typeof img) => { img = i; } } as unknown as CanvasRenderingContext2D, { size, heights } as GameMap, 100);
+    expect([size.name, at(95, 95), at(80, 80) > 100, at(95, 80) > 100, at(80, 95) > 100]).toEqual([size.name, 16, true, true, true]);
+  }
+});
+test("the small map, the letters along the edges and a click on the small map fit the size of the map", async () => {
+  for (const { name, world, cols } of Object.values(SIZES)) {
+    const made: Pad[] = [], pad = (t: string) => { const p = new Pad(t); made.push(p); return p; }, over = pad("canvas"), mini = pad("canvas"), usual = browser.document.createElement; page.set("over", over); page.set("mini", mini);
+    const s = new Sim(7, [{ name: "A" }, { name: "B" }], name), [a] = s.players, flown: unknown[] = [];
+    a!.visible.fill(0); a!.explored.fill(0); a!.visible[cols * cols - 1] = a!.explored[cols] = 1; // the last one of all, and the first one of the second row
+    const cam = { strategic: 1, overview: true, x: 0, z: 0, bounds: () => ({ x0: 0, z0: 0, x1: world, z1: world }), project: (x: number, _: number, z: number) => ({ x: x + 1000, y: z + 1000 }), flyTo: (...to: unknown[]) => flown.push(to) };
+    browser.document.createElement = pad;
+    try { await panel(s, [], {}, [], cam); } finally { browser.document.createElement = usual; page.delete("over"); page.delete("mini"); }
+    const fog = made.find((p) => p.puts.length && p.width === cols), { w, data } = fog?.puts.at(-1) ?? { w: 0, data: [] }, dark = (x: number, z: number) => data[(z * w + x) * 4 + 3];
+    expect([name, w, dark(cols - 1, cols - 1), dark(0, 1), dark(1, 1), dark(cols - 2, cols - 1)]).toEqual([name, cols, 0, 105, 160, 160]);
+    const spots = s.map.spots.map((m) => [(m.x / world) * 400 - 2, (m.z / world) * 400 - 2, 4, 4].map((v) => v.toFixed(3)).join()); expect([name, spots.filter((at) => !mini.rects.has(at))]).toEqual([name, []]);
+    const side = world / 16; expect([name, ...["A", "P", "2", "16"].map((t) => over.words.get(t)! - 1000)]).toEqual([name, side / 2, world - side / 2, side * 1.5, world - side / 2]);
+    const press = () => (mini as unknown as { onpointerdown(e: object): void }).onpointerdown({ pointerId: 1, clientX: 100 + mini.clientWidth, clientY: mini.clientHeight / 2 });
+    press(); cam.overview = false; press();
+    expect([name, flown]).toEqual([name, [[world, world / 2, 700], [world, world / 2, undefined]]]);
+  }
 });

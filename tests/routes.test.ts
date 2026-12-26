@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { SkirmishAI } from "../src/ai/skirmish.ts";
 import { Routes, badges, type Leg, type Plan, type Stop } from "../src/render/routes.ts";
-import { DEFS, OVERCHARGE, WORLD, type DefId } from "../src/sim/defs.ts";
-import { Nav } from "../src/sim/nav.ts";
+import { DEFS, OVERCHARGE, type DefId } from "../src/sim/defs.ts";
 import { Rng } from "../src/sim/rng.ts";
 import { Sim, type Order, type Unit } from "../src/sim/sim.ts";
 
+/** On the normal map: the places in the tests were chosen on its land. */
 const duel = (seed = 7) => new Sim(seed, [{ name: "A" }, { name: "B" }]);
-const free = (s: Sim, x: number, z: number) => Nav.center(s.nav.nearestFree(x, z));
+const free = (s: Sim, x: number, z: number) => s.nav.center(s.nav.nearestFree(x, z));
 const routes = (s: Sim) => { const r = new Routes(s); r.budget = Infinity; return r; };
 const order = (s: Sim, us: Unit[], o: Order, queue = false) => expect(s.issue(0, { c: "order", units: us.map((u) => u.id), order: o, queue })).toBeNull();
 const spots = (l: Leg) => Array.from({ length: l.pts.length / 2 }, (_, i) => ({ x: l.pts[i * 2]!, z: l.pts[i * 2 + 1]! }));
@@ -19,8 +19,8 @@ const along = (l: Leg, f: (x: number, z: number) => void) => spots(l).forEach((p
 const off = (l: Leg, x: number, z: number) => { let best = Infinity; along(l, (a, b) => { best = Math.min(best, Math.hypot(a - x, b - z)); }); return best; };
 /** Two free places on opposite shores of water, on map 7. */
 function shores(s: Sim): [{ x: number; z: number }, { x: number; z: number }] {
-  const { water } = s.map, wet = (x: number, z: number) => water[Nav.cell(x, z)] === 1;
-  for (let z = 200; z < WORLD - 200; z += 16) for (let x = 200; x < WORLD - 500; x += 16) {
+  const { water, size: { world } } = s.map, wet = (x: number, z: number) => water[s.nav.cell(x, z)] === 1;
+  for (let z = 200; z < world - 200; z += 16) for (let x = 200; x < world - 500; x += 16) {
     if (wet(x, z) || !wet(x + 60, z) || !wet(x + 120, z) || !wet(x + 180, z) || s.nav.blockedAt(x - 30, z)) continue;
     for (let e = x + 200; e < x + 460; e += 16) if (!s.nav.blockedAt(e, z)) return [free(s, x - 30, z), free(s, e + 30, z)];
   }
@@ -38,7 +38,7 @@ function spotted(s: Sim, v: Unit): Unit {
 /** Ground no way leads to, and a place on the mainland at most `d` from it. */
 function shoal(d: number): [Sim, { x: number; z: number }, { x: number; z: number }] {
   for (let seed = 1; seed < 60; seed++) {
-    const s = duel(seed), main = s.nav.field(s.nav.nearestFree(1024, 1024)), open = [...s.map.blocked.keys()].filter((i) => !s.map.blocked[i]).map((i) => Nav.center(i)), dry = open.filter((p) => s.nav.reachable(main, p.x, p.z));
+    const s = duel(seed), main = s.nav.field(s.nav.nearestFree(1024, 1024)), open = [...s.map.blocked.keys()].filter((i) => !s.map.blocked[i]).map((i) => s.nav.center(i)), dry = open.filter((p) => s.nav.reachable(main, p.x, p.z));
     if (dry.length < open.length / 2) continue;
     for (const p of open) if (!s.nav.reachable(main, p.x, p.z)) { const q = dry.find((v) => Math.hypot(v.x - p.x, v.z - p.z) < d); if (q) return [s, p, q]; }
   }
@@ -95,14 +95,14 @@ describe("route preview", () => {
     order(s, [t], { t: "move", x: mid.x + f.x * 224, z: mid.z + f.z * 224 });
     const before = r.plan(0, [t], [], true).legs[0]!.pts, at = s.snap("solar", mid.x + f.x * 120, mid.z + f.z * 120);
     const wall = s.spawn("solar", 1, at.x, at.z, 1), cells: number[] = [];
-    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) cells.push(Nav.cell(at.x + dx * 16, at.z + dz * 16));
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) cells.push(s.nav.cell(at.x + dx * 16, at.z + dz * 16));
     s.nav.setOccupied((wall.cells = cells), wall.id);
     expect(s.players[0]!.ghosts.has(wall.id)).toBe(false);
     expect(r.plan(0, [t], [], true).legs[0]!.pts).toEqual(before);
     s.players[0]!.ghosts.set(wall.id, { id: wall.id, def: wall.def, owner: 1, x: at.x, z: at.z });
     const after = r.plan(0, [t], [], true).legs[0]!;
     expect(after.pts).not.toEqual(before);
-    along(after, (x, z) => expect(cells.includes(Nav.cell(x, z))).toBe(false));
+    along(after, (x, z) => expect(cells.includes(s.nav.cell(x, z))).toBe(false));
   });
 
   test("an unseen target is not given away", () => {
@@ -162,9 +162,9 @@ describe("route preview", () => {
     t.orders.push(t.orders.shift()!); // on its way to the second stop: without Shift only that is shown
     expect(r.plan(0, [t], [], false).legs.length).toBe(1);
     // an island: open ground that no way leads to
-    const isle = s.map.blocked.findIndex((v, i) => !v && !s.nav.reachable(s.nav.field(Nav.cell(a.x, a.z)), Nav.center(i).x, Nav.center(i).z));
+    const isle = s.map.blocked.findIndex((v, i) => !v && !s.nav.reachable(s.nav.field(s.nav.cell(a.x, a.z)), s.nav.center(i).x, s.nav.center(i).z));
     if (isle < 0) throw new Error("map 7 has no island");
-    expect(r.plan(0, [t], [{ t: "move", ...Nav.center(isle) }], true).legs.filter((l) => l.t === "move")).toMatchObject([{ ok: false, next: true }]);
+    expect(r.plan(0, [t], [{ t: "move", ...s.nav.center(isle) }], true).legs.filter((l) => l.t === "move")).toMatchObject([{ ok: false, next: true }]);
   });
 
   test("a building on the last of many stops bends that leg too", () => {
@@ -172,7 +172,7 @@ describe("route preview", () => {
     s.map.spots.slice(2, 8).forEach((p, k) => order(s, [t], { t: "move", x: p.x, z: p.z }, k > 0));
     const last = spots(r.plan(0, [t], [], true).legs.at(-1)!), at = last.slice(8, -8).map((p) => s.snap("solar", p.x, p.z)).find((p) => s.canPlace("solar", p.x, p.z))!;
     const wall = s.spawn("solar", 0, at.x, at.z, 1), cells: number[] = [];
-    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) cells.push(Nav.cell(at.x + dx * 16, at.z + dz * 16));
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) cells.push(s.nav.cell(at.x + dx * 16, at.z + dz * 16));
     s.nav.setOccupied((wall.cells = cells), wall.id);
     for (let i = 0; i < 3; i++) {
       const { legs } = r.plan(0, [t], [], true);
@@ -189,7 +189,7 @@ describe("route preview", () => {
     expect(stops).toMatchObject([{ t: "attack", ok: true }]);
     expect(length(legs[0]!)).toBe(0);
     // out of reach there is still no way
-    const p = s.map.spots.find((q) => Math.hypot(q.x - there.x, q.z - there.z) > 500 && s.nav.reachable(s.nav.field(Nav.cell(here.x, here.z)), q.x, q.z))!, far = s.spawn("tank", 0, p.x, p.z, 1);
+    const p = s.map.spots.find((q) => Math.hypot(q.x - there.x, q.z - there.z) > 500 && s.nav.reachable(s.nav.field(s.nav.cell(here.x, here.z)), q.x, q.z))!, far = s.spawn("tank", 0, p.x, p.z, 1);
     order(s, [far], { t: "attack", target: foe.id });
     expect(r.plan(0, [far], [], true).stops).toMatchObject([{ t: "attack", ok: false }]);
     const full = foe.hp, from = { x: t.x, z: t.z };
@@ -199,7 +199,7 @@ describe("route preview", () => {
   });
 
   test.each(["air_factory", "air_factory_2"] as const)("what an %s makes flies straight to its rally point", (level) => {
-    const s = duel(), r = routes(s), [a, b] = shores(s), f = s.spawn(level, 0, a.x, a.z, 1), wet = Nav.center([...s.map.water.keys()].find((i) => s.map.water[i] && Math.hypot(Nav.center(i).x - a.x, Nav.center(i).z - a.z) > 80 && s.map.blocked[i])!);
+    const s = duel(), r = routes(s), [a, b] = shores(s), f = s.spawn(level, 0, a.x, a.z, 1), wet = s.nav.center([...s.map.water.keys()].find((i) => s.map.water[i] && Math.hypot(s.nav.center(i).x - a.x, s.nav.center(i).z - a.z) > 80 && s.map.blocked[i])!);
     for (const to of [b, wet]) {
       s.issue(0, { c: "rally", factory: f.id, ...to });
       const { legs, stops } = r.plan(0, [f], [], true);
@@ -393,8 +393,8 @@ describe("route preview", () => {
     expect(end([tank])).toBeGreaterThan(end([fast]) + 20);
     expect(end([jet])).toBeLessThan(0.1);
     // one can shoot from where it is, the other has no way there
-    const [m, there, here] = shoal(90), mr = routes(m), a = m.spawn("tank", 0, here.x, here.z, 1), v = m.spawn("engineer", 1, there.x, there.z, 1), main = m.nav.field(Nav.cell(here.x, here.z));
-    const back = [...m.map.blocked.keys()].map((i) => Nav.center(i)).find((p) => m.nav.reachable(main, p.x, p.z) && !m.nav.blockedAt(p.x, p.z) && Math.hypot(p.x - there.x, p.z - there.z) > 135 && Math.hypot(p.x - here.x, p.z - here.z) < 65)!, b = m.spawn("tank", 0, back.x, back.z, 1);
+    const [m, there, here] = shoal(90), mr = routes(m), a = m.spawn("tank", 0, here.x, here.z, 1), v = m.spawn("engineer", 1, there.x, there.z, 1), main = m.nav.field(m.nav.cell(here.x, here.z));
+    const back = [...m.map.blocked.keys()].map((i) => m.nav.center(i)).find((p) => m.nav.reachable(main, p.x, p.z) && !m.nav.blockedAt(p.x, p.z) && Math.hypot(p.x - there.x, p.z - there.z) > 135 && Math.hypot(p.x - here.x, p.z - here.z) < 65)!, b = m.spawn("tank", 0, back.x, back.z, 1);
     for (let i = 0; i < 4; i++) m.step();
     Object.assign(a, here); Object.assign(b, back);
     for (const us of [[a, b], [b, a]]) {
@@ -499,7 +499,7 @@ describe("route preview", () => {
   });
 
   test("every place somebody works or shoots from is joined to the target, and it says so if one of them cannot get there", () => {
-    const [s, there, here] = shoal(90), r = routes(s), main = s.nav.field(Nav.cell(here.x, here.z)), open = [...s.map.blocked.keys()].filter((i) => !s.map.blocked[i]).map((i) => Nav.center(i)).filter((p) => s.nav.reachable(main, p.x, p.z));
+    const [s, there, here] = shoal(90), r = routes(s), main = s.nav.field(s.nav.cell(here.x, here.z)), open = [...s.map.blocked.keys()].filter((i) => !s.map.blocked[i]).map((i) => s.nav.center(i)).filter((p) => s.nav.reachable(main, p.x, p.z));
     // four builders: one that is there already, two on their way from either side, and one with no way there
     const site = (() => { for (const p of s.map.spots) { const f = s.findPlacement("solar", p.x + 60, p.z); if (f && Math.hypot(f.x - here.x, f.z - here.z) > 400 && [-1, 1].every((k) => open.some((q) => Math.hypot(q.x - f.x - k * 170, q.z - f.z) < 20))) return f; } throw new Error("no site"); })();
     const at = (dx: number) => { const q = open.reduce((a, q) => (Math.hypot(q.x - site.x - dx, q.z - site.z) < Math.hypot(a.x - site.x - dx, a.z - site.z) ? q : a)); return s.spawn("engineer", 0, q.x, q.z, 1); };
@@ -555,7 +555,7 @@ describe("route preview", () => {
   });
 
   test("what several units share shows if one of them cannot get there, and what is ordered already", () => {
-    const s = duel(), r = routes(s), [a] = shores(s), main = s.nav.field(Nav.cell(a.x, a.z)), isle = Nav.center([...s.map.blocked.keys()].find((i) => !s.map.blocked[i] && !s.nav.reachable(main, Nav.center(i).x, Nav.center(i).z))!);
+    const s = duel(), r = routes(s), [a] = shores(s), main = s.nav.field(s.nav.cell(a.x, a.z)), isle = s.nav.center([...s.map.blocked.keys()].find((i) => !s.map.blocked[i] && !s.nav.reachable(main, s.nav.center(i).x, s.nav.center(i).z))!);
     const put = (id: DefId, dx: number) => { const q = free(s, a.x + dx, a.z); return s.spawn(id, 0, q.x, q.z, 1); }, tank = put("tank", 0), jet = put("fighter", 0), other = put("tank", -24), to = free(s, a.x - 200, a.z);
     order(s, [tank], { t: "move", ...to });
     // the aircraft gets there first in the queue, the tank never does
@@ -712,7 +712,7 @@ describe("route preview", () => {
   });
 
   test("one who cannot get there does not spoil it for the others, and goes on from where it is", () => {
-    const [s, there, here] = shoal(90), r = routes(s), main = s.nav.field(Nav.cell(here.x, here.z)), spot = s.map.spots.find((q) => Math.hypot(q.x - here.x, q.z - here.z) > 400 && s.nav.reachable(main, q.x, q.z))!, q = free(s, spot.x + 40, spot.z), b = s.spawn("engineer", 0, q.x, q.z, 1);
+    const [s, there, here] = shoal(90), r = routes(s), main = s.nav.field(s.nav.cell(here.x, here.z)), spot = s.map.spots.find((q) => Math.hypot(q.x - here.x, q.z - here.z) > 400 && s.nav.reachable(main, q.x, q.z))!, q = free(s, spot.x + 40, spot.z), b = s.spawn("engineer", 0, q.x, q.z, 1);
     for (const p of s.players) Object.assign(p, { metal: 1e6, energy: 1e6 });
     order(s, [b], { t: "build", def: "solar", ...s.findPlacement("solar", b.x + 50, b.z)! });
     for (let i = 0; i < 200 && !b.job; i++) s.step();

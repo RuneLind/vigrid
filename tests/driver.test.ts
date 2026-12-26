@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { GAPS, modelName } from "../src/llm/choices.ts";
 import { LlmDriver } from "../src/llm/driver.ts";
+import { SIZES } from "../src/sim/defs.ts";
 import { Sim } from "../src/sim/sim.ts";
 import { MODELS } from "../server/providers.ts";
 
@@ -82,4 +83,15 @@ describe("the pause between reports", () => {
 test("the menu names every model and offers no pause", () => {
   expect(MODELS.map(modelName)).toEqual(["Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "Fable 5.2", "Opus 5.5", "Opus 5"]);
   expect(GAPS.map(([v]) => Number(v))).toEqual([0, 3, 5, 10, 20]);
+});
+
+test("a model is asked until it has had the turns that a map of its size has, and not once more", async () => {
+  for (const size of Object.values(SIZES)) {
+    const sim = new Sim(7, [{ name: "A" }, { name: "B" }], size.name), d = new LlmDriver(sim, 0, { model: "m", effort: "low", style: "", gap: 0, wait: false }); let asked = 0;
+    globalThis.fetch = (async (url: string) => { if (url.endsWith("/turn")) asked++; return Response.json(url.endsWith("/open") ? { id: "x" } : { reply: { plan: "", orders: [] }, ms: 1, costUsd: null }); }) as unknown as typeof fetch;
+    d.turns = size.turns - 2; expect([size.name, d.status]).toEqual([size.name, "next report in 1 s"]);
+    for (let i = 0; i < 40; i++) { d.tick(); sim.step(); await new Promise((ok) => setImmediate(ok)); }
+    expect([size.name, asked, d.turns, d.status]).toEqual([size.name, 2, size.turns, "turn limit reached"]);
+    d.close();
+  }
 });

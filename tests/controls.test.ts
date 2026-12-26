@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Scene3D } from "../src/render/scene.ts";
 import { ALL, BOTH } from "../src/render/sight.ts";
-import { CELL, DEFS, WORLD, wasOnce, type DefId } from "../src/sim/defs.ts";
-import { Nav } from "../src/sim/nav.ts";
+import { CELL, DEFS, SIZES, wasOnce, type DefId, type SizeName } from "../src/sim/defs.ts";
 import { MAX_ORDERS, Sim, type Unit } from "../src/sim/sim.ts";
 
 /** Something to listen to and shout at, instead of a browser. */
@@ -17,7 +16,7 @@ let last: { dispose(): void } | null = null;
 /** The player's hands on a map seen from straight above, where one pixel is one unit of ground. */
 async function hands(s: Sim, sel: Unit[], side = 0) {
   const { Controls } = await import("../src/input/controls.ts"), canvas = target(), heard: string[] = [];
-  const cam = { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false }), bounds: () => ({ x0: 0, z0: 0, x1: WORLD, z1: WORLD }) };
+  const cam = { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false }), bounds: () => ({ x0: 0, z0: 0, x1: s.map.size.world, z1: s.map.size.world }) };
   const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, side, {} as never, { speed() {}, pause() {}, help: () => heard.push("help"), tree: () => heard.push("tree"), full: () => heard.push("full"), changed() {}, sound: (id) => heard.push(id) });
   last?.dispose(); last = c; // or those of the test before would hear the same keys
   c.select(sel.map((u) => u.id));
@@ -40,7 +39,7 @@ async function hands(s: Sim, sel: Unit[], side = 0) {
     click(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 2, ...more })); win.emit("pointerup", at(p, { button: 2, ...more })); },
   };
 }
-const setup = (id: DefId = "engineer") => { const s = new Sim(7, [{ name: "A" }, { name: "B" }]), b = s.commander(0)!, p = Nav.center(s.nav.nearestFree(b.x + 60, b.z + 60)), e = s.spawn(id, 0, p.x, p.z, 1); s.step(); return { s, e }; };
+const setup = (id: DefId = "engineer", size?: SizeName) => { const s = new Sim(7, [{ name: "A" }, { name: "B" }], size), b = s.commander(0)!, p = s.nav.center(s.nav.nearestFree(b.x + 60, b.z + 60)), e = s.spawn(id, 0, p.x, p.z, 1); s.step(); return { s, e }; };
 /** An extractor that holds its metal spot, as one built in a match does. */
 const mex = (s: Sim, owner: number, p: { id: string; x: number; z: number }, def: DefId = "mex") => { const m = s.spawn(def, owner, p.x, p.z, 1); (s as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
 const far = (s: Sim) => s.commander(1)!;
@@ -290,7 +289,7 @@ describe("builders of two levels", () => {
     /** Fingers down with a tank among the selected, `then` something, and up again. */
     const run = async (def: DefId | null, button: number, drag: boolean, shiftKey: boolean, then: (t: Hands) => void) => {
       const t = await pair(["engineer", "engineer_2"]), { s, e, h } = t, tank = s.spawn("tank", 0, e.x, e.z + 40, 1), at = s.findPlacement("fusion", 1024, 900)!, to = { x: at.x + 200, z: at.z };
-      let panned = 0; Object.assign(h.c["scene"].cam, { pan: () => { panned++; }, bounds: () => ({ x0: 0, z0: 0, x1: WORLD, z1: WORLD }) });
+      let panned = 0; Object.assign(h.c["scene"].cam, { pan: () => { panned++; }, bounds: () => ({ x0: 0, z0: 0, x1: SIZES.normal.world, z1: SIZES.normal.world }) });
       h.c.select([t.sindre.id, e.id, tank.id]); press("1", { code: "Digit1", altKey: true });
       if (def) h.c.startPlace(def);
       h.over(at); h.hold(at, button, { shiftKey }); if (drag) h.pull([to]);
@@ -480,8 +479,8 @@ describe("a line, and something else before letting go", () => {
 });
 
 describe("what the cursor gives away", () => {
-  test("a wreck nobody of yours has been near", async () => {
-    const { s, e } = setup(), h = await hands(s, [e]), p = Nav.center(s.nav.nearestFree(far(s).x + 90, far(s).z - 90)), cell = Nav.cell(p.x, p.z);
+  test.each(Object.keys(SIZES) as SizeName[])("a wreck nobody of yours has been near, on a %s map", async (size) => {
+    const { s, e } = setup("engineer", size), h = await hands(s, [e]), p = s.nav.center(s.nav.nearestFree(far(s).x + 90, far(s).z - 90)), cell = s.nav.cell(p.x, p.z);
     s.wrecks.set(9999, { id: 9999, def: DEFS.tank, ...p, heading: 0, metal: 50, full: 50 });
     expect(s.players[0]!.explored[cell]).toBe(0);
     expect(h.over(p)).toEqual([{ t: "move", ...p }]);
@@ -493,7 +492,7 @@ describe("what the cursor gives away", () => {
   });
 
   test("an extractor the enemy has built out of sight", async () => {
-    const { s, e } = setup(), h = await hands(s, [e]), p = s.map.spots.filter((q) => !s.players[0]!.explored[Nav.cell(q.x, q.z)]).at(-1)!, spot = { x: p.x, z: p.z };
+    const { s, e } = setup(), h = await hands(s, [e]), p = s.map.spots.filter((q) => !s.players[0]!.explored[s.nav.cell(q.x, q.z)]).at(-1)!, spot = { x: p.x, z: p.z };
     const free = h.over(spot);
     expect(free).toEqual([{ t: "build", def: "mex", ...spot }]);
     const m = mex(s, 1, p);
@@ -515,7 +514,7 @@ describe("what the cursor gives away", () => {
     const kinds = (Object.keys(DEFS) as DefId[]).filter((id) => DEFS[id].cls === "building");
     expect(kinds.length).toBe(15);
     for (const id of kinds) for (const older of [false, true]) {
-      const { s, e } = setup(), h = await hands(s, [e]), me = s.players[0]!, p = s.map.spots.filter((q) => !me.explored[Nav.cell(q.x, q.z)]).at(-1)!, at = wasOnce(DEFS[id], "mex") ? p : s.findPlacement(id, p.x + 90, p.z)!, spot = { x: at.x, z: at.z };
+      const { s, e } = setup(), h = await hands(s, [e]), me = s.players[0]!, p = s.map.spots.filter((q) => !me.explored[s.nav.cell(q.x, q.z)]).at(-1)!, at = wasOnce(DEFS[id], "mex") ? p : s.findPlacement(id, p.x + 90, p.z)!, spot = { x: at.x, z: at.z };
       const wreck = (x: number, z: number) => { const n = s["nextId"]++; s.wrecks.set(n, { id: n, def: DEFS.tank, x, z, heading: 0, metal: 50, full: 50 }); return n; }, hover = () => { const plain = h.over(spot); h.c.setMode("reclaim"); const reclaim = h.over(spot); h.c.setMode(null); return { plain, reclaim }; };
       const old = older ? wreck(at.x, at.z) : 0, m = wasOnce(DEFS[id], "mex") ? mex(s, 1, p, id) : s.spawn(id, 1, at.x, at.z, 1);
       me.explored.fill(1);
@@ -548,12 +547,12 @@ describe("what the cursor gives away", () => {
 
 describe("an order the match refuses", () => {
   test("becomes a move only when it was to build something", async () => {
-    const { s, e } = setup(), h = await hands(s, [e]), [p, q] = s.map.spots.filter((v) => !s.players[0]!.explored[Nav.cell(v.x, v.z)] && s.spotOwner(v.id) === undefined).slice(-2) as [{ id: string; x: number; z: number }, { id: string; x: number; z: number }];
+    const { s, e } = setup(), h = await hands(s, [e]), [p, q] = s.map.spots.filter((v) => !s.players[0]!.explored[s.nav.cell(v.x, v.z)] && s.spotOwner(v.id) === undefined).slice(-2) as [{ id: string; x: number; z: number }, { id: string; x: number; z: number }];
     // taken as it is
     h.click(p, { shiftKey: false });
     expect(e.orders).toMatchObject([{ t: "build", def: "mex", x: p.x, z: p.z }]);
     // and put after the others only with Shift
-    const [v, w] = [60, 90].map((dz) => Nav.center(s.nav.nearestFree(e.x + 40, e.z + dz))) as [{ x: number; z: number }, { x: number; z: number }];
+    const [v, w] = [60, 90].map((dz) => s.nav.center(s.nav.nearestFree(e.x + 40, e.z + dz))) as [{ x: number; z: number }, { x: number; z: number }];
     h.click(v);
     expect(e.orders.map((o) => o.t)).toEqual(["build", "move"]);
     h.click(w, { shiftKey: false });
@@ -566,7 +565,7 @@ describe("an order the match refuses", () => {
     h.click(q, { shiftKey: false });
     expect(e.orders).toMatchObject([{ t: "move", fx: q.x, fz: q.z }]);
     // somebody without a gun does not walk up to the enemy
-    const at = Nav.center(s.nav.nearestFree(e.x + 60, e.z)), foe = s.spawn("tank", 1, at.x, at.z, 1), before = [...e.orders];
+    const at = s.nav.center(s.nav.nearestFree(e.x + 60, e.z)), foe = s.spawn("tank", 1, at.x, at.z, 1), before = [...e.orders];
     s["updateFog"]();
     expect(h.over(foe)).toEqual([{ t: "attack", target: foe.id }]);
     h.click(foe, { shiftKey: false });
@@ -576,7 +575,7 @@ describe("an order the match refuses", () => {
 
 describe("what one hears", () => {
   test("one answer to each click, whatever it turned into", async () => {
-    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e, b]), me = s.players[0]!, g = Nav.center(s.nav.nearestFree(b.x + 80, b.z + 90)), plant = s.spawn("land_factory", 0, b.x - 120, b.z, 1);
+    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e, b]), me = s.players[0]!, g = s.nav.center(s.nav.nearestFree(b.x + 80, b.z + 90)), plant = s.spawn("land_factory", 0, b.x - 120, b.z, 1);
     expect(h.heard()).toEqual(["select"]);
     h.click(g);
     expect(h.heard()).toEqual(["order"]);
@@ -616,7 +615,7 @@ describe("what one hears", () => {
   });
 
   test("an order that nobody takes is refused", async () => {
-    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e]), ground = Nav.center(s.nav.nearestFree(b.x + 80, b.z + 90));
+    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e]), ground = s.nav.center(s.nav.nearestFree(b.x + 80, b.z + 90));
     h.heard();
     for (const mode of ["guard", "repair"] as const) { h.c.setMode(mode); h.tap(e); expect([mode, h.heard(), e.orders]).toEqual([mode, ["refused"], []]); }
     // with somebody else along, that one takes it
@@ -646,7 +645,7 @@ describe("what one hears", () => {
   });
 
   test("one click is one sound, however many answer", async () => {
-    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e]), ground = Nav.center(s.nav.nearestFree(b.x + 80, b.z + 90)), plants = [-1, 1].map((i) => s.spawn("land_factory", 0, b.x - 120, b.z + 60 * i, 1)), foe = s.spawn("tank", 1, b.x + 100, b.z, 1);
+    const { s, e } = setup(), b = s.commander(0)!, h = await hands(s, [e]), ground = s.nav.center(s.nav.nearestFree(b.x + 80, b.z + 90)), plants = [-1, 1].map((i) => s.spawn("land_factory", 0, b.x - 120, b.z + 60 * i, 1)), foe = s.spawn("tank", 1, b.x + 100, b.z, 1);
     const free = s.map.spots.find((q) => !s.players.some((_, i) => s.sees(i, { owner: -1, x: q.x, z: q.z })))!;
     s.step();
     const all = () => { h.c.select([e.id, ...plants.map((f) => f.id)]); h.heard(); };
@@ -741,10 +740,11 @@ test("a click on the map unmarks text, which would hold back a model's next repo
 });
 
 describe("through the eyes of the other side", () => {
+  const SIZED = ["normal", "large"] as const;
   const press = (key: string, more = {}) => win.emit("keydown", { key, code: "", shiftKey: false, altKey: false, target: {}, preventDefault() {}, ...more });
 
-  test("one can look, but not give orders, and back on one's own side nothing is left of it", async () => {
-    const { s, e } = setup(), h = await hands(s, [e]), foe = far(s), g = Nav.center(s.nav.nearestFree(foe.x + 60, foe.z)), tank = s.spawn("tank", 1, g.x, g.z, 1);
+  test.each(SIZED)("one can look, but not give orders, and back on one's own side nothing is left of it, on a %s map", async (size) => {
+    const { s, e } = setup("engineer", size), h = await hands(s, [e]), foe = far(s), g = s.nav.center(s.nav.nearestFree(foe.x + 60, foe.z)), tank = s.spawn("tank", 1, g.x, g.z, 1);
     expect([h.c.me, h.c.eyes, h.c.views, h.c.unitAt(foe.x, foe.z)]).toEqual([0, 0, [0, 1], null]);
     h.c.startPlace("solar"); h.c.look(1);
     expect(h.c.overlay).toMatchObject({ viewer: 1, plans: true, place: null });
@@ -759,7 +759,7 @@ describe("through the eyes of the other side", () => {
     }
     // a box takes that side's army, and a group remembers it
     h.c.select([]); s.spawn("tank", 0, g.x + 20, g.z, 1);
-    h.c["scene"].cam.bounds = () => ({ x0: 0, x1: 2048, z0: 0, z1: 2048 });
+    h.c["scene"].cam.bounds = () => ({ x0: 0, x1: s.map.size.world, z0: 0, z1: s.map.size.world });
     canvasBox(h, { x: g.x - 90, z: g.z - 90 }, { x: g.x + 90, z: g.z + 90 });
     expect(h.c.selection).toEqual([tank]);
     press("1", { code: "Digit1", altKey: true }); press("v");
@@ -793,11 +793,11 @@ describe("through the eyes of the other side", () => {
     }
   });
 
-  test("after the match one can look at everything, and draw a box there", async () => {
-    const { s, e } = setup(), h = await hands(s, [e]), b = s.commander(0)!;
+  test.each(SIZED)("after the match one can look at everything, and draw a box there, on a %s map", async (size) => {
+    const { s, e } = setup("engineer", size), h = await hands(s, [e]), b = s.commander(0)!;
     s.over = { winner: 0 }; h.c.look(-1);
     expect([h.c.views, h.c.me, h.c.eyes, h.c.selection]).toEqual([[-1, 0, 1], 0, 0, [e]]);
-    h.c["scene"].cam.bounds = () => ({ x0: 0, x1: 2048, z0: 0, z1: 2048 });
+    h.c["scene"].cam.bounds = () => ({ x0: 0, x1: s.map.size.world, z0: 0, z1: s.map.size.world });
     canvasBox(h, { x: b.x - 20, z: b.z - 20 }, { x: b.x + 20, z: b.z + 20 });
     expect(h.c.selection).toEqual([b]);
     const seen: number[] = [];

@@ -5,10 +5,11 @@
  * minutes with orders that no script gives.
  *   bun scripts/check-recording.ts               maps 1-20
  *   bun scripts/check-recording.ts --maps 21-40  other maps
+ *   bun scripts/check-recording.ts --size large  on large maps
  */
 import { gzipSync } from "node:zlib";
 import { SkirmishAI, levelIncome, type Level } from "../src/ai/skirmish.ts";
-import { DEFS, TICK, type UnitDef } from "../src/sim/defs.ts";
+import { DEFS, SIZES, TICK, USUAL, isSize, type SizeName, type UnitDef } from "../src/sim/defs.ts";
 import { Sim, type Command, type Fx, type Happening, type Order, type Projectile, type Unit } from "../src/sim/sim.ts";
 import { playAgain, stateOf } from "../src/record/again.ts";
 import { readDrawing, type DrawnShot, type DrawnUnit } from "../src/record/drawing.ts";
@@ -20,8 +21,8 @@ const AT_ONCE = 6, LEVELS: Level[] = ["easy", "normal", "hard"];
 const OFF = { ground: 15, air: 25 };
 
 /** A match between two scripts, up to `limit` ticks. Goes on for a while after it has been decided, as in the browser. `also` may give orders of its own before each step. */
-export function play(seed: number, limit: number, record: boolean, also: (sim: Sim) => void = () => {}): { sim: Sim; rec: Recorder | null; most: number } {
-  const levels = [LEVELS[seed % 3]!, LEVELS[(seed >> 1) % 3]!], sim = new Sim(seed, levels.map((l) => ({ name: l, incomeMul: levelIncome(l) }))), ai = levels.map((l, i) => new SkirmishAI(sim, i, l));
+export function play(seed: number, limit: number, record: boolean, also: (sim: Sim) => void = () => {}, size?: SizeName): { sim: Sim; rec: Recorder | null; most: number } {
+  const levels = [LEVELS[seed % 3]!, LEVELS[(seed >> 1) % 3]!], sim = new Sim(seed, levels.map((l) => ({ name: l, incomeMul: levelIncome(l) })), size), ai = levels.map((l, i) => new SkirmishAI(sim, i, l));
   const rec = record ? new Recorder(sim, { version: "test", seed, wait: false, players: levels.map((l) => ({ name: l, who: "script", level: l, incomeMul: levelIncome(l) })) }) : null;
   let most = 0;
   for (let after = 0; sim.tick < limit && after < 26; ) {
@@ -119,12 +120,12 @@ export function ownOrders(s: Sim): number {
   return refused;
 }
 
-export interface Checked { seed: number; ticks: number; units: number; samples: number; faults: string[]; off: { ground: number; air: number }; kb: { log: number; drawing: number }; raw: { log: number; drawing: number } }
+export interface Checked { seed: number; /** of the map that was played */ size: SizeName; ticks: number; units: number; samples: number; faults: string[]; off: { ground: number; air: number }; kb: { log: number; drawing: number }; raw: { log: number; drawing: number } }
 
 /** Plays a map and compares. `spoil` may change the recording first, for the test of this test. `also`: as in `play`. */
-export function check(seed: number, limit = 15_000, spoil: (lines: Line[]) => void = () => {}, also?: (sim: Sim) => void): Checked {
+export function check(seed: number, limit = 15_000, spoil: (lines: Line[]) => void = () => {}, also?: (sim: Sim) => void, size?: SizeName): Checked {
   const faults: string[] = [], fault = (s: string) => { if (faults.length < 10) faults.push(s); };
-  const bare = play(seed, limit, false, also), { sim, rec, most } = play(seed, limit, true, also), end = stateOf(sim), changed = stateOf(bare.sim) !== end;
+  const bare = play(seed, limit, false, also, size), { sim, rec, most } = play(seed, limit, true, also, size), end = stateOf(sim), changed = stateOf(bare.sim) !== end;
   const log = rec!.log.from(), drawing = rec!.drawing.from(), { lines, whole } = readLog(new TextDecoder().decode(log));
   if (!whole) fault("the log is not whole");
   spoil(lines);
@@ -192,22 +193,26 @@ export function check(seed: number, limit = 15_000, spoil: (lines: Line[]) => vo
   if (off.ground > OFF.ground || off.air > OFF.air) fault(`${off.ground.toFixed(1)} on the ground and ${off.air.toFixed(1)} in the air from the straight line`);
   if (!samples || !effects.length || (sim.tick > 3000 && (!shots.size || !wrecks))) fault("nothing was compared");
   const kb = (b: Uint8Array) => Math.round(gzipSync(b).length / 1024);
-  return { seed, ticks: sim.tick, units: most, samples, faults, off, kb: { log: kb(log), drawing: kb(drawing) }, raw: { log: log.length >> 10, drawing: drawing.length >> 10 } };
+  return { seed: sim.map.seed, size: sim.map.size.name, ticks: sim.tick, units: most, samples, faults, off, kb: { log: kb(log), drawing: kb(drawing) }, raw: { log: log.length >> 10, drawing: drawing.length >> 10 } };
 }
 
 async function main(args: string[]): Promise<void> {
   if (args[0] === "--one") { // one map, in a process of its own
-    const seed = Number(args[1]), r = check(seed);
-    r.faults.push(...check(seed, 3000, undefined, ownOrders).faults.map((f) => `with orders no script gives: ${f}`));
+    const seed = Number(args[1]), size = args[2] as SizeName, r = check(seed, undefined, undefined, undefined, size);
+    r.faults.push(...check(seed, 3000, undefined, ownOrders, size).faults.map((f) => `with orders no script gives: ${f}`));
     return console.log(JSON.stringify(r));
   }
-  const [from, to] = (args[0] === "--maps" ? args[1]! : "1-20").split("-").map(Number) as [number, number], maps = Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  const arg = (k: string, d: string) => { const i = args.indexOf(`--${k}`); return i < 0 ? d : args[i + 1] ?? ""; }, size = arg("size", USUAL);
+  if (!isSize(size)) throw new Error("size: " + Object.keys(SIZES).join(" "));
+  const [, from, to] = /^(\d+)-(\d+)$/.exec(arg("maps", "1-20"))?.map(Number) ?? [];
+  if (!from || !to || to < from) throw new Error("maps: a range such as 1-20");
+  const maps = Array.from({ length: to - from + 1 }, (_, i) => from + i);
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let seed = maps.shift(); seed !== undefined; seed = maps.shift()) {
-      const p = Bun.spawn([process.execPath, import.meta.path, "--one", String(seed)], { stdout: "pipe", stderr: "inherit" }), out = await new Response(p.stdout).text();
-      if (await p.exited) { console.log(`map ${seed}: stopped`); process.exitCode = 1; continue; }
+      const p = Bun.spawn([process.execPath, import.meta.path, "--one", String(seed), size], { stdout: "pipe", stderr: "inherit" }), out = await new Response(p.stdout).text();
+      if (await p.exited) { console.log(`${size} map ${seed}: stopped`); process.exitCode = 1; continue; }
       const r = JSON.parse(out) as Checked, min = (r.ticks * TICK) / 60;
-      console.log(`map ${r.seed}: ${r.faults.length ? `FAILED: ${r.faults.join("; ")}` : "ok"}. ${min.toFixed(1)} min, ${r.units} units at most, ${r.samples} samples, off the line ${r.off.ground.toFixed(1)} on the ground and ${r.off.air.toFixed(1)} in the air, log ${r.kb.log} KB and drawing ${r.kb.drawing} KB gzipped (${r.raw.log} and ${r.raw.drawing} before)`);
+      console.log(`${r.size} map ${r.seed}: ${r.faults.length ? `FAILED: ${r.faults.join("; ")}` : "ok"}. ${min.toFixed(1)} min, ${r.units} units at most, ${r.samples} samples, off the line ${r.off.ground.toFixed(1)} on the ground and ${r.off.air.toFixed(1)} in the air, log ${r.kb.log} KB and drawing ${r.kb.drawing} KB gzipped (${r.raw.log} and ${r.raw.drawing} before)`);
       if (r.faults.length) process.exitCode = 1;
     }
   }));

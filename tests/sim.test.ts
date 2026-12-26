@@ -1,28 +1,31 @@
 import { describe, expect, test } from "bun:test";
 import { SkirmishAI, levelIncome, type Level } from "../src/ai/skirmish.ts";
-import { BIG_WORKS, CELL, COLS, DEFS, DEF_IDS, TICK, UNIT_CAP, WORLD, WRECK_SHARE, starts, type DefId } from "../src/sim/defs.ts";
+import { BIG_WORKS, CELL, DEFS, DEF_IDS, SIZES, TICK, UNIT_CAP, WRECK_SHARE, starts, type DefId } from "../src/sim/defs.ts";
 import { generateMap, heightAt } from "../src/sim/map.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { MAX_ORDERS, Sim, angleDiff, type Command, type Order, type Unit } from "../src/sim/sim.ts";
 
+const { world: WORLD, cols: COLS } = SIZES.normal;
+/** On the normal map. Seeds, places and times in the tests were chosen there: a fight in open land, a lake to walk around, a match where the script gets to a Forge. */
 const duel = (seed = 7) => new Sim(seed, [{ name: "A" }, { name: "B" }]);
 const run = (s: Sim, n: number) => { for (let i = 0; i < n; i++) s.step(); };
 const until = (s: Sim, f: () => boolean, max = 6000) => { let i = 0; while (!f() && i++ < max) s.step(); return f(); };
 const boss = (s: Sim, p = 0) => s.commander(p)!;
-const free = (s: Sim, x: number, z: number) => Nav.center(s.nav.nearestFree(x, z));
+const free = (s: Sim, x: number, z: number) => s.nav.center(s.nav.nearestFree(x, z));
 
 describe("map", () => {
-  test("is fair, connected and repeatable for many seeds", () => {
-    for (let seed = 1; seed <= 25; seed++) {
-      const m = generateMap(seed);
+  test.each([["normal", 25], ["large", 8]] as const)("is fair, connected and repeatable for many seeds, on a %s map", (size, seeds) => {
+    const { world } = SIZES[size];
+    for (let seed = 1; seed <= seeds; seed++) {
+      const m = generateMap(seed, size);
       expect(m.spots.length).toBeGreaterThanOrEqual(18);
       for (let i = 0; i < m.blocked.length; i++) if (m.blocked[i] !== m.blocked[m.blocked.length - 1 - i]) throw new Error(`seed ${seed}: cell ${i} differs from its mirror`);
-      for (const s of m.spots) expect(m.spots.some((t) => t.x === WORLD - s.x && t.z === WORLD - s.z)).toBe(true);
-      const nav = new Nav(m.blocked), f = nav.field(Nav.cell(m.starts[0]!.x, m.starts[0]!.z));
+      for (const s of m.spots) expect(m.spots.some((t) => t.x === world - s.x && t.z === world - s.z)).toBe(true);
+      const nav = new Nav(m.blocked), f = nav.field(nav.cell(m.starts[0]!.x, m.starts[0]!.z));
       for (const p of [...m.spots, m.starts[1]!]) expect(nav.reachable(f, p.x, p.z)).toBe(true);
     }
-    expect(generateMap(3).heights).toEqual(generateMap(3).heights);
-    expect(heightAt(generateMap(3), 500, 500)).not.toBe(heightAt(generateMap(4), 500, 500));
+    expect(generateMap(3, size).heights).toEqual(generateMap(3, size).heights);
+    expect(heightAt(generateMap(3, size), 500, 500)).not.toBe(heightAt(generateMap(4, size), 500, 500));
   });
 });
 
@@ -30,16 +33,16 @@ describe("navigation", () => {
   test("walks around a wall and follows a new opening", () => {
     const terrain = new Uint8Array(COLS * COLS), nav = new Nav(terrain);
     for (let r = 10; r < 60; r++) terrain[r * COLS + 40] = 1;
-    const goal = Nav.cell(50 * CELL, 35 * CELL);
+    const goal = nav.cell(50 * CELL, 35 * CELL);
     const walk = () => {
       let p = { x: 30.5 * CELL, z: 35.5 * CELL }, len = 0;
-      for (let i = 0; i < 400 && Nav.cell(p.x, p.z) !== goal; i++) {
+      for (let i = 0; i < 400 && nav.cell(p.x, p.z) !== goal; i++) {
         const w = nav.waypoint(nav.field(goal), p.x, p.z)!;
         expect(nav.clear(p.x, p.z, w.x, w.z)).toBe(true);
         len += Math.hypot(w.x - p.x, w.z - p.z);
         p = w;
       }
-      expect(Nav.cell(p.x, p.z)).toBe(goal);
+      expect(nav.cell(p.x, p.z)).toBe(goal);
       return len;
     };
     const around = walk();
@@ -402,7 +405,7 @@ describe("only a Sindre starts what is above level 1", () => {
     for (const def of ["bastion", "fusion", "forge"] as const) for (const how of ["order", "repair", "guard", "none"] as const) for (const id of ["commander", "engineer", "engineer_2"] as const) {
       const { s, b, us: [u] } = crew([id]), at = s.findPlacement(def, b.x + 60, b.z + 60)!, site = s.spawn(def, 0, at.x, at.z, 0.1);
       if (id !== "commander") { b.x = 1900; b.z = 1900; } // or he would help
-      if (how !== "none") Object.assign(u!, Nav.center(s.nav.nearestFree(1024, 1024))); // or it would help without an order
+      if (how !== "none") Object.assign(u!, s.nav.center(s.nav.nearestFree(1024, 1024))); // or it would help without an order
       s.issue(0, { c: "stop", units: [u!.id] });
       const no = how === "none" ? null : s.issue(0, { c: "order", units: [u!.id], order: how === "order" ? { t: "build", def, ...at } : { t: how, target: site.id } });
       expect([def, how, id, no]).toEqual([def, how, id, how === "order" && id !== "engineer_2" ? `those units cannot build ${def}` : null]);
@@ -424,7 +427,7 @@ describe("only a Sindre starts what is above level 1", () => {
     expect(site.progress - was).toBeCloseTo((two.def.build!.power + 2 * e.def.build!.power) / DEFS.fusion.work, 5);
     s["hurt"](two, 1e6, 1); s.step();
     expect(site.progress).toBeLessThan(0.5);
-    for (const u of [e, f]) Object.assign(u, Nav.center(s.nav.nearestFree(1024, 1024))); // or they would help without an order
+    for (const u of [e, f]) Object.assign(u, s.nav.center(s.nav.nearestFree(1024, 1024))); // or they would help without an order
     s.issue(0, { c: "order", units: [e.id], order: { t: "repair", target: site.id } });
     for (let i = 0; i < 4000 && site.progress < 1; i++) pay();
     expect(site.progress).toBe(1);
@@ -529,7 +532,7 @@ describe("whole matches", () => {
 
 describe("orders", () => {
   test("what an order makes a unit do", () => {
-    const s = duel(), b = boss(s), put = (id: "tank" | "engineer", o: number, dx: number) => { const q = Nav.center(s.nav.nearestFree(b.x + dx, b.z + 60)); return s.spawn(id, o, q.x, q.z, 1); }, t = put("tank", 0, 0), e = put("engineer", 0, 30), foe = put("tank", 1, 60);
+    const s = duel(), b = boss(s), put = (id: "tank" | "engineer", o: number, dx: number) => { const q = s.nav.center(s.nav.nearestFree(b.x + dx, b.z + 60)); return s.spawn(id, o, q.x, q.z, 1); }, t = put("tank", 0, 0), e = put("engineer", 0, 30), foe = put("tank", 1, 60);
     s["updateFog"]();
     const give = (us: Unit[], order: Order, queue = false, slots?: { x: number; z: number }[]) => s.issue(0, { c: "order", units: us.map((u) => u.id), order, queue, slots }), to = { x: b.x + 40, z: b.z + 200 };
     const clear = () => { for (const u of [t, e, b]) Object.assign(u, { orders: [], target: 0, job: null, stuck: 0 }); };
@@ -608,7 +611,7 @@ describe("orders", () => {
   });
 
   test("nobody is given a place on blocked ground", () => {
-    const s = duel(), wet = [...s.map.blocked.keys()].filter((i) => s.map.blocked[i]).map((i) => Nav.center(i)).find((p) => p.x > 200 && p.x < WORLD - 200 && p.z > 200 && p.z < WORLD - 200 && s.nav.nearestFree(p.x, p.z) >= 0)!;
+    const s = duel(), wet = [...s.map.blocked.keys()].filter((i) => s.map.blocked[i]).map((i) => s.nav.center(i)).find((p) => p.x > 200 && p.x < WORLD - 200 && p.z > 200 && p.z < WORLD - 200 && s.nav.nearestFree(p.x, p.z) >= 0)!;
     const us = Array.from({ length: 12 }, (_, i) => { const q = free(s, wet.x + 200 + (i % 4) * 20, wet.z + i * 6); return s.spawn("tank", 0, q.x, q.z, 1); });
     expect(s.issue(0, { c: "order", units: us.map((u) => u.id), order: { t: "move", x: wet.x, z: wet.z }, queue: false })).toBeNull();
     for (const u of us) { const o = u.orders[0] as { x: number; z: number }; expect(s.nav.blockedAt(o.x, o.z)).toBe(false); }
@@ -632,15 +635,15 @@ describe("orders", () => {
   });
 
   test("only three flow fields are brought up to date in one step", () => {
-    const s = duel(), n = new Nav(s.map.blocked), goals = s.map.spots.slice(0, 5).map((p) => Nav.cell(p.x, p.z)), fresh = () => goals.map((g) => n.field(g).version === n.version).filter(Boolean).length;
+    const s = duel(), n = new Nav(s.map.blocked), goals = s.map.spots.slice(0, 5).map((p) => s.nav.cell(p.x, p.z)), fresh = () => goals.map((g) => n.field(g).version === n.version).filter(Boolean).length;
     expect(fresh()).toBe(5);
-    n.setOccupied([Nav.cell(1024, 1024)], 1);
+    n.setOccupied([n.cell(1024, 1024)], 1);
     n.beginTick();
     expect([fresh(), fresh()]).toEqual([3, 3]); // the match depends on it
     // a way to somewhere new does not count
-    n.setOccupied([Nav.cell(1024, 1024)], 0);
+    n.setOccupied([n.cell(1024, 1024)], 0);
     n.beginTick();
-    n.field(Nav.cell(s.map.spots[7]!.x, s.map.spots[7]!.z));
+    n.field(n.cell(s.map.spots[7]!.x, s.map.spots[7]!.z));
     expect(fresh()).toBe(3);
     n.beginTick(Infinity);
     expect(fresh()).toBe(5);
@@ -1694,7 +1697,7 @@ describe("the script's upgrades", () => {
     });
 
     test("what a Sindre cannot get to does not keep it from beginning another, and the next Sindre tries again", () => {
-      const t = left([["fusion", 550, 0.5]]), u = t.sindres[0]!, site = t.vs[0]!, wall = Array.from({ length: COLS * COLS }, (_, i) => i).filter((i) => { const c = Nav.center(i), d = Math.hypot(c.x - site.x, c.z - site.z); return d > 170 && d < 200; });
+      const t = left([["fusion", 550, 0.5]]), u = t.sindres[0]!, site = t.vs[0]!, wall = Array.from({ length: COLS * COLS }, (_, i) => i).filter((i) => { const c = t.s.nav.center(i), d = Math.hypot(c.x - site.x, c.z - site.z); return d > 170 && d < 200; });
       t.s.nav.setOccupied(wall, 1e6);
       expect(t.go()).toEqual([0]);
       expect(until(t.s, () => !u.orders.length, 1500)).toBe(true);

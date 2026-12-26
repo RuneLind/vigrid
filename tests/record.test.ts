@@ -34,6 +34,11 @@ describe("a recorded match", () => {
     expect(r.samples).toBeGreaterThan(600);
   }, 60_000);
 
+  test("the same on a large map, which is also the one that was played", () => {
+    const r = check(7, 3000, undefined, undefined, "large");
+    expect([r.faults, r.size, r.seed]).toEqual([[], "large", 7]);
+  }, 60_000);
+
   test("the same with orders that no script gives: several kinds in a factory, called off, on repeat, and long rows of orders of every kind", () => {
     const seen = { queue: 0, orders: new Set<string>(), refused: 0 };
     const also = (sim: Sim) => {
@@ -587,3 +592,8 @@ test("the first line has all there is to know of every type, as it is", () => {
   const def = DEFS.tank as unknown as Record<string, unknown>;
   try { def.novel = { deep: [1] }; expect(kind(read(duel().rec), "match")[0]!.types.tank).toMatchObject({ novel: { deep: [1] } }); } finally { delete def.novel; }
 });
+
+test("the script that checks recordings refuses maps it cannot read, or it would say that all is well after none", async () => {
+  const run = async (...maps: string[]) => { const p = Bun.spawn([process.execPath, `${import.meta.dir}/../scripts/check-recording.ts`, "--maps", ...maps], { stdout: "pipe", stderr: "pipe" }), [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]); return [await p.exited, out, err.includes("maps: a range such as 1-20")]; };
+  expect(await Promise.all([run(), run("3-1"), run("7-"), run("1-2-3"), run("0-1"), run("some"), run("1.5-3")])).toEqual(Array<[number, string, boolean]>(7).fill([1, "", true]) as never);
+}, 20_000);

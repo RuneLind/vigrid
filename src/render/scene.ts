@@ -1,6 +1,5 @@
 import * as THREE from "three";
-import { CELL, DEFS, TICK, WORLD, wasOnce, type DefId, type UnitDef } from "../sim/defs.ts";
-import { Nav } from "../sim/nav.ts";
+import { CELL, DEFS, TICK, wasOnce, type DefId, type UnitDef } from "../sim/defs.ts";
 import { angleDiff, type Order, type Sim, type Unit, type Wreck } from "../sim/sim.ts";
 import { Bands } from "./bands.ts";
 import { StrategicCamera, FOV } from "./camera.ts";
@@ -187,7 +186,7 @@ export class Scene3D {
   private c = new THREE.Color();
 
   constructor(private canvas: HTMLCanvasElement, private sim: Sim) {
-    this.cam = new StrategicCamera((x, z) => sim.height(x, z));
+    this.cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size);
     this.rings = new Rings(700, this.cam);
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: false, depth: false, powerPreference: "high-performance" }); // `Frame` has both of its own
     this.gl.toneMapping = THREE.ACESFilmicToneMapping;
@@ -207,8 +206,8 @@ export class Scene3D {
     this.terrain = new Terrain(sim.map);
     this.routes = new Routes(sim);
     this.bands = new Bands((x, z) => sim.height(x, z));
-    this.cover = new Cover(sim.map.spots);
-    this.traces = new Traces(sim, this.fx, this.terrain.woods);
+    this.cover = new Cover(sim.map);
+    this.traces = new Traces(sim, this.fx, this.terrain.woods, this.gl.capabilities.maxTextureSize);
     this.guns = new Guns(sim);
     this.scene.add(this.terrain.group, this.cover.group, this.shade.mesh, this.beams.mesh);
     this.air.add(this.fx.mesh);
@@ -285,7 +284,7 @@ export class Scene3D {
       if (near) {
         const y = sim.height(w.x, w.z);
         // what an upgrade added would stick out through a building on top, so the wreck then lies as low as before the upgrade
-        this.drawWreck(w, y, w.def.from && ground.occupied[Nav.cell(w.x, w.z)] ? DEFS[w.def.from] : w.def);
+        this.drawWreck(w, y, w.def.from && ground.occupied[ground.cell(w.x, w.z)] ? DEFS[w.def.from] : w.def);
         // on the ground, although the wreck itself has sunk into it askew
         this.contact(w.def, this.m3.compose(this.v.set(w.x, y, w.z), this.lie(w.x, w.z, w.def.radius, w.heading), ONE));
         if (cam.dist < 900) this.traces.fire(w, y);
@@ -559,7 +558,6 @@ export class Scene3D {
   }
 
   get info() { return { calls: this.gl.info.render.calls, tris: this.gl.info.render.triangles, ratio: this.ratio, frameMs: this.frameMs }; }
-  static readonly center = WORLD / 2;
 }
 
 /** What bare metal mirrors: the sky with the sun in it, over dark land. */
