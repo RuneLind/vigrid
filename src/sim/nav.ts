@@ -12,15 +12,15 @@ export interface FlowField {
   used: number;
   /** what the cells cost when the field was begun. It is finished on the same land, also when something has been built since */
   land: Uint8Array;
-  /** Every distance up to this one is there, and right. Of what lies further off nothing is known. `INF`: the field is whole */
+  /** Every distance up to this one is there, and right. A longer one is only the best so far. `INF`: the field is whole */
   upTo: number;
 }
 
 /**
  * Ground navigation on a square grid. One flow field per destination, shared
  * by every unit going there, so an order to 200 tanks costs one search. It
- * reaches no further than to the one farthest off that has asked: most units go
- * after somebody close by, and need not know the way from the whole map.
+ * ends a little beyond the one farthest off that has asked: most units go after
+ * somebody close by, and need not know the way from the whole map.
  */
 export class Nav {
   /** building id per cell, 0 = none */
