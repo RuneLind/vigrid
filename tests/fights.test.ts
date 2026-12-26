@@ -53,7 +53,7 @@ describe("what the script is asked for", () => {
     expect(read(["--maps", "7-7", "tank:tank+sniper", "2800"])).toEqual({ names: ["tank:tank+sniper"], sizes: [2800], from: 7, to: 7, full: false });
     expect(read(["tank:heavy_tank+artillery"]).full).toBe(true); // at 3500 metal the second is 13% too dear
     const all = read([]);
-    expect([all.names.length, all.sizes.length, all.from, all.to, all.full]).toEqual([10, 5, 1, 40, true]);
+    expect([all.names.length, all.sizes.length, all.from, all.to, all.full]).toEqual([11, 5, 1, 40, true]);
   });
 
   test("a kind has as many parts of the metal as it says, and one if it says nothing", () => {
