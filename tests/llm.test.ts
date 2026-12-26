@@ -107,7 +107,7 @@ describe("report", () => {
 
   test("the brief says what each factory makes, and how one is upgraded", () => {
     const a = buildBrief(duel(), 0, "");
-    expect(a).toContain("land_factory_2 makes: engineer, scout, raider, tank, artillery, flak, heavy_tank, sniper, engineer_2.");
+    expect(a).toContain("land_factory_2 makes: engineer, scout, raider, tank, artillery, flak, heavy_tank, sniper, engineer_2, heavy_flak.");
     expect(a).toContain("land_factory makes: engineer, scout, raider, tank, artillery, flak.");
     expect(a).toContain("forge makes: jotun.");
     expect(a).toContain("Builders (commander, engineer, engineer_2) can build: mex, solar, land_factory, air_factory, laser_tower, aa_tower, radar, silo, fabricator. Only an engineer_2 can start: bastion, fusion, forge. Any builder can assist one that has begun. An engineer_2 builds 3 times as fast as an engineer.\n");

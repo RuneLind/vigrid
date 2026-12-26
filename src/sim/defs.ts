@@ -48,7 +48,7 @@ export const BARE: OutsetName = "bare";
 export const isOutset = (name: unknown): name is OutsetName => typeof name === "string" && Object.hasOwn(OUTSETS, name);
 
 export type DefId =
-  | "commander" | "engineer" | "scout" | "raider" | "tank" | "artillery" | "flak" | "heavy_tank" | "sniper" | "engineer_2" | "jotun"
+  | "commander" | "engineer" | "scout" | "raider" | "tank" | "artillery" | "flak" | "heavy_tank" | "sniper" | "engineer_2" | "heavy_flak" | "jotun"
   | "fighter" | "bomber" | "heavy_fighter" | "heavy_bomber"
   | "mex" | "mex_2" | "solar" | "fusion" | "fabricator" | "silo" | "radar"
   | "land_factory" | "land_factory_2" | "air_factory" | "air_factory_2" | "forge"
@@ -168,6 +168,11 @@ const spec: Record<DefId, Spec> = {
     cls: "ground", level: 2, metal: 300, energy: 2500, work: 240, hp: 900, radius: 7.5, height: 12, speed: 34, turn: 2.6, vision: 180,
     build: { power: 15, range: 90, options: STRUCTURES },
   },
+  heavy_flak: {
+    name: "Heimdall", role: "heavy mobile anti-air: goes with an army and stops bombers and the fighters with them, cannot shoot ground",
+    cls: "ground", level: 2, metal: 450, energy: 4000, work: 380, hp: 1900, radius: 8, height: 12, speed: 32, turn: 2.4, vision: 260,
+    weapon: { kind: "missile", range: 270, damage: 160, reload: 0.8, speed: 360, splash: 45, hits: "air" },
+  },
   jotun: {
     name: "Jotun", role: "experimental walker: slow, enormous, breaks bases",
     cls: "ground", level: 3, metal: 5200, energy: 52000, work: 4200, hp: 34000, radius: 20, height: 50, speed: 21, turn: 1.2, vision: 260,
@@ -232,7 +237,7 @@ const spec: Record<DefId, Spec> = {
   land_factory_2: {
     name: "Level 2 land factory", role: "builds ground units, the heavy ones and the heavy builder too, twice as fast",
     cls: "building", level: 2, from: "land_factory", metal: 700, energy: 5000, work: 450, hp: 6000, radius: 38, height: 24, size: 5, vision: 160,
-    build: { power: 20, range: 0, options: ["engineer", "scout", "raider", "tank", "artillery", "flak", "heavy_tank", "sniper", "engineer_2"] },
+    build: { power: 20, range: 0, options: ["engineer", "scout", "raider", "tank", "artillery", "flak", "heavy_tank", "sniper", "engineer_2", "heavy_flak"] },
     store: { metal: 100, energy: 100 },
   },
   air_factory: {

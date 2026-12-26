@@ -443,6 +443,45 @@ export const units: Partial<Record<DefId, Plan>> = {
     },
   },
 
+  heavy_flak: {
+    ty: 5.9,
+    body: (k) => {
+      k.track = [5.6, 2.9];
+      k.both((b, s) => {
+        belt(b, 5.6, 2.9, [[-7.2, 2.45, 1.18], [7.1, 2.55, 1.08], [5.3, 1.34, 1], [-5.3, 1.34, 1]]);
+        for (let i = 0; i < 6; i++) wheel(b, 5.6, 1.34, -5.2 + i * 2.08, 1, 2.4); sprocket(b, 5.6, 2.45, -7.2, 1.18, 2.4); wheel(b, 5.6, 2.55, 7.1, 1.08, 2.3);
+        b.box(3.3, 0.38, 15.2, 5.65, 4.2, -0.1, HULL).box(3.3, 0.34, 2, 5.65, 3.74, 8.2, HULL, { rx: 0.5, lod: 1 }).box(2.9, 1.4, 0.16, 5.65, 3.4, -7.9, RUBBER, { lod: 1, skin: PLAIN });
+        // plates over the belts, thinner than those of a Berserk and with gaps between them
+        for (let i = 0; i < 3; i++) { const z = -4.7 + i * 4.5; b.box(0.4, 1.9, 3.8, 7.3, 3.5, z, i === 1 ? HULL : WHITE, { team: i !== 1, rz: 0.07, bevel: 0.13 }); bolts(b, [[7.6, 4.1, z - 1.4], [7.6, 4.1, z + 1.4]], 0.14, { rz: Math.PI / 2 }); }
+        b.box(2.8, 0.34, 4.6, 5.6, 4.52, 4.6, WHITE, { ...TEAM, bevel: 0.12 }).box(2.9, 0.26, 0.5, 5.6, 4.56, 2, DARK, S);
+        // rockets to load again, on the guards behind
+        b.box(2.6, 0.5, 4.4, 5.6, 4.6, -4.6, DARK, { lod: 1, bevel: 0.1 }); for (const x of [4.95, 6.25]) b.lathe([[0, 0], [0.5, 0], [0.5, 3.6], [0.36, 4.1], [0, 4.5]], x, 5.2, -6.8, PALE, { ...FORE, skin: PLAIN, lod: 1 }).ring(0.51, 0.08, x, 5.2, -3.6, WHITE, { ...FORE, ...shine(1.1, 2) }); for (const z of [-6, -4]) b.box(2.8, 0.7, 0.24, 5.6, 5.1, z, IRON, S);
+        lamp(b, 3.4, 5, 7.6, 0.46); b.lathe([[0, 0], [0.66, 0], [0.7, 1.9], [0.5, 1.9], [0, 1.4]], 2.8, 4.7, -7.8, RUST, { ...MP, rx: -Math.PI / 2 + 0.15 }); if (s > 0) aerial(b, 3.4, 5.6, -6.6, 5);
+      });
+      k.prism([[-7.7, 1.8], [6.2, 1.6], [8, 2.9], [7.6, 4], [-7.9, 4]], 8.2, 0, 0, 0, DARK).prism([[-7.9, 3.8], [7.6, 3.8], [8.2, 4.2], [4.6, 5.6], [-7, 5.8], [-8.2, 5]], 8.7, 0, 0, 0, HULL, { lean: [-0.12, 0], bevel: 0.2 });
+      k.prism([[4.5, 5.4], [7, 4.5], [6.8, 5], [4.7, 5.9]], 3, 0, 0, 0, PALE, M).box(2, 0.32, 0.26, 0, 5.4, 6.1, "#16242b", { skin: GLASS, lod: 2, rx: -0.4 }).box(5.4, 0.5, 0.4, 0, 3.3, 7.95, BRASS, { ...M, rx: 0.3 }); vent(k, 3.6, 2, 0, 5.84, -5.6);
+    },
+    turret: (k) => {
+      k.lathe([[0, -0.3], [3.3, -0.3], [3.3, 0.3], [2.9, 0.6], [0, 0.6]], 0, 0, 0, IRON, { skin: PLAIN });
+      k.box(3.1, 2.9, 5, 0, 1.9, -0.7, HULL, { taper: 0.86, bevel: 0.2 }).axle(0.85, 8.6, 0, 2.9, 0, IRON, { skin: PLAIN });
+      k.both((b) => b.at(4.3, 2.9, 0, (c) => {
+        // a box of six rockets on each side, three beside each other
+        c.box(4.8, 3.3, 7.4, 0, 0, 1, HULL, { bevel: 0.2 }).box(5.1, 3.6, 0.5, 0, 0, 4.55, DARK, { skin: PLAIN }).box(5, 3.5, 0.5, 0, 0, -1.5, BRASS, { ...M, bevel: 0.1 }).box(0.2, 2, 4.4, 2.44, 0, 1.4, WHITE, { ...TEAM, bevel: 0.06 }).box(3.8, 0.2, 4.4, 0, 1.7, 1.4, WHITE, { ...TEAM, bevel: 0.07 }).box(4.9, 0.3, 0.5, 0, 1.6, 3.9, DARK, S);
+        for (const x of [-1.52, 0, 1.52]) for (const y of [-0.8, 0.8]) c.lathe([[0.7, 0], [0.7, 0.24], [0.59, 0.24], [0.59, -0.5], [0, -0.5]], x, y, 4.8, IRON, { ...SP, ...FORE }).lathe([[0.48, -0.4], [0.4, 0.05], [0, 0.56]], x, y, 4.42, WHITE, { ...FORE, ...shine(0.5, 1), soft: true });
+        c.box(3.6, 2.2, 0.36, 0, 0, -2.8, IRON, { ...M, skin: GRILLE }).cable([-1.8, -0.8, -2.2], [-3.2, -1.6, -1], 0.3, 0.18).cable([-1.8, 0.6, -2.3], [-3.2, -0.8, -1.4], 0.4, 0.15);
+      }, { rx: -0.6 }));
+      // the horn of the watchman, between the boxes
+      k.lathe([[0, 0], [0.34, 0], [0.42, 1.6], [0.62, 3], [1.02, 4], [1.6, 4.6], [1.5, 4.68], [0.86, 4], [0, 3.2]], 0, 3.7, -0.4, BRASS, { ...FORE, rx: Math.PI / 2 - 0.42, skin: PLAIN, soft: true }).ring(0.5, 0.12, 0, 4.36, 1.1, STEEL, { ...SP, rx: Math.PI / 2 - 0.42 });
+      // what it sees with: a wide panel that goes round, over the back
+      k.lathe([[0, 2.8], [0.8, 2.8], [0.55, 4.6], [0, 4.6]], 0, 0, -3, DARK, MP).box(1.5, 2, 1.4, 0, 2, -3.4, IRON, { lod: 1, bevel: 0.14 });
+      const turn: Opt = { move: { kind: SPIN, at: [0, 0, -3], a: 1.3 } };
+      k.box(6.2, 1.9, 0.36, 0, 5.6, -3, PALE, { ...MP, ...turn, bevel: 0.12 }).box(5.4, 0.2, 0.44, 0, 6.05, -2.96, WHITE, { ...shine(1.1, 2), ...turn }).box(5.4, 0.2, 0.44, 0, 5.2, -2.96, WHITE, { ...shine(1.1, 2), ...turn }).box(1, 1.3, 0.7, 0, 5.4, -3.4, DARK, { ...M, ...turn });
+      k.box(1.9, 0.9, 1, 0, 1.6, 2, DARK, M).box(1.2, 0.36, 0.12, 0, 1.68, 2.54, "#9fe0ff", { ...SP, glow: 1 });
+      const up = Math.sin(0.6), out = Math.cos(0.6);
+      k.muzzle(4.3, 2.9 + up * 5.04, out * 5.04).muzzle(-4.3, 2.9 + up * 5.04, out * 5.04);
+    },
+  },
+
   jotun: {
     ty: 32,
     body: (k) => {

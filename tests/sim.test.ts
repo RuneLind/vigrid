@@ -94,7 +94,7 @@ describe("economy and building", () => {
   });
 
   describe.each<{ from: DefId; small: DefId; large: DefId; other: DefId; added: DefId[] }>([
-    { from: "land_factory", small: "scout", large: "tank", other: "raider", added: ["heavy_tank", "sniper", "engineer_2"] },
+    { from: "land_factory", small: "scout", large: "tank", other: "raider", added: ["heavy_tank", "sniper", "engineer_2", "heavy_flak"] },
     { from: "air_factory", small: "fighter", large: "bomber", other: "bomber", added: ["heavy_fighter", "heavy_bomber"] },
   ])("an upgraded $from", ({ from, small, large, other, added }) => {
     const one = DEFS[from], up = DEFS[one.build!.options.find((id) => DEFS[id].from)!], rich = (s: Sim) => Object.assign(s.players[0]!, { metal: 900, energy: 900 });
@@ -1005,6 +1005,39 @@ describe("the script's upgrades", () => {
     for (let n = 0; n <= 3; n++) { expect([n, t.asks() === "flak"]).toEqual([n, n < 3]); t.put("flak"); }
   });
 
+  /** What a land factory of that level makes with so many aircraft in sight, and with those units of its own. No army, so it has no upgrade ahead. */
+  const against = (level: "land_factory" | "land_factory_2", foe: DefId, foes: number, own: DefId[] = []) => {
+    const t = base(0); t.f.def = DEFS[level]; t.p.incM = 20;
+    for (const id of ["scout", ...own] as DefId[]) t.put(id);
+    for (let i = 0; i < foes; i++) near(t, foe, 560, true, i * 25);
+    return t;
+  };
+
+  test("against bombers an upgraded factory makes a Heimdall when as much anti-air is missing as one costs", () => {
+    // 3.6 Skjolds
+    expect([against("land_factory_2", "bomber", 4).asks(), against("land_factory_2", "bomber", 3).asks(), against("land_factory_2", "bomber", 4, ["flak"]).asks(), against("land_factory_2", "bomber", 5, ["flak"]).asks()]).toEqual(["heavy_flak", "flak", "flak", "heavy_flak"]);
+    expect([against("land_factory", "bomber", 4).asks(), against("land_factory_2", "fighter", 4).asks()]).toEqual(["flak", "flak"]); // it takes the upgrade, and fighters do an army no harm
+  });
+
+  test("anti-air counts by metal: as much of it as a Skjold for each aircraft, in Skjolds, in Heimdalls or in both", () => {
+    const enough = (foes: number, ...own: DefId[]) => (["land_factory", "land_factory_2"] as const).map((level) => !["flak", "heavy_flak"].includes(against(level, "bomber", foes, own).asks()!));
+    expect([enough(1), enough(3, "heavy_flak"), enough(4, "heavy_flak"), enough(4, "heavy_flak", "flak"), enough(5, "heavy_flak", "flak"), enough(3, "flak", "flak"), enough(3, "flak", "flak", "flak")]).toEqual([true, true, false, true, false, false, true].map((v) => [v, v]));
+  });
+
+  test("a Heimdall on order counts, so two factories do not both make one against the same bombers", () => {
+    const t = against("land_factory_2", "bomber", 4), at = t.s.findPlacement("land_factory", t.b.x - 120, t.b.z)!, g = t.s.spawn("land_factory_2", 0, at.x, at.z, 1);
+    t.ai.tick();
+    expect([t.f, g].map((f) => f.queue[0]!.def)).toEqual(["heavy_flak", "flak"]); // half a Skjold is still missing
+    t.f.queue = []; g.queue = []; g.making = { def: "heavy_flak", progress: 0.4 };
+    expect(t.asks()).toBe("flak");
+  });
+
+  test("Heimdalls go along when the army attacks", () => {
+    const t = base(0), team = [...Array.from({ length: 5 }, () => t.put("tank")), t.put("heavy_flak")];
+    t.ai.tick();
+    for (const u of team) expect([u.def.id, u.orders[0]?.t, t.ai["attacking"].has(u.id)]).toEqual([u.def.id, "attackMove", true]);
+  });
+
   /** A base with the Jarl, some Brokks and nothing the script would build, except an extractor on each of `spots` metal spots. */
   const crewed = (level: Level = "normal", spots = 0, brokks = 4) => {
     const t = base(7, level, brokks), us = t.s.units.filter((u) => u.owner === 0 && u.def.build && u.def.cls !== "building");
@@ -1708,7 +1741,7 @@ describe("the script's upgrades", () => {
     });
 
     test("in a match it gets to a fusion plant, a Forge and a Jotun", () => {
-      const s = duel(9), ai = [0, 1].map((p) => new SkirmishAI(s, p, "normal")), got = new Set<string>();
+      const s = duel(134), ai = [0, 1].map((p) => new SkirmishAI(s, p, "normal")), got = new Set<string>();
       while (!s.over && s.tick < 12000 && !got.has("jotun")) { ai.forEach((a) => a.tick()); s.step(); s.fx.length = 0; for (const u of s.units) if (u.progress >= 1) got.add(u.def.id); }
       expect(["engineer_2", "fusion", "forge", "jotun"].filter((id) => !got.has(id))).toEqual([]);
     }, 60000);

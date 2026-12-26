@@ -45,13 +45,21 @@ describe("what the script is asked for", () => {
     expect(() => read(["tank:jotun", "7000"])).toThrow("jotun costs 5200 at 7000 metal");
     expect(() => read(["tank:commander", "3500"])).toThrow("not a pair");
     expect(() => read(["tank:nobody"])).toThrow("not a pair");
+    for (const parts of ["*0", "*", "*-1", "*1.5", "*2*2", "*x"]) expect(() => read([`tank${parts}:tank`])).toThrow("not a pair");
+    expect(() => read(["tank*19+sniper*1:tank", "2800"])).toThrow("2800 metal buys no sniper in tank*19+sniper*1: its share is 140");
   });
 
   test("and takes the rest", () => {
     expect(read(["--maps", "7-7", "tank:tank+sniper", "2800"])).toEqual({ names: ["tank:tank+sniper"], sizes: [2800], from: 7, to: 7, full: false });
     expect(read(["tank:heavy_tank+artillery"]).full).toBe(true); // at 3500 metal the second is 13% too dear
     const all = read([]);
-    expect([all.names.length, all.sizes.length, all.from, all.to, all.full]).toEqual([8, 5, 1, 40, true]);
+    expect([all.names.length, all.sizes.length, all.from, all.to, all.full]).toEqual([10, 5, 1, 40, true]);
+  });
+
+  test("a kind has as many parts of the metal as it says, and one if it says nothing", () => {
+    const army = (name: string, metal: number) => { const { sim } = stage(9); let n = ""; const step = sim.step.bind(sim); sim.step = () => { n ||= (["tank", "flak"] as const).map((id) => sim.units.filter((u) => u.owner === 0 && u.def.id === id).length).join(); step(); }; fight(sim, [name, "tank"], metal); return n; };
+    // 220 metal for a Huskarl and 125 for a Skjold
+    expect([army("tank*2+flak*1", 3000), army("tank*2+flak", 3000), army("tank+flak", 3000), army("tank*1+flak*1", 3000), army("tank*4+flak*4", 3000), army("tank*1+flak*3", 3000)]).toEqual(["9,8", "9,8", "7,12", "7,12", "7,12", "3,18"]);
   });
 
   test("a pair or a size that is named twice is fought once", () => {
