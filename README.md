@@ -168,13 +168,13 @@ Esc goes back. Only the game's own page can read recordings from the server.
 
 ## Filming a battle
 
-`bun film/film.ts` makes a film of a minute and a half, with the game's own graphics, and with sound and music that are computed in code. It needs [ffmpeg](https://ffmpeg.org) and the Chromium that Playwright keeps, or another one in `CHROME`, and puts everything into `films/`, which is not in git. `--draft` makes the same film, small and quick.
+`bun film/film.ts` makes a film of a minute and a half, with the game's own graphics, and with sound and music that are computed in code. It needs a Mac with an Apple chip, [ffmpeg](https://ffmpeg.org) and the Chromium that Playwright keeps, or another one in `CHROME`. Everything goes into `films/`, which is not in git. Run only one at a time. `--draft` makes the same film, small and quick.
 
 The battle is set up for it: both bases stand, both armies are drawn up, orders are given at fixed times, and nobody runs out of metal or energy. So it goes the same way every time, and a shot can be filmed again until it is right. The game's own rules decide the fighting, but the script helps in some places: some units cannot die before their time, and some explosions are larger than in a match or come later. `film/war.ts` has the armies and their orders, and `film/shots.ts` has the shots: where the camera is, for how long, and how fast time goes.
 
 ```sh
 bun film/film.ts --look fall     # a few pictures of one shot, to see what a change does
-bun film/film.ts fall --join     # films that shot again, and puts the film together with it
+bun film/film.ts fall --join     # films that shot again, and puts the film together with it and the others from before
 bun film/sound.ts                # only sound and music, to hear what a change to them does
 bun film/film.ts --pictures      # large pictures with the game's name on them, to show the film with
 ```

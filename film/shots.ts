@@ -9,7 +9,7 @@ export const STAGES = { war: () => war(SEED), siege: () => siege(SEED), duel: ()
 
 export interface Shot {
   name: string;
-  /** one of those below, or one of its own */
+  /** one of those above, or one of its own */
   stage: keyof typeof STAGES | (() => Stage);
   /** time of the match at which it begins, in seconds */
   from: number;

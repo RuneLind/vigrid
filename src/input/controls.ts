@@ -112,6 +112,8 @@ export class Controls {
   /** The controls, and the tech tree: by their keys or their buttons. */
   help(): void { this.letGo(); this.hooks.help(); }
   tree(): void { this.letGo(); this.hooks.tree(); }
+  /** The last screen of the match comes up. Under it the fog is lifted, for a look around. */
+  done(): void { this.letGo(); this.setFog(false); this.look(-1); }
   /** What is held down counts no more: from now on another window or a dialog has the mouse and the keys. */
   private letGo(): void { this.keys.clear(); this.fingers.clear(); this.down = this.box = this.stroke = this.overlay.line = this.turn = null; this.shift(false); }
   /** The way of the selected units is on show as long as Shift is down, or what stands for it. */
@@ -173,8 +175,8 @@ export class Controls {
     const v = dt * 900, k = this.keys;
     const dx = (k.has("ArrowRight") ? v : 0) - (k.has("ArrowLeft") ? v : 0), dy = (k.has("ArrowDown") ? v : 0) - (k.has("ArrowUp") ? v : 0);
     if (dx || dy) this.scene.cam.pan(dx, dy);
-    if (k.has("+") || k.has("=")) this.scene.cam.zoom(Math.exp(-dt * 2.4), this.mx, this.my);
-    if (k.has("-")) this.scene.cam.zoom(Math.exp(dt * 2.4), this.mx, this.my);
+    if (k.has("+") || k.has("=")) this.zoom(Math.exp(-dt * 2.4));
+    if (k.has("-")) this.zoom(Math.exp(dt * 2.4));
     for (const id of this.overlay.selected) if (!this.sim.get(id)) this.overlay.selected.delete(id);
     const place = this.overlay.place?.def;
     if ((this.buildKeys && !foreman(this.selection, this.me)) || (place && !this.selection.some((u) => u.owner === this.me && starts(u.def, place)))) this.cancel(); // the last builder died, or the last that can build this
@@ -203,17 +205,17 @@ export class Controls {
     e.preventDefault();
     this.mx = e.clientX; this.my = e.clientY;
     const a = readWheel(e as WheelEvent & { wheelDeltaY?: number }, this.prefs);
-    if (a.kind === "pan") this.scene.cam.pan(a.dx, a.dy);
-    else if (this.turn?.on) this.scene.cam.zoom(a.factor); // what one goes round is in the middle, and the pointer has got to anywhere
-    else this.scene.cam.zoom(a.factor, e.clientX, e.clientY);
+    if (a.kind === "pan") this.scene.cam.pan(a.dx, a.dy); else this.zoom(a.factor);
   }
+  /** Zooms to the pointer, or to another place in the picture. But while the pointer turns the view to the middle: that is what one goes round, and the pointer has got to anywhere. */
+  private zoom(factor: number, x = this.mx, y = this.my): void { if (this.turn?.on) this.scene.cam.zoom(factor); else this.scene.cam.zoom(factor, x, y); }
   private pinchSafari(e: Event & { scale: number }): void {
     e.preventDefault();
     if (this.fingers.any) return; // Safari tells of two fingers on the glass this way too
     if (e.type === "gesturestart") this.gesture = e.scale;
     else if (e.type === "gesturechange" && e.scale > 0) {
-      const { clientX = this.mx, clientY = this.my } = e as Partial<MouseEvent>;
-      this.scene.cam.zoom((this.gesture / e.scale) ** (1.7 * this.prefs.zoomSpeed), clientX, clientY);
+      const { clientX, clientY } = e as Partial<MouseEvent>;
+      this.zoom((this.gesture / e.scale) ** (1.7 * this.prefs.zoomSpeed), clientX, clientY);
       this.gesture = e.scale;
     }
   }

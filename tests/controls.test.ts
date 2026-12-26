@@ -983,6 +983,32 @@ describe("the angle of the view", () => {
     expect(roll({ ctrlKey: true })).toEqual(["zoom at 500 200"]); h.pull(at(300, 330)); expect(h.went()).toEqual([]); // two fingers that pinch look like Ctrl and a wheel
   });
 
+  test("so does two fingers on a touchpad in Safari, and + and − with Ctrl held, but fingers on the glass zoom where they are", async () => {
+    const { s } = setup(), h = await hands(s, [], -1), held = { ctrlKey: true }, pinch = (scale: number) => ["gesturestart", "gesturechange"].forEach((type, i) => page.emit(type, { type, scale: i ? scale : 1, clientX: 510, clientY: 220, preventDefault() {} }));
+    const ways: Record<string, () => void> = { wheel: () => h.wheel({ x: 500, z: 200 }, { deltaY: 10, wheelDeltaY: -30, ...held }), apart: () => pinch(2), together: () => pinch(0.5), ...Object.fromEntries(["+", "=", "-"].map((k) => [k, () => { key(k, held); h.c.update(0.1); key(k, held, "keyup"); }])) };
+    const each = () => Object.entries(ways).map(([way, go]) => { h.went(); go(); return `${way}: ${h.went().map((w) => w.replace(/^zoom [\d.]+ /, "")).join()}`; }), all = (where: string, pinched = where) => Object.keys(ways).map((way) => `${way}: ${/apart|together/.test(way) ? pinched : where}`);
+    h.pull(at(500), held); h.c["my"] = 200; expect(each()).toEqual(all("at 500 200", "at 510 220"));
+    h.pull([{ x: 540, z: 200 }, { x: 500, z: 200 }], held); expect(each()).toEqual(all("at the middle"));
+    h.finger.down({ x: 100, z: 300 }, 1); h.finger.down({ x: 200, z: 300 }, 2); h.went(); h.finger.move({ x: 300, z: 300 }, 2); expect(h.went()).toEqual(["pan -50 0", "zoom 0.5 at 200 300"]); h.finger.up({ x: 300, z: 300 }, 2); h.finger.up({ x: 100, z: 300 }, 1);
+    key("Control", {}, "keyup"); h.pull([{ x: 500, z: 200 }]); expect(each()).toEqual(all("at 500 200", "at 510 220"));
+  });
+
+  test("whatever opens over a match ends a turn that has begun, and lets go of the keys: the help, the tech tree and the last screen", async () => {
+    const { s } = setup(), h = await hands(s, [], 0), held = { metaKey: true }, on = { ...held, target: {} }; s.over = { winner: 0 };
+    for (const [name, open] of [["help", () => h.c.help()], ["tree", () => h.c.tree()], ["end", () => h.c.done()]] as const) {
+      key("ArrowLeft"); h.pull(at(300, 330), held); h.c.update(0.1); expect([name, h.went()]).toEqual([name, ["turn 30 0", "pan -90 0"]]);
+      open(); h.pull(at(360, 500), on); h.c.update(0.1); expect([name, h.went()]).toEqual([name, []]);
+      h.pull(at(360, 390), held); expect([name, h.went()]).toEqual([name, ["turn 30 0"]]); key("Meta", {}, "keyup"); // back on the map it begins anew
+    }
+    const main = await Bun.file(new URL("../src/main.ts", import.meta.url)).text(), last = main.slice(main.indexOf("private finish()"), main.indexOf(`("end").showModal()`)); expect(last).toContain("this.ctl.done()");
+  });
+
+  test("when the last screen comes up both sides are in sight, without fog", async () => {
+    const { s } = setup(), h = await hands(s, [], 0); expect(h.c.overlay.viewer).toBe(0); s.over = { winner: 0 };
+    h.c.done(); expect([h.c.overlay.viewer, h.c.eyes]).toEqual([ALL, 0]);
+    const w = await hands(s, [], -1); w.c.setFog(true); expect(w.c.overlay.viewer).toBe(BOTH); w.c.done(); expect(w.c.overlay.viewer).toBe(ALL);
+  });
+
   test("it begins on the map, not on a panel", async () => {
     const { s } = setup(), h = await hands(s, [], -1);
     h.pull(at(300, 330, 360), { metaKey: true, target: {} }); expect(h.went()).toEqual([]);

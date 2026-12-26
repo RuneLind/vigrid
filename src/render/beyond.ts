@@ -50,7 +50,7 @@ vec2 wideUv(vec2 p){ return (p - ${(world / 2).toFixed(1)})/WIDE + .5; }`;
 
 /**
  * What one sees who looks along the ground and out over the edge of the map: the sky, and mountains with fjords all around. Nobody can
- * go there. From the usual angle, which is from above, none of it is ever in the picture.
+ * go there. The usual angle shows a strip of what is outside too, at the edge of the map. There it stays dark, and none of this is drawn.
  */
 export class Beyond {
   readonly group = new THREE.Group();

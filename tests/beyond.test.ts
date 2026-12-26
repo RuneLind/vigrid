@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { ClampToEdgeWrapping, CubeCamera, Mesh, ShaderLib, ShaderMaterial, Vector3, type Camera, type InstancedMesh, type Material, type Object3D } from "three";
-import { Frame } from "../src/render/frame.ts";
 import { Scene3D } from "../src/render/scene.ts";
 import { FOG, shared } from "../src/render/terrain.ts";
 import { water } from "../src/render/water.ts";
@@ -102,16 +101,8 @@ test("the fog of war goes on outside the map as it is at the edge, on the land, 
   const { wrapS, wrapT } = shared.uFog.value!; expect([wrapS, wrapT]).toEqual([ClampToEdgeWrapping, ClampToEdgeWrapping]); // that is where it is looked up from out there
 }, 30000);
 
-test("the mist over the lakes has a number for every height of the eye, and the right one", () => {
-  const code = new Frame()["toScreen"].fragmentShader, line = /float ([^;]*\blow = [^;]*);/.exec(code)![1]!;
-  // with the numbers of a graphics card, where e to the 89 is more than there is, and e to the -88 is nothing
-  const f = Math.fround, exp = (x: number) => { const y = f(Math.exp(f(x))); return Math.abs(y) < 1.2e-38 ? 0 : y; }, low = new Function("uEye", "uHaze", "ray", "far", "exp", "max", "abs", `let ${line}; return low;`) as (...a: unknown[]) => number;
-  /** how much of the mist there is on the way from one height to another, added up in small steps */
-  const sum = (from: number, to: number, w: number) => { let s = 0; const N = 20000; for (let i = 0; i < N; i++) s += Math.exp(-(from + ((to - from) * (i + 0.5)) / N) / w) / N; return s; };
-  const wrong: unknown[] = [];
-  for (const w of [30, 60]) for (const from of [0, 3, 60, 800, 2600, 2700, 4000, 6000]) for (const to of [-5, 0, 3, 90, 400, 2600, 6000]) for (const far of [6500, 9000]) {
-    const got = low({ y: from }, { w }, { y: (to - from) / far }, far, exp, Math.max, Math.abs), right = sum(from, to, w);
-    if (!(Math.abs(got - right) < 1e-3 + right * 0.01)) wrong.push([w, from, to, got, right]);
-  }
-  expect(wrong).toEqual([]);
-});
+test("the air takes away colour over long distances from a low angle, and not at all from the usual one", () => {
+  const { scene, frame } = watched(), haze = () => { const { value } = scene["frame"]["toScreen"].uniforms.uHaze as { value: { toArray(): number[] } }; return value.toArray(); };
+  frame(0); expect(haze()[0]).toBe(0);
+  frame(); expect(haze().filter((v) => !(v > 0))).toEqual([]); // what is 0 there would be worked out for each dot, and never be seen
+}, 30000);

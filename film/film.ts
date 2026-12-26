@@ -7,8 +7,9 @@
  *   bun film/film.ts --look [shot ...]   some pictures of each shot on one sheet, or of the shots named
  *   bun film/film.ts --look --at 1.5,3 shot   the pictures at these seconds of it
  *   bun film/film.ts --pictures [name ...]   the pictures in `pictures.ts`, each with the name of the game on it and without
- *   options: --size 2560x1440, --fps 60, --parts 8 (pictures laid over each other for one frame, 64 of them with --pictures), --at-once 4
- * Needs ffmpeg, and the Chromium that Playwright keeps, or CHROME=<path>.
+ *   options: --size 2560x1440, --fps 60, --parts 8 (pictures laid over each other for one frame, 64 of them with --pictures), --at-once 4, --out films,
+ *            and with --look: --of 4 (pictures of each shot), --full (as large as --size)
+ * Needs a Mac with an Apple chip, ffmpeg, and the Chromium that Playwright keeps, or CHROME=<path>. Only one run at a time.
  */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";

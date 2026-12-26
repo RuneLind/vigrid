@@ -20,7 +20,7 @@ const STEPS = 5;
 const SHADE_TO = 1000;
 
 /** From above one looks through too little air to see it. */
-const NO_HAZE = new THREE.Vector4(0, 0, 0, 1);
+const NO_HAZE = new THREE.Vector2();
 
 /** Fits light of any strength in `gl_FragColor` to what a screen can show. */
 export const FIT = /* glsl */ `
@@ -61,8 +61,7 @@ export class Frame {
   private glow = Array.from({ length: STEPS }, () => this.soft(BRIGHT.format, BRIGHT.type));
   private range = { value: new THREE.Vector2() };
   private strat = { value: 0 };
-  /** where the camera is, and how it is turned */
-  private eye = { value: new THREE.Vector3() };
+  /** how the camera is turned */
   private turn = { value: new THREE.Matrix3() };
   /** size in CSS pixels */
   private w = 4;
@@ -119,19 +118,17 @@ export class Frame {
     void main(){ gl_FragColor = vec4((get(0., 0.)*4. + (get(-1., 0.) + get(1., 0.) + get(0., -1.) + get(0., 1.))*2. + get(-1., -1.) + get(1., -1.) + get(-1., 1.) + get(1., 1.))/16.*uShare, 1.); }`, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, transparent: true });
 
   /** The last step writes to the screen. */
-  private toScreen = pass({ tWorld: { value: null }, tAir: { value: null }, tShade: { value: null }, tGlow: { value: null }, uStrat: this.strat, uShade: { value: 1 }, tDepth: { value: null }, uRange: this.range, uTan: behind.uTan, uEye: this.eye, uTurn: this.turn, uHaze: { value: new THREE.Vector4() }, uRaw: { value: false } }, /* glsl */ `varying vec2 vUv; uniform sampler2D tWorld, tAir, tShade, tGlow, tDepth; uniform bool uRaw; uniform float uStrat, uShade; uniform vec2 uRange, uTan; uniform vec3 uEye; uniform mat3 uTurn; uniform vec4 uHaze; ${SKY}${HEAVEN}
+  private toScreen = pass({ tWorld: { value: null }, tAir: { value: null }, tShade: { value: null }, tGlow: { value: null }, uStrat: this.strat, uShade: { value: 1 }, tDepth: { value: null }, uRange: this.range, uTan: behind.uTan, uTurn: this.turn, uHaze: { value: new THREE.Vector2() }, uRaw: { value: false } }, /* glsl */ `varying vec2 vUv; uniform sampler2D tWorld, tAir, tShade, tGlow, tDepth; uniform bool uRaw; uniform float uStrat, uShade; uniform vec2 uRange, uTan; uniform mat3 uTurn; uniform vec2 uHaze; ${SKY}${HEAVEN}
     void main(){
       vec3 c = texture2D(tWorld, vUv).rgb; vec4 air = texture2D(tAir, vUv);
       float light = dot(c, vec3(.3, .55, .15)), shade = mix(1., texture2D(tShade, vUv).r, uShade*(1. - .55*smoothstep(.25, 1.4, light)));
       c *= mix(vec3(shade), vec3(1.), vec3(.0, .02, .06)*(1. - shade)); // what light is left there comes from the sky
       if (uHaze.x > 0.) {
         float d = texture2D(tDepth, vUv).r;
-        if (d < 1.) { // the air shows over long distances: it takes away the blue first, and gives its own colour. Mist lies low
+        if (d < 1.) { // the air shows over long distances: it takes away the blue first, and gives its own colour
           vec3 ray = uTurn*vec3((vUv*2. - 1.)*uTan, -1.); float far = uRange.x*uRange.y/(uRange.y - (uRange.y - uRange.x)*d)*length(ray); ray = normalize(ray);
-          float up = max(uEye.y, 0.)/uHaze.w, drop = ray.y*far/uHaze.w, low = abs(drop) < .001 ? exp(-up) : (exp(-up) - exp(-up - drop))/drop;
-          float thick = max(0., far - uHaze.y)*uHaze.x, mist = max(0., far - uHaze.y)*uHaze.z*min(low, 1.);
-          vec3 sky = heaven(normalize(vec3(ray.x, .02, ray.z)));
-          c = c*exp(-(thick*vec3(.72, .95, 1.25) + mist)) + sky*(1. - exp(-(thick*vec3(.80, .98, 1.20) + mist)));
+          float thick = max(0., far - uHaze.y)*uHaze.x;
+          c = c*exp(-thick*vec3(.72, .95, 1.25)) + heaven(normalize(vec3(ray.x, .02, ray.z)))*(1. - exp(-thick*vec3(.80, .98, 1.20)));
         }
       }
       c = c*air.a + air.rgb + texture2D(tGlow, vUv).rgb*.11;
@@ -176,11 +173,11 @@ export class Frame {
    * @param world what is lit, with a camera that is `dist` from the ground. strat: 0 on the battlefield, 1 on the strategic map.
    * @param air fire and smoke
    * @param signs what is drawn for the player: routes, rings, icons
-   * @param haze how thick the air is for each unit of distance, how far away that begins, how thick the mist is at the height of the lakes, and how high it goes
+   * @param haze how thick the air is for each unit of distance, and how far away that begins
    */
   draw(gl: THREE.WebGLRenderer, world: THREE.Scene, air: THREE.Scene, signs: THREE.Scene, cam: THREE.PerspectiveCamera, dist: number, strat: number, haze = NO_HAZE): void {
     const up = Math.tan((cam.fov * Math.PI) / 360), auto = gl.autoClear, shaded = !this.now.plain && dist < SHADE_TO;
-    this.eye.value.setFromMatrixPosition(cam.matrixWorld); this.turn.value.setFromMatrix4(cam.matrixWorld);
+    this.turn.value.setFromMatrix4(cam.matrixWorld);
     this.range.value.set(cam.near, cam.far); behind.uTan.value.set(up * cam.aspect, up); this.strat.value = strat;
     gl.info.reset();
     gl.setRenderTarget(this.world);

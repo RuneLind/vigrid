@@ -33,7 +33,7 @@ const HP = [new THREE.Color("#e2483a"), new THREE.Color("#e6b13c"), new THREE.Co
 
 /** Models are drawn in full when the camera is nearer than the first of these, and further out in the simpler versions, see `Level` in `kit.ts`. The same for their shadows. Buildings are large, and show their walls as far out as `WALLS`. */
 const SEEN = [170, 400, 560], CAST = [0, 150, 400], WALLS = 740;
-/** From a low angle one sees all the way across the map. What is further away than this shows its hit points only if it is selected. */
+/** From a low angle one sees all the way across the map. What is further away than this shows its hit points only if it is selected or pointed at. */
 const BARS = 800;
 /** How good the picture is. A film has time for more than a match, see `film/`. */
 export interface Quality {
@@ -173,7 +173,7 @@ export class Scene3D {
   /** what lies outside the map. Made when somebody first looks that way */
   private beyond: Beyond | null = null;
   /** see `draw` in `Frame` */
-  private haze = new THREE.Vector4();
+  private haze = new THREE.Vector2();
   private icons = new Sprites("icons", 2600);
   private bars = new Sprites("bars", 900);
   private rings: Rings;
@@ -563,7 +563,7 @@ export class Scene3D {
     if (free) this.beyond ??= new Beyond(this.sim.map, this.scene);
     if (this.beyond) this.beyond.group.visible = free > 0;
     shared.uFree.value = this.beyond ? free : 0;
-    this.haze.set(free * 0.00016, c.dist * 1.3, 0, 30);
+    this.haze.set(free * 0.00016, c.dist * 1.3);
     this.camera.near = Math.max(2, c.dist * (0.08 - 0.07 * free));
     this.camera.far = c.dist * 3 + 1200 + free * 9000;
     this.camera.updateProjectionMatrix();

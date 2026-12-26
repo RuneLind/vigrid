@@ -184,7 +184,7 @@ class Match {
 
   private finish(): void {
     const { sim } = this, w = sim.over!.winner, me = this.ctl.side;
-    this.ctl.setFog(false); this.ctl.look(-1); // lift the fog for a look around
+    this.ctl.done();
     $("end-title").textContent = me < 0 ? `${sim.players[w]?.name ?? "Nobody"} wins` : w === me ? "Victory" : "Defeat";
     $("end-text").textContent = `${sim.players[1 - w]?.name === "You" ? "Your" : `${sim.players[1 - w]?.name}'s`} commander fell after ${mmss(sim.time)}.`;
     const row = (t: string, f: (p: Sim["players"][number]) => number) => el("tr", {}, el("td", { textContent: t }), ...sim.players.map((p) => el("td", { textContent: Math.round(f(p)).toLocaleString("en") })));

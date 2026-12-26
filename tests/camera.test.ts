@@ -323,7 +323,7 @@ describe("the angle, for one who watches", () => {
     const q = turned(0, -1e4); q.pan(0, -15); q.update(1 / 60); expect(to(q, 300, 600)).toBeLessThan(1.5); // and so does who watches, as soon as the map stands still
   });
 
-  test("a jump forgets where the view was going, and the hill that had lifted the eye", () => {
+  test("a jump forgets where the view was going, and what a hill had lifted the eye by sinks away", () => {
     const wall = (x: number) => (x > 1000 && x < 1060 ? 190 : 0), c = new StrategicCamera(wall, SIZES.normal); c.w = 1440; c.h = 860;
     c.jump(960, 1000, 200); c.orbit(-300, -1000); settle(c); settle(c); const low = 7 * RAD; expect(c.tilt).toBeGreaterThan(low + 0.5); c.zoom(0.97, 720, 500); settle(c); settle(c); expect(c["calm"]).toBe(true); expect(c.tilt).toBeGreaterThan(low + 0.5);
     for (const go of [() => c.zoom(0.8, 200, 700), () => c.flyTo(1800, 300, 500)]) { go(); c.update(1 / 60); c.jump(400, 1500, 300); settle(c); settle(c); settle(c); expect([c.x, c.y, c.z, c.dist, c.tilt, c["calm"]]).toEqual([400, 0, 1500, 300, expect.closeTo(low, 9), false]); }
