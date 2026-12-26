@@ -64,6 +64,7 @@ export class Controls {
   private keys = new Set<string>();
   private lastClick = { t: 0, id: 0 };
   private idleAt = 0;
+  /** how far the pinch has come that Safari tells of. 0: it is one of fingers on the glass, which `fingers` follows */
   private gesture = 1;
   private onMap = false;
   private alt = false;
@@ -211,9 +212,9 @@ export class Controls {
   private zoom(factor: number, x = this.mx, y = this.my): void { if (this.turn?.on) this.scene.cam.zoom(factor); else this.scene.cam.zoom(factor, x, y); }
   private pinchSafari(e: Event & { scale: number }): void {
     e.preventDefault();
-    if (this.fingers.any) return; // Safari tells of two fingers on the glass this way too
-    if (e.type === "gesturestart") this.gesture = e.scale;
-    else if (e.type === "gesturechange" && e.scale > 0) {
+    if (this.fingers.any) this.gesture = 0; // and it stays so when a screen opens in the middle of it, which lets go of the fingers
+    else if (e.type === "gesturestart") this.gesture = e.scale;
+    else if (e.type === "gesturechange" && e.scale > 0 && this.gesture) {
       const { clientX, clientY } = e as Partial<MouseEvent>;
       this.zoom((this.gesture / e.scale) ** (1.7 * this.prefs.zoomSpeed), clientX, clientY);
       this.gesture = e.scale;

@@ -7,10 +7,10 @@ import { fill, pass } from "./frame.ts";
 import { growth, type Kind } from "./plants.ts";
 import { HEAVEN, SKY } from "./sky.ts";
 import { SHAPED } from "./relief.ts";
-import { COVER, LAND, NOISE, SNOW } from "./soil.ts";
+import { BEACH, COVER, EARTH, LAND, NEEDLES, NOISE, SNOW, STONE } from "./soil.ts";
 import { FOG, shared } from "./terrain.ts";
 import { LAKE } from "./water.ts";
-import { leafMaterial } from "./woods.ts";
+import { leafMaterial, TIMBER } from "./woods.ts";
 
 /** Edge of the land around the map, in units. The map lies in the middle of it. */
 const WIDE = 17000;
@@ -22,6 +22,8 @@ const GROW = 1.033, STEP = 8;
 const OUTSIDE = 1;
 /** Trees stand this far out. Further away they are only a colour. */
 export const WOODED = 1150;
+/** How high up, this far outside: as far as the snow of the map goes on there, no higher than on the map. */
+const GROWS = /* glsl */ `float timber(float d){ return mix(${TIMBER.toFixed(1)}, 200., smoothstep(420., 600., d)); }`;
 /** They come in squares of this size. */
 const SQUARE = 640;
 interface Grove { squares: THREE.InstancedMesh[]; /** how thick they stand, over the map and all the land with trees around it */ thick: THREE.DataTexture }
@@ -173,13 +175,15 @@ function slopes(size: Size, uForm: { value: THREE.Texture }, thick: THREE.Textur
         vec3 c = mix(vec3(.112, .124, .050), vec3(.150, .128, .078), smoothstep(30., 150., h + g3.r*20.))*(.72 + .56*g3.r);
         float stand = texture2D(uThick, (p + ${WOODED.toFixed(1)})/(WORLD + ${(WOODED * 2).toFixed(1)})).r, wood = mix(smoothstep(.30, .75, stand + (g3.r - .5)*.5)*.75, smoothstep(.44, .56, g1.a*.55 + g2.r*.45), smoothstep(${(WOODED * 0.75).toFixed(1)}, ${WOODED.toFixed(1)}, d))*(1. - smoothstep(90., 210., h))*smoothstep(.72, .86, n0.y)*smoothstep(3., 9., vW.y);
         c = mix(c, vec3(.032, .050, .020)*(.45 + 1.1*g3.r), wood);
-        // it begins with the grass, the rock and the snow that the map ends with
-        float blur = mix(2., 5.5, smoothstep(0., 130., d)), in_ = exp2(blur)/WORLD; vec4 near = textureLod(uColor, clamp(p/WORLD, in_, 1. - in_), blur); c = mix(near.rgb*near.rgb*(.72 + .56*g3.r), c, smoothstep(0., 190., d + (g2.r - .5)*90.));
+        // it begins with what the map ends with: grass, earth, what falls from trees, scree, sand along the water, rock and snow
+        float blur = mix(2., 5.5, smoothstep(0., 130., d)), in_ = exp2(blur)/WORLD, inland = smoothstep(40., 500., d); vec2 last = clamp(p/WORLD, in_, 1. - in_); vec4 near = textureLod(uColor, last, blur), part = textureLod(uParts, last, blur - 1.);
+        c = mix(mix(mix(mix(near.rgb*near.rgb, ${EARTH}, part.r), ${NEEDLES}, part.a), ${STONE}, part.g)*(.72 + .56*g3.r), c, smoothstep(0., 190., d + (g2.r - .5)*90.));
+        c = mix(c, ${BEACH}*(.72 + .56*g3.r), mix(part.b, sandy(vW.y, g3.r, g2.r), smoothstep(0., 40., d))*(1. - inland));
         // bare rock where it is steep, in bands, and snow on all that holds it
         float steep = n0.y + (g2.r - .5)*.20 + (g3.r - .5)*.12 + (r2.a - .5)*.20, rock = max(1. - smoothstep(.74, .86, steep), rocky(near.a, n0.y)*(1. - smoothstep(40., 160., d + (g2.r - .5)*90.)));
         c = mix(c, vec3(.138, .134, .134)*(.30 + 1.35*r1.g)*(.40 + 1.2*r2.g), rock);
         float snow = smoothstep(.40, .60, smoothstep(170., 360., h) + (g3.r - .5)*.5 + (r2.a - .5)*.4)*smoothstep(.66, .79, steep + smoothstep(400., 1300., h)*.06); c = mix(c, vec3(.60, .66, .72)*(.90 + .2*g3.r), snow);
-        c = mix(c, vec3(.150, .138, .112), (1. - smoothstep(1., 6., vW.y + g3.r*3.))*.7); // shingle along the fjords
+        c = mix(c, vec3(.150, .138, .112), (1. - smoothstep(1., 6., vW.y + g3.r*3.))*.7*inland); c = mix(soaked(c, vW.y), c, inland); // shingle along the fjords
         float white = snowy(vW.y, n0.y, texture2D(uSoil, p/61.).r, texture2D(uSoil, mat2(.28,.96,-.96,.28)*p/223.).r)*(1. - smoothstep(200., 600., d)); snow = max(snow, white); c = mix(c, ${SNOW}*(.94 + .12*g3.r), smoothstep(.36, .60, white));
         vec3 rough = vec3(g3.g - .5, 0., g3.b - .5)*.8 + vec3(g2.g - .5, 0., g2.b - .5)*.7; facing = normalize(n0 - rough*(1. - snow*.5) - vec3(r1.g - .5, 0., r2.g - .5)*.9*(1. - snow));
         diffuseColor.rgb = c;`)
@@ -221,7 +225,7 @@ function fjords(size: Size, uForm: { value: THREE.Texture }): THREE.Mesh {
 
 /** The woods go on outside the map, in squares, of which only those in the picture are drawn. The shader stands each tree on the land, and leaves out what would stand in the water or in the snow. */
 function woods(map: GameMap, uForm: { value: THREE.Texture }): Grove {
-  const { size, seed } = map, { world } = size, { fbm, noise } = makeNoise(seed * 53 + 17), rng = new Rng(seed + 991), GAP = 13, squares: THREE.InstancedMesh[] = [], o = new THREE.Object3D(), leaves = leafMaterial(size, { uForm, glsl: `uniform sampler2D uForm; ${AT(size)}` });
+  const { size, seed } = map, { world } = size, { fbm, noise } = makeNoise(seed * 53 + 17), rng = new Rng(seed + 991), GAP = 13, squares: THREE.InstancedMesh[] = [], o = new THREE.Object3D(), leaves = leafMaterial(size, { uForm, glsl: `uniform sampler2D uForm; ${AT(size)}${GROWS}` });
   const kinds: Kind[] = ["spruce", "tall", "pine", "birch"], found = new Map<string, { kind: Kind; at: THREE.Matrix4[]; x: number; z: number }>();
   // the same patches as in `Woods`, thinner further out
   const wood = (x: number, z: number) => Math.max(0, Math.min(1, (fbm(x / 210 + 9, z / 210 + 4, 3) + (noise(x / 38, z / 38) - 0.5) * 0.2 - 0.49) / 0.1)) * (0.35 + 0.65 * Math.min(1, Math.max(0, (noise(x / 27 + 3, z / 27 + 11) - 0.34) / 0.24)));

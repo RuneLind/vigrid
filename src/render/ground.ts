@@ -2,12 +2,10 @@ import * as THREE from "three";
 import { sectorSide } from "../llm/places.ts";
 import { CLIFF, LITTER, MEADOW, SAND, SCREE, SLAB, SOIL, SPREAD, TURF } from "./earth.ts";
 import { SHAPE, type Relief } from "./relief.ts";
-import { COVER, LAND, SNOW } from "./soil.ts";
+import { BEACH, COVER, EARTH, LAND, NEEDLES, ROCK, SNOW, STONE } from "./soil.ts";
 import { FOG, shared } from "./terrain.ts";
 
 const f = (n: number) => n.toFixed(4);
-/** The colour of what is not grass, which has one of its own at each place. */
-const EARTH = "vec3(.150, .116, .078)", STONE = "vec3(.168, .158, .146)", BEACH = "vec3(.262, .232, .168)", NEEDLES = "vec3(.088, .078, .050)", ROCK = "vec3(.158, .150, .144)";
 
 /**
  * How the land is painted. From the bottom up: earth, grass, what falls from trees, scree, sand and rock. Each covers what
@@ -70,7 +68,7 @@ export function ground(relief: Relief): THREE.Material {
           white = smoothstep(.36 - soft*.3, .60 + soft*.3, snow); c = mix(c, ${SNOW}*(.94 + .12*g1.r), white);
         }
         // wet along the water, and dark under it
-        c *= 1. - .42*(1. - smoothstep(-.4, 1.7, h)); c = mix(c, vec3(.020, .054, .058), 1. - smoothstep(-13., -.5, h));
+        c = soaked(c, h);
         if (uStrat > 0.) {
           // strategic map: flatter colours, contour lines, sector grid
           float cl = abs(fract(h/11.-.5)-.5) / max(fwidth(h/11.), 1e-4), slope = 1. - n0.y;

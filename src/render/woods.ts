@@ -11,6 +11,8 @@ import { NOISE } from "./soil.ts";
 import { FOG, shared } from "./terrain.ts";
 
 const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math.min(1, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+/** No tree stands higher up than this, where the snow begins. */
+export const TIMBER = 78;
 /** Below these camera distances plants and stones are drawn in full, and in the middle version. */
 const FULL = 220, FAIR = 500, SEEN = 1500;
 const STONY = new Set<Kind>(["rock", "slab", "crag", "ore"]), TREES = new Set<Kind>(["spruce", "tall", "young", "pine", "birch", "dead", "bush"]);
@@ -83,8 +85,8 @@ export class Woods {
     const GAP = 11;
     for (let j = 1; j < world / GAP - 1; j++) for (let i = 1; i < world / GAP - 1; i++) {
       const x = (i + rng.range(0.05, 0.95)) * GAP, z = (j + rng.range(0.05, 0.95)) * GAP, dice = rng.next(), which = rng.next(), size = rng.range(0.72, 1.24), h = H(x, z);
-      if (h < 3.5 || h > 78 || clear(x, z, 36, 150)) continue;
-      const s = steep(x, z), w = wood(x, z), slope = smooth(0.42, 0.62, s) * (1 - smooth(0.95, 1.2, s)) * (1 - smooth(60, 78, h)) * (0.25 + 0.75 * smooth(0.45, 0.6, noise(x / 60 + 5, z / 60 + 8)));
+      if (h < 3.5 || h > TIMBER || clear(x, z, 36, 150)) continue;
+      const s = steep(x, z), w = wood(x, z), slope = smooth(0.42, 0.62, s) * (1 - smooth(0.95, 1.2, s)) * (1 - smooth(60, TIMBER, h)) * (0.25 + 0.75 * smooth(0.45, 0.6, noise(x / 60 + 5, z / 60 + 8)));
       // groups with gaps between them, not an orchard
       const group = 0.35 + 0.65 * smooth(0.34, 0.58, noise(x / 27 + 3, z / 27 + 11));
       if (s > 1.2 || dice > Math.max(w * 0.86 * group, slope * 0.55, 0.004)) continue;
@@ -235,7 +237,7 @@ export function leafMaterial(size: Size, off?: { uForm: { value: THREE.Texture }
       .replace("#include <common>", `#include <common>\nattribute vec4 color; varying vec3 vW, vAt; varying vec4 vTint, vOwn; ${NOISE}${SWAY(size, !!off)}${off?.glsl ?? ""}`)
       // where a tree has fallen, the light falls on the side that is now on top
       .replace("#include <beginnormal_vertex>", "vec3 sky = vec3(instanceMatrix[0].y, instanceMatrix[1].y, instanceMatrix[2].y)/length(instanceMatrix[1].xyz), objectNormal = normalize(mix(sky*1.2 + normal*.5, normal, smoothstep(.2, .9, sky.y)));")
-      .replace("#include <begin_vertex>", "vec3 root = instanceMatrix[3].xyz; float burnt; vec3 transformed = sway(position, root, burnt); vOwn = vec4(hash21(root.xz*.37), hash21(root.zx*.53), burnt, 0.); vTint = color; vAt = position;" + (off ? " vec4 land = textureLod(uForm, wideUv(root.xz), 0.); transformed = land.a < 4. || land.a > 200. || dot(land.xy, land.xy) > .42 ? vec3(0., -9999., 0.) : transformed + vec3(0., land.a/instanceMatrix[1].y, 0.);" : "") + " vW = (instanceMatrix*vec4(transformed, 1.)).xyz;");
+      .replace("#include <begin_vertex>", "vec3 root = instanceMatrix[3].xyz; float burnt; vec3 transformed = sway(position, root, burnt); vOwn = vec4(hash21(root.xz*.37), hash21(root.zx*.53), burnt, 0.); vTint = color; vAt = position;" + (off ? ` vec4 land = textureLod(uForm, wideUv(root.xz), 0.); transformed = land.a < 4. || land.a > timber(length(root.xz - clamp(root.xz, 0., ${size.world.toFixed(1)}))) || dot(land.xy, land.xy) > .42 ? vec3(0., -9999., 0.) : transformed + vec3(0., land.a/instanceMatrix[1].y, 0.);` : "") + " vW = (instanceMatrix*vec4(transformed, 1.)).xyz;");
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", `#include <common>\nvarying vec3 vW, vAt; varying vec4 vTint, vOwn, vLeaf; uniform sampler2D uSoil; ${FOG(size)}${LEAF}${EXTRA}`)
       .replace("#include <color_fragment>", /* glsl */ `

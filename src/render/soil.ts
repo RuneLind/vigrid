@@ -14,11 +14,13 @@ export const LAND = ({ world, grid }: Size) => /* glsl */ `
 uniform sampler2D uHeight, uColor, uLand, uParts;
 vec2 heightUv(vec2 p){ return (p/WORLD*${grid.toFixed(1)} + .5)/${(grid + 1).toFixed(1)}; }`;
 
-/** The colour of snow. */
-export const SNOW = "vec3(.56, .62, .68)";
-/** How much rock and how much snow there is, on land that faces up as much as this. bare: alpha of `Soil.color`. h: height. a, b: `uSoil` at two sizes, or the snow would end along a contour line */
+/** The colour of what is not grass, which has one of its own at each place. */
+export const EARTH = "vec3(.150, .116, .078)", STONE = "vec3(.168, .158, .146)", BEACH = "vec3(.262, .232, .168)", NEEDLES = "vec3(.088, .078, .050)", ROCK = "vec3(.158, .150, .144)", SNOW = "vec3(.56, .62, .68)";
+/** How much rock, snow and sand there is on land as high as h that faces up as much as this, and how it looks along the water and under it. bare: alpha of `Soil.color`. a, b: something uneven at two sizes, or snow and sand would end along a contour line */
 export const COVER = /* glsl */ `float rocky(float bare, float up){ return clamp(bare*1.3 - smoothstep(.70, .93, up)*.66*step(.02, bare), 0., 1.); }
-float snowy(float h, float up, float a, float b){ return smoothstep(84., 104., h + (a - .5)*22. + (b - .5)*20.)*smoothstep(.62, .86, up); }`;
+float snowy(float h, float up, float a, float b){ return smoothstep(84., 104., h + (a - .5)*22. + (b - .5)*20.)*smoothstep(.62, .86, up); }
+float sandy(float h, float a, float b){ return 1. - smoothstep(1.4, 6., h + (a - .5)*7. + (b - .5)*5.); }
+vec3 soaked(vec3 c, float h){ c *= 1. - .42*(1. - smoothstep(-.4, 1.7, h)); return mix(c, vec3(.020, .054, .058), 1. - smoothstep(-13., -.5, h)); }`;
 
 /** Radius of the ground that is kept bare around a metal spot. */
 export const BARE = 11;
@@ -87,7 +89,7 @@ export class Soil {
     this.done = 0;
     const from = { uHeight: { value: this.height }, uWoods: { value: this.woods }, uBare: { value: this.spots.map((s) => new THREE.Vector2(s.x, s.z)) } };
     for (const [to, what] of [[this.color, 0], [this.land, 1], [this.parts, 2]] as const) {
-      const m = pass(from, /* glsl */ `varying vec2 vUv; uniform vec2 uBare[${Math.max(1, this.spots.length)}]; uniform sampler2D uWoods; ${NOISE}${LAND(this.size)}
+      const m = pass(from, /* glsl */ `varying vec2 vUv; uniform vec2 uBare[${Math.max(1, this.spots.length)}]; uniform sampler2D uWoods; ${NOISE}${LAND(this.size)}${COVER}
         float H(vec2 p){ return texture2D(uHeight, heightUv(clamp(p, 0., WORLD))).r; }
         float fbm(vec2 p){ float s = 0., a = .533; for (int i = 0; i < 4; i++) { s += a*vnoise(p); p = mat2(1.6, 1.2, -1.2, 1.6)*p + 3.7; a *= .5; } return s; }
         void main(){
@@ -100,8 +102,8 @@ export class Soil {
           vec2 q = p + (vec2(fbm(p*.010 + 3.), fbm(p*.010 + 17.)) - .5)*110.;
           float big = fbm(q*.0066), mid = fbm(q*.027 + 7.), small = fbm(p*.105 + 21.), clump = vnoise(p*.43 + 5.), run = vnoise(vec2(dot(p, vec2(-rise.y, rise.x)/max(length(rise), .05))*.16, dot(p, rise/max(length(rise), .05))*.018));
           float wet = .5 + (big - .5)*2.1 + wide*.30 + (mid - .5)*.5 - smoothstep(24., 90., h)*.22, up = h + (mid - .5)*26. + (big - .5)*18.;
-          float high = smoothstep(18., 50., up), rocky = smoothstep(.085, .215, slope + (small - .5)*.10), wood = texture2D(uWoods, vUv + (vec2(fbm(p*.034 + 51.), fbm(p*.034 + 67.)) - .5)*70./WORLD).r;
-          float sand = 1. - smoothstep(1.4, 6., h + (small - .5)*7. + (mid - .5)*5.);
+          float high = smoothstep(18., 50., up), bare = smoothstep(.085, .215, slope + (small - .5)*.10), wood = texture2D(uWoods, vUv + (vec2(fbm(p*.034 + 51.), fbm(p*.034 + 67.)) - .5)*70./WORLD).r;
+          float sand = sandy(h, small, mid);
           float scree = max(foot*smoothstep(.30, .56, small*.6 + mid*.4 + near*.2), smoothstep(.030, .085, slope)*smoothstep(.50, .66, small*.5 + mid*.5 + high*.06)*.9);
           float earth = smoothstep(.55, .70, mid*.5 + small*.5 - wide*.05 + smoothstep(.02, .10, slope)*(run - .5)*.5)*.92, litter = smoothstep(.22, .60, wood + (small - .5)*.5);
           for (int i = 0; i < ${this.spots.length}; i++) earth = max(earth, 1. - smoothstep(${(BARE + 1).toFixed(1)}, ${(BARE + 13).toFixed(1)}, distance(p, uBare[i]) + (small - .5)*16.));
@@ -113,8 +115,8 @@ export class Soil {
           c = mix(c, vec3(.070, .088, .034), litter*.6);
           // ridges are worn pale, hollows are dark and damp, and nothing is even
           c *= (1. - near*.20 - wide*.10)*(.74 + .26*clump + .26*small);
-          gl_FragColor = vec4(sqrt(c), rocky);`, /* glsl */ `
-          float green = (1. - sand)*(1. - rocky)*(1. - earth)*(1. - scree*.8)*(1. - smoothstep(84., 98., up))*mix(1., .62, high)*(1. - litter*.55), sky = 0.;
+          gl_FragColor = vec4(sqrt(c), bare);`, /* glsl */ `
+          float green = (1. - sand)*(1. - bare)*(1. - earth)*(1. - scree*.8)*(1. - smoothstep(84., 98., up))*mix(1., .62, high)*(1. - litter*.55), sky = 0.;
           for (int i = 0; i < 16; i++) { float a = float(i)*.3927, top = 0.; vec2 d = vec2(cos(a), sin(a)); for (int k = 1; k < 9; k++) { float r = float(k*k)*1.9 + 4.; top = max(top, (H(p + d*r) - h)/r); } sky += 1. - top/sqrt(1. + top*top); }
           gl_FragColor = vec4(green, smoothstep(.30, .72, wet), (1. - smoothstep(-.2, 2.2, h + (small - .5)*2.2))*step(-4., h), sky/16.*(1. - litter*.22));`, /* glsl */ `
           gl_FragColor = vec4(earth, scree, sand, litter*(1. - sand));`][what]!}
