@@ -23,7 +23,7 @@ To open it from another machine, name the host it is reached by:
 
 ## The game
 
-You start with one commander, the Jarl. It builds extractors on the metal spots, solar arrays for energy, and then factories. A finished land factory or air factory can be upgraded where it stands, and then makes heavier units, and a finished extractor can be upgraded to mine twice the metal. The level 2 land factory also makes a heavy builder, the Sindre, and nobody else can start a fusion plant or a Forge. Everything you build draws metal and energy little by little while it is being built, so running out slows all of it down. Destroy the enemy's Jarl to win. Lose yours and the match is over.
+You start with one commander, the Jarl. It builds extractors on the metal spots, solar arrays for energy, and then factories. A finished land factory or air factory can be upgraded where it stands, and then makes heavier units, and a finished extractor can be upgraded to mine twice the metal. The level 2 land factory also makes a heavy builder, the Sindre, and nobody else can start a bastion, a fusion plant or a Forge. Everything you build draws metal and energy little by little while it is being built, so running out slows all of it down. Destroy the enemy's Jarl to win. Lose yours and the match is over.
 
 ![A base with solar arrays, extractors, two land factories and an air factory, while builders put up more](docs/images/base.jpg)
 
@@ -45,7 +45,7 @@ One zoom goes all the way from a single tank to the whole map, where units turn 
 | **Skjold** | mobile anti-air |
 | **Berserk** | heavy tank, slow and tough, that breaks a line of Huskarls |
 | **Ull** | long-range gun that kills Berserks from behind the line, but is fragile and slow to reload |
-| **Sindre** | heavy builder that works three times as fast as a Brokk, and the only one that can start a fusion plant or a Forge |
+| **Sindre** | heavy builder that works three times as fast as a Brokk, and the only one that can start a bastion, a fusion plant or a Forge |
 | **Hugin** | fighter, only hits aircraft |
 | **Valkyrie** | bomber, only hits the ground |
 | **Munin** | heavy fighter that beats Hugins and lasts longer over missile towers |

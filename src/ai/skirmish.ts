@@ -29,7 +29,7 @@ export const levelIncome = (l: Level) => LEVELS[l].income;
 /**
  * When a Sindre starts a fusion plant, and once that stands a Forge: `income`, metal per second; `metal`, what is in store. They cost matches when begun with little in store, or with the Forge first.
  * `flow`: metal per second that is enough whatever is in store. Metal from wrecks counts here, as in `income`. Who spends all it earns never has much there, and would never begin a Forge.
- * `sindre`: metal per second without wrecks that is enough to make one. Made earlier it has little to do, and wins nothing. `room`: how far from home it looks for a place, because by then the base is full.
+ * `sindre`: metal per second without wrecks that is enough to make one. Making it earlier won nothing, but that was tried when a bastion did not take one. `room`: how far from home it looks for a place, because by then the base is full.
  * A model is told these numbers too, all but `room`.
  */
 export const BIG = { sindre: 40, income: 45, metal: 700, flow: 90, room: 600 };
@@ -101,7 +101,7 @@ export class SkirmishAI {
     const idle = ready.filter((u) => u.def.build && u.def.cls !== "building" && (!u.orders.length || (u.orders[0]!.t === "repair" && sim.tick >= (this.helpUntil.get(u.id) ?? 0))));
     const planned = (id: DefId) => ready.reduce((s, u) => s + u.orders.filter((o) => o.t === "build" && o.def === id && !o.site).length, 0);
     const danger = (at: { x: number; z: number }) => foes.some((f) => f.def.weapon && f.def.cls !== "air" && d2(f, at) < 260) || [...p.ghosts.values()].some((g) => g.def.weapon && d2(g, at) < 330);
-    /** The same beside a fusion plant or a Forge, where only what can hurt it counts, as `danger` below has it. Aircraft are soon somewhere else, so those it can tell do not. */
+    /** The same beside what only a Sindre can start, where only what can hurt it counts, as `danger` below has it. Aircraft are soon somewhere else, so those it can tell do not. */
     const unsafe = (at: { x: number; z: number }) => this.danger((f, d) => d?.cls !== "air" && d2(f, at) < (d?.cls === "building" ? 330 : 260), foes, [...p.ghosts.values()]);
     const upgrading = ready.filter((u) => u.def.build && u.making && DEFS[u.making.def].from);
     const plant = ready.some((u) => u.def.id === "fusion"), rich = p.incM > BIG.income && (p.metal > BIG.metal || p.incM > BIG.flow);
@@ -159,7 +159,7 @@ export class SkirmishAI {
       const { air, upgrade } = LEVELS[this.level];
       if (((this.bombers && p.incM > AIR.early) || (has("land_factory_2") ? p.incM > air : lasting(p) > air && lasting(p) <= upgrade)) && has("air_factory") < 1 && nearHome("air_factory")) continue;
       if (p.metal > p.capM * 0.8 && has("silo") < 3 && nearHome("silo")) continue;
-      if (p.incM > 15 && has("bastion") < 1 + p.incM / 25 && p.metal > 400 && order("bastion", this.home.x + (WORLD / 2 - this.home.x) * 0.24, this.home.z + (WORLD / 2 - this.home.z) * 0.24)) continue;
+      if (starts(b.def, "bastion") && p.incM > 15 && has("bastion") < 1 + p.incM / 25 && p.metal > 400 && order("bastion", this.home.x + (WORLD / 2 - this.home.x) * 0.24, this.home.z + (WORLD / 2 - this.home.z) * 0.24)) continue;
       if (p.energy > p.capE * 0.9 && p.incE > p.useE + 100 && has("fabricator") < 10 && nearHome("fabricator")) continue;
       const wreck = [...sim.wrecks.values()].filter((w) => sim.sees(me, { owner: -1, x: w.x, z: w.z }) && d2(w, b) < 420 && !danger(w)).sort((a, c) => d2(a, b) - d2(c, b))[0];
       if (!boss && wreck && sim.issue(me, { c: "order", units: [b.id], order: { t: "reclaim", target: wreck.id } }) === null) continue;

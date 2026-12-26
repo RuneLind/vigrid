@@ -150,8 +150,8 @@ test("a slow click on a command, a building or a kind of unit is heard", async (
 test("the panel shows what the builder of the highest level can build, whichever was selected first", async () => {
   const { s, b } = setup(), put = (id: DefId, i: number) => s.spawn(id, 0, b.x + 60, b.z + 30 * i, 1), [e, e2, one, two] = [put("engineer", 0), put("engineer", 1), put("engineer_2", 2), put("engineer_2", 3)] as [Unit, Unit, Unit, Unit], h = await panel(s, [b]);
   const menu = (...sel: Unit[]) => { h.ctl.selection = sel; h.draw(); return $("build").children.map((x) => `${x.children[0]!.textContent}${x.title.split(":")[0]}`); };
-  const name = (id: DefId, i: number) => `${"QWERASDFZXCV"[i]}${DEFS[id].name}`, all = DEFS.engineer_2.build!.options.map(name), less = all.slice(0, 10);
-  expect([all.length, all.slice(10)]).toEqual([12, [`C${DEFS.fusion.name}`, `V${DEFS.forge.name}`]]);
+  const name = (id: DefId, i: number) => `${"QWERASDFZXCV"[i]}${DEFS[id].name}`, all = DEFS.engineer_2.build!.options.map(name), more = [`D${DEFS.bastion.name}`, `C${DEFS.fusion.name}`, `V${DEFS.forge.name}`], less = all.filter((t) => !more.includes(t));
+  expect([all.length, less.length]).toEqual([12, 9]);
   for (const sel of [[b], [e], [e, e2], [b, e]]) expect(menu(...sel)).toEqual(less);
   for (const sel of [[one], [e, one], [one, e], [b, one], [one, b], [one, two]]) expect(menu(...sel)).toEqual(all);
   // the Sindre dies during a slow click: the button is gone, and the engineer's menu is there

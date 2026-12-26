@@ -53,9 +53,9 @@ test("F asks for full screen, except where it is the letter of a structure", asy
   for (const more of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { repeat: true }, { target: { closest: () => ({}) } }]) press("f", more);
   expect(h.heard()).toEqual([]);
   press("b"); press("f");
-  expect([h.c.overlay.place?.def, h.heard()]).toEqual([DEFS.engineer.build!.options[7], []]);
+  expect([h.c.overlay.place?.def, h.heard()]).toEqual(["radar", []]);
   press("f"); // the structure is chosen, so the letters are free again
-  expect([h.c.overlay.place?.def, h.heard()]).toEqual([DEFS.engineer.build!.options[7], ["full"]]);
+  expect([h.c.overlay.place?.def, h.heard()]).toEqual(["radar", ["full"]]);
   h.c.dispose();
 });
 
@@ -199,11 +199,11 @@ describe("builders of two levels", () => {
   const press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more });
   const pair = async (order: DefId[]) => { const { s, e } = setup(), sindre = s.spawn("engineer_2", 0, e.x + 24, e.z, 1), b = s.commander(0)!, all = { engineer: e, engineer_2: sindre, commander: b } as Record<string, Unit>, h = await hands(s, order.map((id) => all[id]!)); return { s, e, sindre, b, h }; };
 
-  test("C and V after B are the fusion plant and the Forge with a Sindre among them, in any order, and nothing without one", async () => {
-    for (const [order, c, v] of [
-      [["engineer_2"], "fusion", "forge"], [["engineer", "engineer_2"], "fusion", "forge"], [["engineer_2", "engineer"], "fusion", "forge"], [["commander", "engineer_2"], "fusion", "forge"], [["engineer_2", "commander"], "fusion", "forge"],
-      [["engineer"], undefined, undefined], [["commander"], undefined, undefined], [["commander", "engineer"], undefined, undefined],
-    ] as [DefId[], DefId?, DefId?][]) for (const [k, def] of [["c", c], ["v", v], ["x", "fabricator"], ["q", "mex"]] as const) {
+  test("D, C and V after B are the bastion, the fusion plant and the Forge with a Sindre among them, in any order, and nothing without one. Every other letter means the same for all", async () => {
+    const keys: [string, DefId, boolean][] = [["q", "mex", false], ["w", "solar", false], ["e", "land_factory", false], ["r", "air_factory", false], ["a", "laser_tower", false], ["s", "aa_tower", false], ["d", "bastion", true], ["f", "radar", false], ["z", "silo", false], ["x", "fabricator", false], ["c", "fusion", true], ["v", "forge", true]];
+    expect(keys.map(([, id]) => id)).toEqual(DEFS.engineer_2.build!.options);
+    for (const order of [["engineer_2"], ["engineer", "engineer_2"], ["engineer_2", "engineer"], ["commander", "engineer_2"], ["engineer_2", "commander"], ["engineer"], ["commander"], ["commander", "engineer"]] as DefId[][]) for (const [k, id, big] of keys) {
+      const def = big && !order.includes("engineer_2") ? undefined : id;
       const { h } = await pair(order), was = h.c.selection;
       press("b"); press(k);
       // a letter that stands for nothing does not jump to the commander or change the view either

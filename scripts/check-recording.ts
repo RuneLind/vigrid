@@ -16,8 +16,8 @@ import { readLog, type Line } from "../src/record/log.ts";
 import { Recorder } from "../src/record/recorder.ts";
 
 const AT_ONCE = 6, LEVELS: Level[] = ["easy", "normal", "hard"];
-/** How far a unit may be from the straight line between two samples. */
-const OFF = { ground: 10, air: 25 };
+/** How far a unit may be from the straight line between two samples. A scout that turned at full speed was 12 from it, the most on 104 maps. */
+const OFF = { ground: 15, air: 25 };
 
 /** A match between two scripts, up to `limit` ticks. Goes on for a while after it has been decided, as in the browser. `also` may give orders of its own before each step. */
 export function play(seed: number, limit: number, record: boolean, also: (sim: Sim) => void = () => {}): { sim: Sim; rec: Recorder | null; most: number } {

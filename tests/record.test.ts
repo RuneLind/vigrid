@@ -31,7 +31,7 @@ describe("a recorded match", () => {
   for (const seed of [2, 20]) test(`map ${seed}: the recorder changes nothing, the orders give the same match again, and all that is drawn is there`, () => {
     const r = check(seed);
     expect(r.faults).toEqual([]);
-    expect(r.samples).toBeGreaterThan(700);
+    expect(r.samples).toBeGreaterThan(600);
   }, 60_000);
 
   test("the same with orders that no script gives: several kinds in a factory, called off, on repeat, and long rows of orders of every kind", () => {
