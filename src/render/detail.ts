@@ -21,12 +21,8 @@ class Patience {
   lose(now: number): void { this.until = now + this.wait; this.wait = Math.min(this.longest, this.wait * 2); }
 }
 
-/** How long a frame took, at least and at most, when less detail was no help. */
-interface Vain { least: number; most: number }
-const NEVER: Vain = { least: Infinity, most: 0 };
-const widen = ({ least, most }: Vain, took: number): Vain => ({ least: Math.min(least, took), most: Math.max(most, took) });
-/** Whether a frame takes about as long as one of those. If not, less detail may be another matter. */
-const alike = ({ least, most }: Vain, took: number) => took >= least * HELPS && took <= most / HELPS;
+/** Whether two frames take about as long, so that they may well be of the same load. */
+const alike = (a: number, b: number) => a >= b * HELPS && b >= a * HELPS;
 
 /**
  * Gives up detail on a machine that cannot keep up, and takes it back when there is time for it again.
@@ -50,8 +46,10 @@ export class Detail {
   private trying: { from: number; took: number; more: boolean } | null = null;
   private more = new Patience(60);
   private less = new Patience(240);
-  /** since less detail has last made it quick enough */
-  private vain = NEVER;
+  /** how long a frame took each time less detail was no help. Forgotten when less detail makes it quick, or seems to, because the load ends just then */
+  private vain: number[] = [];
+  /** how long a frame took in the second before, with whatever detail */
+  private before = 0;
   /** how much longer a slow frame takes with the detail there is than it did with less. Many small steps up can be a large one in all */
   private cost = 1;
   /** when more detail was last found to be all right */
@@ -86,9 +84,9 @@ export class Detail {
   }
 
   private judge(took: number): Look | null {
-    const { level, now, trying, more, less, vain } = this, last = this.looks.length - 1, slow = took > ENOUGH;
+    const { level, now, trying, more, less, before } = this, last = this.looks.length - 1, slow = took > ENOUGH;
     let from = { from: level, took };
-    this.trying = null;
+    this.trying = null; this.before = took;
     if (slow) this.slowAt = now;
     if (now - this.slowAt >= HELD) less.until = Math.min(less.until, now);
     if (trying?.more) {
@@ -97,20 +95,22 @@ export class Detail {
       this.cost = cost; this.raised = now; more.until = now + WAIT;
       return null;
     }
-    if (trying) this.cost = 1;
     if (trying && took > trying.took * HELPS && (slow || level === last)) {
       if (level === last) {
-        this.vain = widen(vain, trying.took); less.lose(now);
+        this.cost = trying.took / took; less.lose(now);
+        if (!this.known(trying.took)) this.vain.push(trying.took);
         return this.go(trying.from);
       }
       from = trying; // so far it has not helped, but all of it may
     } else if (trying) {
-      if (!slow) this.vain = NEVER;
+      this.cost = 1;
+      if (!slow) this.vain = [];
       if (this.raised !== null) more.lose(now); // that was too much after all
       else more.until = now + more.wait;
       this.raised = null;
     }
-    if (slow && level < last && (trying || now >= less.until || !alike(vain, took))) {
+    // a new load is still there a second later. The second in which an old one ends looks new too, but not the one after it
+    if (slow && level < last && (trying || now >= less.until || (!this.known(took) && alike(before, took)))) {
       this.trying = { ...from, more: false };
       return this.go(this.under(took));
     }
@@ -120,10 +120,12 @@ export class Detail {
     return this.go(level - 1);
   }
 
+  private known(took: number): boolean { return this.vain.some((v) => alike(v, took)); }
+
   /** The first step down that would do if a frame took as long as it has dots. It does not go too far: some of the time is always for something else. */
   private under(took: number): number {
     const { looks, level, look } = this, last = looks.length - 1;
-    if (alike(this.vain, took)) return last; // it was in vain before: find out at once
+    if (this.known(took)) return last; // it was in vain before: find out at once
     for (let i = level + 1; i < last; i++) if (looks[i]!.dots ** 2 <= (look.dots ** 2 * ENOUGH) / took) return i;
     return last;
   }

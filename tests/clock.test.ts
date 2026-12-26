@@ -4,7 +4,7 @@ import { Shown } from "../src/ui/clock.ts";
 /** A page that somebody hides and shows again. */
 const page = (hidden = false) => {
   const told: (() => void)[] = [];
-  return { hidden, addEventListener: (_: string, f: () => void) => { told.push(f); }, turn(hidden: boolean) { this.hidden = hidden; for (const f of told) f(); } };
+  return { hidden, addEventListener: (what: string, f: () => void) => { if (what === "visibilitychange") told.push(f); }, turn(hidden: boolean) { this.hidden = hidden; for (const f of told) f(); } };
 };
 const asks = (p: ReturnType<typeof page>) => new Shown(p as unknown as Document);
 
