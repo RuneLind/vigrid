@@ -39,7 +39,7 @@ export class Recorder {
   /** @param clock real time in ms */
   constructor(private sim: Sim, info: MatchInfo, private clock: () => number = () => performance.now()) {
     this.from = clock();
-    this.write({ e: "match", format: FORMAT, started: new Date().toISOString(), ...info, size: sim.map.size.name, types: DEFS });
+    this.write({ e: "match", format: FORMAT, started: new Date().toISOString(), ...info, size: sim.map.size.name, outset: sim.outset, types: DEFS });
     for (const u of sim.units) this.write({ e: "started", ...thing(u), ...at(u), built: r3(u.progress) });
     this.pen = new DrawingWriter(sim, this.drawing);
     this.pen.sample();

@@ -1,4 +1,4 @@
-import { CELL, DEFS, OVERCHARGE, TICK, UNIT_CAP, USUAL, WRECK_SHARE, offers, wasOnce, oneOf, worth, type DefId, type SizeName, type UnitDef, type WeaponKind } from "./defs.ts";
+import { BARE, CELL, DEFS, OUTSETS, OVERCHARGE, TICK, UNIT_CAP, USUAL, WRECK_SHARE, offers, wasOnce, oneOf, worth, type DefId, type OutsetName, type SizeName, type UnitDef, type WeaponKind } from "./defs.ts";
 import { generateMap, heightAt, SEA, type GameMap, type MetalSpot } from "./map.ts";
 import { Nav } from "./nav.ts";
 import { Rng } from "./rng.ts";
@@ -153,7 +153,7 @@ export class Sim {
   /** the one that stands in each ring of units that follow each other */
   private anchors = new Set<Unit>();
 
-  constructor(readonly seed: number, players: { name: string; incomeMul?: number }[], size: SizeName = USUAL) {
+  constructor(readonly seed: number, players: { name: string; incomeMul?: number }[], size: SizeName = USUAL, readonly outset: OutsetName = BARE) {
     this.map = generateMap(seed, size);
     const { world, cols } = this.map.size;
     this.world = world; this.cols = cols; this.gw = world / GRID;
@@ -172,7 +172,23 @@ export class Sim {
       const u = this.spawn("commander", i, s.x, s.z, 1);
       u.heading = u.pheading = u.turret = u.pturret = Math.atan2(world / 2 - s.x, world / 2 - s.z);
     });
+    this.settle();
     this.updateFog();
+  }
+
+  /**
+   * Puts up what the sides begin with: extractors on the nearest metal spots, and solar arrays in a block behind the commander, who keeps room
+   * to walk and to build. A place is found for the first side, and the other gets it turned half around the middle, as the land is, so that both have it as good.
+   */
+  private settle(): void {
+    const { mex, solar } = OUTSETS[this.outset], { world } = this, s = this.map.starts[0]!, room = [{ def: "land_factory" as const, ...s }];
+    const behind = (v: number, k: number) => v + Math.sign(v - world / 2) * (k ? 112 : 48);
+    const put = (def: DefId, x: number, z: number) => {
+      const at = this.findPlacement(def, x, z, undefined, room)!;
+      for (const { id } of this.players) this.raise(def, id, id ? world - at.x : at.x, id ? world - at.z : at.z, 1);
+    };
+    for (let i = 0; i < mex; i++) put("mex", s.x, s.z);
+    for (let i = 0; i < solar; i++) put("solar", behind(s.x, i & 1), behind(s.z, i & 2));
   }
 
   get time(): number { return this.tick * TICK; }
@@ -235,6 +251,15 @@ export class Sim {
     this.units.push(u);
     this.byId.set(u.id, u);
     return u;
+  }
+
+  /** A building on its place, which nothing else can have then. */
+  private raise(def: DefId, owner: number, x: number, z: number, progress: number): Unit {
+    const s = this.spawn(def, owner, x, z, progress);
+    s.cells = this.footprint(def, x, z)!;
+    this.nav.setOccupied(s.cells, s.id);
+    if (def === "mex") { const spot = this.spotAt(x, z)!; s.spot = spot.id; this.spotTaken.set(spot.id, s.id); }
+    return s;
   }
 
   /** Snap a building centre to the grid. */
@@ -749,10 +774,7 @@ export class Sim {
       const same = this.units.find((v) => !v.dead && v.owner === u.owner && wasOnce(v.def, o.def) && dist(v.x - o.x, v.z - o.z) < 2);
       if (same) { o.site = same.id; return; }
       if (!this.canPlace(o.def, o.x, o.z)) return this.done(u);
-      const s = this.spawn(o.def, u.owner, o.x, o.z, 0.001);
-      s.cells = this.footprint(o.def, o.x, o.z)!;
-      this.nav.setOccupied(s.cells, s.id);
-      if (o.def === "mex") { const spot = this.spotAt(o.x, o.z)!; s.spot = spot.id; this.spotTaken.set(spot.id, s.id); }
+      const s = this.raise(o.def, u.owner, o.x, o.z, 0.001);
       o.site = s.id;
       this.watch?.({ e: "started", u: s });
     }

@@ -471,6 +471,10 @@ describe("the size of the map", () => {
     for (const more of [{}, { size: "normal" }]) { const q = await served({}); await q.open(0, jsonl([{ ...HEAD, ...more }, END])); expect(q.facts()).toContain(" · map 3 · "); }
   });
 
+  test("is followed by what the sides began with, when that was more than their commanders", async () => {
+    for (const [outset, says] of [["economy", " · map 3 · began with a small economy · "], ["bare", " · map 3 · 15:00 long · "], [undefined, " · map 3 · 15:00 long · "]] as const) { const p = await served({}); await p.open(0, jsonl([{ ...HEAD, outset }, END])); expect(p.facts()).toContain(says); }
+  });
+
   test("is refused with a reason in the list, and to who opens it all the same, when this game does not have it", async () => {
     const p = await served(with_({ size: "no such size" })), why = "the map has the size “no such size”, which this version of the game does not have";
     expect([said(p), p.box.querySelector(".won")!.textContent]).toEqual([["Map 7 (no such size)"], `Cannot be opened: ${why}`]);
