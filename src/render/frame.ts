@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { Look } from "./detail.ts";
 
 const VERT = "varying vec2 vUv; void main(){ vUv = position.xy*.5 + .5; gl_Position = vec4(position.xy, 0., 1.); }";
 /** A step that works out a whole picture, dot by dot. */
@@ -47,14 +48,18 @@ export class Frame {
   private glow = Array.from({ length: STEPS }, () => this.soft(BRIGHT.format, BRIGHT.type));
   private range = { value: new THREE.Vector2() };
   private strat = { value: 0 };
-  /** Leaves out the shade in corners, for a machine that cannot keep up. */
-  plain = false;
+  /** size in CSS pixels */
+  private w = 4;
+  private h = 4;
+  private now: Look = { dots: 1, plain: false };
+  /** size of the world's picture in dots */
+  private dots = { value: new THREE.Vector2(1, 1) };
 
-  private toZ = pass({ tDepth: { value: null }, uRange: this.range, uView: behind.uView, uScreen: behind.uScreen }, /* glsl */ `uniform sampler2D tDepth; uniform vec2 uRange, uView, uScreen;
-    float get(ivec2 p){ return texelFetch(tDepth, min(p, ivec2(uScreen) - 1), 0).r; }
+  private toZ = pass({ tDepth: { value: null }, uRange: this.range, uView: behind.uView, uDots: this.dots }, /* glsl */ `uniform sampler2D tDepth; uniform vec2 uRange, uView, uDots;
+    float get(ivec2 p){ return texelFetch(tDepth, min(p, ivec2(uDots) - 1), 0).r; }
     void main(){
       // the middle of a CSS pixel can lie between the dots of the world. Depth changes evenly along a flat surface, so in between is right there; across an edge the nearer side counts
-      vec2 p = gl_FragCoord.xy*uScreen/uView - .5, f = fract(p); ivec2 i = ivec2(p);
+      vec2 p = gl_FragCoord.xy*uDots/uView - .5, f = fract(p); ivec2 i = ivec2(p);
       vec4 d = vec4(get(i), get(i + ivec2(1, 0)), get(i + ivec2(0, 1)), get(i + 1)), z = uRange.x*uRange.y/(uRange.y - (uRange.y - uRange.x)*d);
       float near = min(min(z.x, z.y), min(z.z, z.w)), far = max(max(z.x, z.y), max(z.z, z.w)), mid = mix(mix(d.x, d.y, f.x), mix(d.z, d.w, f.x), f.y);
       gl_FragColor = vec4(far - near < near*.004 ? uRange.x*uRange.y/(uRange.y - (uRange.y - uRange.x)*mid) : near); }`);
@@ -120,14 +125,21 @@ export class Frame {
     return new THREE.WebGLRenderTarget(4, 4, { format, type, depthBuffer: false, magFilter: filter, minFilter: filter, generateMipmaps: false });
   }
 
-  /** @param w,h size in CSS pixels. ratio: dots for each of them. */
-  resize(w: number, h: number, ratio: number): void {
-    const fine = ratio >= 1.5 ? 2 : 4; // where dots are small, half the smoothing cannot be told from all of it
+  /** How much detail the world gets. Only its own picture changes: the canvas would lose what is on it, and the signs for the player stay sharp. */
+  look(look: Look): void {
+    const { dots } = (this.now = look), fine = dots >= 1.5 ? 2 : 4; // where dots are small, half the smoothing cannot be told from all of it
     if (this.world.samples !== fine) { this.world.samples = fine; this.world.dispose(); }
-    this.world.setSize(Math.floor(w * ratio), Math.floor(h * ratio));
+    this.dots.value.set(Math.floor(this.w * dots), Math.floor(this.h * dots));
+    this.world.setSize(this.dots.value.x, this.dots.value.y);
+  }
+
+  /** @param w,h size in CSS pixels. screen: dots of the screen for each of them. */
+  resize(w: number, h: number, screen: number): void {
+    this.w = w; this.h = h;
+    this.look(this.now);
     for (const t of [this.z, this.shade, this.shade2, this.air]) t.setSize(Math.floor(w), Math.floor(h));
     this.glow.forEach((t, i) => t.setSize(Math.max(1, Math.round(w / 2 ** (i + 1))), Math.max(1, Math.round(h / 2 ** (i + 1)))));
-    behind.uView.value.set(Math.floor(w), Math.floor(h)); behind.uScreen.value.set(Math.floor(w * ratio), Math.floor(h * ratio));
+    behind.uView.value.set(Math.floor(w), Math.floor(h)); behind.uScreen.value.set(Math.floor(w * screen), Math.floor(h * screen));
   }
 
   private run(gl: THREE.WebGLRenderer, m: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null, set: Record<string, unknown> = {}): void {
@@ -141,7 +153,7 @@ export class Frame {
    * @param signs what is drawn for the player: routes, rings, icons
    */
   draw(gl: THREE.WebGLRenderer, world: THREE.Scene, air: THREE.Scene, signs: THREE.Scene, cam: THREE.PerspectiveCamera, dist: number, strat: number): void {
-    const up = Math.tan((cam.fov * Math.PI) / 360), auto = gl.autoClear, shaded = !this.plain && dist < SHADE_TO;
+    const up = Math.tan((cam.fov * Math.PI) / 360), auto = gl.autoClear, shaded = !this.now.plain && dist < SHADE_TO;
     this.range.value.set(cam.near, cam.far); behind.uTan.value.set(up * cam.aspect, up); this.strat.value = strat;
     gl.info.reset();
     gl.setRenderTarget(this.world);

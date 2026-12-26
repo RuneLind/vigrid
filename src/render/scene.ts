@@ -4,6 +4,7 @@ import { angleDiff, type Order, type Sim, type Unit, type Wreck } from "../sim/s
 import { Bands } from "./bands.ts";
 import { StrategicCamera, FOV } from "./camera.ts";
 import { Cover } from "./cover.ts";
+import { Detail } from "./detail.ts";
 import { Beams, Particles, Shade } from "./fx.ts";
 import { showFight } from "./fight.ts";
 import { Frame } from "./frame.ts";
@@ -171,8 +172,9 @@ export class Scene3D {
   private tool: THREE.Vector3 | null = null;
   /** which version of the models was drawn last */
   private level: Level = 3;
-  private ratio = 1;
-  private slow = 0;
+  /** dots of the canvas for each CSS pixel, 2 at most */
+  private ratio = Math.min(window.devicePixelRatio || 1, 2);
+  private detail = new Detail(this.ratio);
   private shake = 0;
   private o = new THREE.Object3D();
   private m2 = new THREE.Matrix4();
@@ -212,7 +214,7 @@ export class Scene3D {
     this.scene.add(this.terrain.group, this.cover.group, this.shade.mesh, this.beams.mesh);
     this.air.add(this.fx.mesh);
     this.signs.add(this.bands.group, this.rings.mesh, this.lines.mesh, this.icons.mesh, this.bars.mesh);
-    this.ratio = Math.min(window.devicePixelRatio || 1, 2);
+    this.frame.look(this.detail.look);
     this.resize();
   }
 
@@ -250,9 +252,10 @@ export class Scene3D {
     for (let i = 1; i <= n; i++) { const q = h((i / n) * Math.PI * 2); this.lines.put(...p, ...q, color); p = q; }
   }
 
-  /** alpha: how far we are between the last two sim ticks. dt: real seconds, which go on while the match is paused. */
-  render(alpha: number, dt: number, ov: Overlay): void {
-    const { sim, cam } = this, t0 = performance.now();
+  /** alpha: how far we are between the last two sim ticks. dt: real seconds, which go on while the match is paused. spent: seconds from the last frame to this one, however many, and how many of them the page worked. */
+  render(alpha: number, dt: number, ov: Overlay, spent = { all: dt, page: 0 }): void {
+    const { sim, cam } = this, t0 = performance.now(), look = this.detail.frame(spent.all, spent.page);
+    if (look) this.frame.look(look);
     this.time += dt;
     shared.uTime.value = this.time;
     cam.update(dt);
@@ -350,7 +353,7 @@ export class Scene3D {
     this.terrain.paint(this.gl);
     this.fx.light(this.camera);
     this.frame.draw(this.gl, this.scene, this.air, this.signs, this.camera, cam.dist, strat);
-    this.adapt(dt, performance.now() - t0);
+    this.frameMs += (performance.now() - t0 - this.frameMs) * 0.05;
   }
 
   /** The best version of the models that this distance deserves and the graphics card can take. */
@@ -547,17 +550,7 @@ export class Scene3D {
     this.sun.target.updateMatrixWorld();
   }
 
-  /** On machines that cannot hold the frame rate: drop render resolution, and then the shade in corners. */
-  private adapt(dt: number, cpu: number): void {
-    this.frameMs += (cpu - this.frameMs) * 0.05;
-    if (dt <= 0 || dt > 0.2) return;
-    this.slow = dt > 0.024 ? this.slow + dt : Math.max(0, this.slow - dt * 2);
-    if (this.slow <= 2.5) return;
-    this.slow = 0;
-    if (this.ratio > 1) { this.ratio = Math.max(1, this.ratio - 0.25); this.resize(); } else this.frame.plain = true;
-  }
-
-  get info() { return { calls: this.gl.info.render.calls, tris: this.gl.info.render.triangles, ratio: this.ratio, frameMs: this.frameMs }; }
+  get info() { return { calls: this.gl.info.render.calls, tris: this.gl.info.render.triangles, ...this.detail.look, frameMs: this.frameMs }; }
 }
 
 /** What bare metal mirrors: the sky with the sun in it, over dark land. */

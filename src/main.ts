@@ -113,6 +113,8 @@ class Match {
   speed = 1;
   private acc = 0;
   private last = performance.now();
+  /** seconds the last frame took, before the graphics card got it */
+  private busy = 0;
   private raf = 0;
   private ended = false;
 
@@ -149,8 +151,9 @@ class Match {
   togglePause(): void { this.paused = !this.paused; }
 
   private frame(now: number): void {
+    const t0 = performance.now();
     this.raf = requestAnimationFrame((t) => this.frame(t));
-    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
+    const all = Math.max(0, (now - this.last) / 1000), dt = Math.min(0.1, all);
     this.last = now;
     const waiting = this.s.wait && this.drivers.some((d) => d.busy) && !this.sim.over;
     const { run, paused } = clock({ paused: this.paused, help: ["controls", "tree"].some((id) => $<HTMLDialogElement>(id).open), waiting });
@@ -163,10 +166,11 @@ class Match {
     this.ctl.update(dt);
     const { cam } = this.scene;
     sound.frame(this.sim, this.ctl.overlay.viewer, this.ctl.eyes, { x: cam.x, z: cam.z, dist: cam.dist, wide: (cam.unitsPerPixel * cam.w) / 2 }, run && !this.sim.over);
-    this.scene.render(Math.min(1, this.acc / TICK), dt, this.ctl.overlay);
+    this.scene.render(Math.min(1, this.acc / TICK), dt, this.ctl.overlay, { all, page: this.busy });
     this.rec.look({ selected: this.ctl.overlay.selected, cam, viewer: this.ctl.overlay.viewer, paused, speed: this.speed });
     this.hud.update(dt, { paused: this.paused, speed: this.speed, waiting });
     if (this.sim.over && !this.ended) { this.ended = true; setTimeout(() => this === match && this.finish(), 2600); }
+    this.busy = (performance.now() - t0) / 1000;
   }
 
   private step(): void {
