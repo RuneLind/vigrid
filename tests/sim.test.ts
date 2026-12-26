@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { SkirmishAI, levelIncome, type Level } from "../src/ai/skirmish.ts";
-import { BIG_WORKS, CELL, COLS, DEFS, DEF_IDS, TICK, UNIT_CAP, WORLD, WRECK_SHARE, type DefId } from "../src/sim/defs.ts";
+import { BIG_WORKS, CELL, COLS, DEFS, DEF_IDS, TICK, UNIT_CAP, WORLD, WRECK_SHARE, starts, type DefId } from "../src/sim/defs.ts";
 import { generateMap, heightAt } from "../src/sim/map.ts";
 import { Nav } from "../src/sim/nav.ts";
 import { MAX_ORDERS, Sim, angleDiff, type Command, type Order, type Unit } from "../src/sim/sim.ts";
@@ -376,14 +376,21 @@ describe("economy and building", () => {
   });
 });
 
-describe("only a Sindre starts a fusion plant or a Forge", () => {
+describe("only a Sindre starts what is above level 1", () => {
   type Who = "commander" | "engineer" | "engineer_2";
   const crew = (who: readonly Who[]) => { const s = duel(), b = boss(s); return { s, b, us: who.map((id, i) => (id === "commander" ? b : s.spawn(id, 0, b.x + 30 + i * 20, b.z + 30, 1))) }; };
   const works = (u: Unit) => u.orders.map((o) => (o.t === "build" ? o.def : o.t));
 
+  test("the commander and a Brokk can start every building of level 1, and a Sindre all that is not an upgrade", () => {
+    const all = DEF_IDS.filter((id) => DEFS[id].cls === "building" && !DEFS[id].from), one = all.filter((id) => DEFS[id].level === 1), can = (id: Who) => all.filter((b) => starts(DEFS[id], b));
+    expect([can("commander"), can("engineer"), can("engineer_2")]).toEqual([one, one, all]);
+    expect([...BIG_WORKS].sort()).toEqual(all.filter((id) => !one.includes(id)).sort());
+    expect(BIG_WORKS).toContain("bastion");
+  });
+
   test("in every mix of builders the order goes to the Sindres, and the others keep theirs, whether it replaces or is queued", () => {
     const mixes: Who[][] = [["commander"], ["engineer"], ["commander", "engineer"], ["engineer_2"], ["engineer", "engineer_2"], ["engineer_2", "commander"], ["commander", "engineer", "engineer_2", "engineer_2"]];
-    for (const def of ["fusion", "forge", "solar"] as const) for (const who of mixes) for (const queue of [false, true]) {
+    for (const def of ["bastion", "fusion", "forge", "solar"] as const) for (const who of mixes) for (const queue of [false, true]) {
       const { s, b, us } = crew(who), at = s.findPlacement(def, b.x + 200, b.z + 100)!, able = (i: number) => def === "solar" || who[i] === "engineer_2", go: Order = { t: "move", x: 1024, z: 1024 };
       for (const u of us) s.issue(0, { c: "order", units: [u.id], order: go });
       const no = s.issue(0, { c: "order", units: us.map((u) => u.id), order: { t: "build", def, ...at }, queue }), some = who.some((_, i) => able(i));
@@ -392,7 +399,7 @@ describe("only a Sindre starts a fusion plant or a Forge", () => {
   });
 
   test("on top of one that has begun: a Sindre goes on with it, the others are refused that but may repair, guard or just stand by", () => {
-    for (const def of ["fusion", "forge"] as const) for (const how of ["order", "repair", "guard", "none"] as const) for (const id of ["commander", "engineer", "engineer_2"] as const) {
+    for (const def of ["bastion", "fusion", "forge"] as const) for (const how of ["order", "repair", "guard", "none"] as const) for (const id of ["commander", "engineer", "engineer_2"] as const) {
       const { s, b, us: [u] } = crew([id]), at = s.findPlacement(def, b.x + 60, b.z + 60)!, site = s.spawn(def, 0, at.x, at.z, 0.1);
       if (id !== "commander") { b.x = 1900; b.z = 1900; } // or he would help
       if (how !== "none") Object.assign(u!, Nav.center(s.nav.nearestFree(1024, 1024))); // or it would help without an order
@@ -566,7 +573,7 @@ describe("orders", () => {
     clear();
     const at = s.findPlacement("solar", b.x - 80, b.z)!, own = s.spawn("solar", 0, at.x, at.z, 1), solar = { t: "build", def: "solar", ...at } as const;
     s.nav.setOccupied((own.cells = s["footprint"]("solar", at.x, at.z)!), own.id);
-    for (const def of ["radar", "bastion"] as const) expect(give([e], { ...solar, def })).toBe(`${def} does not fit there`);
+    for (const def of ["radar", "silo"] as const) expect(give([e], { ...solar, def })).toBe(`${def} does not fit there`);
     expect(e.orders).toEqual([]);
     expect(give([e], solar)).toBeNull();
     own.owner = 1;
@@ -1597,7 +1604,7 @@ describe("the script's upgrades", () => {
       /** an enemy tower it knows of */
       const tower = (at: { x: number; z: number }) => t.p.ghosts.set(1e6, { id: 1e6, def: DEFS.laser_tower, owner: 1, x: at.x + 60, z: at.z });
       /** what a builder is on its way to: the number of a site, or a new plant or Forge */
-      const to = (u: Unit) => { const o = u.orders[0]; if (!o) return null; const i = vs.findIndex((v) => (o.t === "repair" && o.target === v.id) || (o.t === "build" && o.def === v.def.id && Math.hypot(o.x - v.x, o.z - v.z) < 2)); return i >= 0 ? i : o.t === "build" && BIG_WORKS.includes(o.def) ? o.def : null; };
+      const to = (u: Unit) => { const o = u.orders[0]; if (!o) return null; const i = vs.findIndex((v) => (o.t === "repair" && o.target === v.id) || (o.t === "build" && o.def === v.def.id && Math.hypot(o.x - v.x, o.z - v.z) < 2)); return i >= 0 ? i : o.t === "build" && (o.def === "fusion" || o.def === "forge") ? o.def : null; };
       return { ...t, sindres: us, vs, stand, tower, to, go: () => { t.look(); return us.map(to); }, others: () => t.us.map(to) };
     };
 
@@ -1612,6 +1619,18 @@ describe("the script's upgrades", () => {
       const t = left([]), place = t.s.findPlacement("solar", t.b.x, t.b.z)!;
       t.s.findPlacement = () => place; t.tower(place); t.p.incE = 0;
       t.look(); expect(t.sindres[0]!.orders[0]).toMatchObject({ t: "build", def: "solar", ...place });
+    });
+
+    test("with less than a plant takes it begins a bastion, but not beside an armed enemy, and the Jarl and the Brokks are not even asked to", () => {
+      const begins = (u: Unit) => u.orders.some((o) => o.t === "build" && o.def === "bastion");
+      for (const [n, enemy] of [[1, false], [1, true], [0, false]] as const) {
+        const t = left([], n, 450, 40), refused: string[] = [], issue = t.s.issue.bind(t.s), place = t.s.findPlacement("bastion", t.b.x, t.b.z - 500 * Math.sign(t.b.z - WORLD / 2))!;
+        t.s.issue = (p, c) => { const no = issue(p, c); if (no) refused.push(no); return no; };
+        if (enemy) { t.s.findPlacement = () => place; t.tower(place); }
+        t.go(); expect([n, enemy, t.sindres.map(begins)]).toEqual([n, enemy, n ? [!enemy] : []]);
+        for (let i = 0; i < 20; i++) { for (const u of t.us) u.orders = []; t.look(); expect([n, enemy, t.us.some(begins)]).toEqual([n, enemy, false]); }
+        expect([n, enemy, refused]).toEqual([n, enemy, []]);
+      }
     });
 
     test("a Sindre goes on with a plant or a Forge that was left, and nobody else does", () => {

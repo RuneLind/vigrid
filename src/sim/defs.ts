@@ -34,7 +34,7 @@ export interface UnitDef {
   /** one line shown to the player and to the LLM */
   role: string;
   cls: "building" | "ground" | "air";
-  /** 1 from the start, 2 after an upgrade, 3 for the Forge and what it makes */
+  /** 1 from the start, 2 after an upgrade or by a Sindre, 3 for the Forge and what it makes */
   level: 1 | 2 | 3;
   /** the building this one is an upgrade of. Its price comes on top of that one's */
   from?: DefId;
@@ -62,13 +62,15 @@ export interface UnitDef {
   store?: { metal: number; energy: number };
 }
 
-const STRUCTURES: DefId[] = [
+/** All that a builder can start. The place in this list is the key, so a building has the same one for every builder. */
+export const STRUCTURES: DefId[] = [
   "mex", "solar", "land_factory", "air_factory",
   "laser_tower", "aa_tower", "bastion", "radar",
-  "silo", "fabricator",
+  "silo", "fabricator", "fusion", "forge",
 ];
-/** What only a Sindre can start. Last in its menu, so that all the rest has the same key for every builder. */
-export const BIG_WORKS: DefId[] = ["fusion", "forge"];
+/** What is above level 1. Only a Sindre can start it. */
+export const BIG_WORKS: DefId[] = ["bastion", "fusion", "forge"];
+const SMALL_WORKS = STRUCTURES.filter((id) => !BIG_WORKS.includes(id));
 
 type Spec = Partial<UnitDef> & Pick<UnitDef, "name" | "role" | "cls" | "metal" | "energy" | "work" | "hp" | "radius">;
 
@@ -77,12 +79,12 @@ const spec: Record<DefId, Spec> = {
     name: "Jarl", role: "commander: builds, fights, has the overcharge gun. Lose it and you lose the war",
     cls: "ground", metal: 2500, energy: 25000, work: 2500, hp: 4200, radius: 9, height: 20, speed: 27, turn: 3,
     vision: 230, weapon: { kind: "laser", range: 130, damage: 55, reload: 0.5, speed: 0, splash: 0, hits: "ground" },
-    build: { power: 10, range: 90, options: STRUCTURES }, makes: { metal: 2, energy: 30 }, store: { metal: 1000, energy: 1000 },
+    build: { power: 10, range: 90, options: SMALL_WORKS }, makes: { metal: 2, energy: 30 }, store: { metal: 1000, energy: 1000 },
   },
   engineer: {
     name: "Brokk", role: "builder: constructs, repairs, assists factories, reclaims wrecks",
     cls: "ground", metal: 110, energy: 900, work: 90, hp: 480, radius: 6, height: 9, speed: 36, turn: 3, vision: 170,
-    build: { power: 5, range: 80, options: STRUCTURES },
+    build: { power: 5, range: 80, options: SMALL_WORKS },
   },
   scout: {
     name: "Ratatosk", role: "very fast, long sight, almost no fight",
@@ -120,9 +122,9 @@ const spec: Record<DefId, Spec> = {
     weapon: { kind: "laser", range: 270, damage: 1250, reload: 4, speed: 0, splash: 0, hits: "ground" },
   },
   engineer_2: {
-    name: "Sindre", role: "heavy builder: builds three times as fast as the small builder, and is the only one that can start a fusion plant or a Forge. Unarmed",
+    name: "Sindre", role: "heavy builder: builds three times as fast as the small builder, and is the only one that can start a bastion, a fusion plant or a Forge. Unarmed",
     cls: "ground", level: 2, metal: 300, energy: 2500, work: 240, hp: 900, radius: 7.5, height: 12, speed: 34, turn: 2.6, vision: 180,
-    build: { power: 15, range: 90, options: [...STRUCTURES, ...BIG_WORKS] },
+    build: { power: 15, range: 90, options: STRUCTURES },
   },
   jotun: {
     name: "Jotun", role: "experimental walker: slow, enormous, breaks bases",
@@ -165,7 +167,7 @@ const spec: Record<DefId, Spec> = {
   },
   fusion: {
     name: "Fusion plant", role: "+450 energy/s, expensive, explodes when killed",
-    cls: "building", metal: 2200, energy: 9000, work: 1500, hp: 3200, radius: 38, height: 30, size: 5, vision: 110, makes: { metal: 0, energy: 450 },
+    cls: "building", level: 2, metal: 2200, energy: 9000, work: 1500, hp: 3200, radius: 38, height: 30, size: 5, vision: 110, makes: { metal: 0, energy: 450 },
   },
   fabricator: {
     name: "Fabricator", role: "turns 70 energy/s into 1.2 metal/s while energy storage is over half full",
@@ -218,7 +220,7 @@ const spec: Record<DefId, Spec> = {
   },
   bastion: {
     name: "Bastion", role: "heavy cannon that stops tank pushes, outranged by artillery",
-    cls: "building", metal: 480, energy: 4500, work: 380, hp: 3600, radius: 22, height: 26, size: 3, vision: 220,
+    cls: "building", level: 2, metal: 480, energy: 4500, work: 380, hp: 3600, radius: 22, height: 26, size: 3, vision: 220,
     weapon: { kind: "shell", range: 280, damage: 270, reload: 2.1, speed: 300, splash: 24, hits: "ground" },
   },
 };
