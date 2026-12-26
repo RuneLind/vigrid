@@ -156,7 +156,7 @@ test("one press of the upgrade key goes to every extractor selected, and with fa
   h.c.dispose();
 });
 
-describe("the keys of a factory go by your own, finished factories", () => {
+describe("the keys of a factory go by your own factories, the finished ones first", () => {
   const press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more });
   const start = async (def: DefId, owner: number, progress: number) => {
     const { s, e } = setup(), own = s.spawn("land_factory", 0, e.x + 60, e.z, 1), other = s.spawn(def, owner, e.x + 160, e.z, progress), h = await hands(s, [own, other]);
@@ -169,18 +169,23 @@ describe("the keys of a factory go by your own, finished factories", () => {
       press("q"); expect(queues()).toEqual(["1 engineer", ""]);
       press("d"); expect(queues()).toEqual(["1 land_factory_2", ""]);
     }
+    h.c.select([other.id]); press("q"); expect(queues()).toEqual(["", "1 jotun"]); // alone it does
     h.c.dispose();
   });
-  test("one still being built gets nothing in its queue, by key or by button", async () => {
+  test("one still being built takes orders too, by key and by button, but not from the enemy", async () => {
     const { h, own, other, queues } = await start("land_factory", 0, 0.5);
-    press("q"); expect(queues()).toEqual(["1 engineer", ""]);
-    h.c.queueUnit("tank", 1); expect(queues()).toEqual(["1 tank", ""]);
+    press("q"); expect(queues()).toEqual(["1 engineer", "1 engineer"]);
+    h.c.queueUnit("tank", 1); expect(queues()).toEqual(["1 tank", "1 tank"]);
     h.c.select([other.id]); h.heard();
-    press("d"); press("q"); h.c.queueUnit("tank", 1);
-    expect([queues(), h.heard()]).toEqual([["", ""], []]);
-    other.progress = 1; press("d"); expect(queues()).toEqual(["", "1 land_factory_2"]);
-    expect(own.queue).toEqual([]);
+    press("Q", { shiftKey: true }); press("d"); h.c.queueUnit("tank", 2); h.c.queueUnit("tank", -1);
+    expect(h.heard()).toEqual(["select", "select", "select", "select"]);
+    expect(queues()).toEqual(["", "5 engineer,1 land_factory_2,1 tank"]);
+    other.owner = 1; press("q"); h.c.queueUnit("tank", 1); expect([queues(), h.heard()]).toEqual([["", ""], []]);
     h.c.dispose();
+  });
+  test("one still being built goes before an extractor, which has no key then", async () => {
+    const { factoryMenu } = await import("../src/input/controls.ts"), { s, e } = setup(), site = s.spawn("land_factory", 0, e.x + 60, e.z, 0.5), m = mex(s, 0, s.map.spots[0]!);
+    for (const both of [[site, m], [m, site]]) expect(factoryMenu(both, 0)).toEqual({ maker: site, choices: [...factoryMenu([site], 0)!.choices, { def: "mex_2", key: "" }] });
   });
   test("the menu is that of your own, though the enemy has a higher level", async () => {
     const { factoryMenu } = await import("../src/input/controls.ts"), { h, own, other, queues } = await start("land_factory_2", 1, 1);

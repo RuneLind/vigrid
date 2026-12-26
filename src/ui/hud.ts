@@ -299,7 +299,7 @@ export class Hud {
 
     const color = TEAM[sel[0]!.owner]!;
     if (u) {
-      const d = type(u), now = !seen ? "" : u.progress < 1 ? `Under construction, ${Math.round(u.progress * 100)}%` : u.making ? `${DEFS[u.making.def].from ? "Becoming a" : "Building"} ${DEFS[u.making.def].name}, ${Math.round(u.making.progress * 100)}%${next && `, then ${next}`}` : u.orders.length ? { move: "Moving", attackMove: "Attacking", patrol: "On patrol", attack: "Attacking", guard: "Guarding", repair: "Repairing or assisting", overcharge: "Overcharging", reclaim: "Reclaiming", build: "Building" }[u.orders[0]!.t] + (u.orders.length > 1 ? `, ${u.orders.length - 1} more queued` : "") : u.owner === ctl.eyes && u.def.build ? "Idle" : "";
+      const d = type(u), now = !seen ? "" : u.progress < 1 ? `Under construction, ${Math.round(u.progress * 100)}%${next && `, then ${next}`}` : u.making ? `${DEFS[u.making.def].from ? "Becoming a" : "Building"} ${DEFS[u.making.def].name}, ${Math.round(u.making.progress * 100)}%${next && `, then ${next}`}` : u.orders.length ? { move: "Moving", attackMove: "Attacking", patrol: "On patrol", attack: "Attacking", guard: "Guarding", repair: "Repairing or assisting", overcharge: "Overcharging", reclaim: "Reclaiming", build: "Building" }[u.orders[0]!.t] + (u.orders.length > 1 ? `, ${u.orders.length - 1} more queued` : "") : u.owner === ctl.eyes && u.def.build ? "Idle" : "";
       const [, , hp, does] = this.fill("info", `one ${d.id}`, () => [el("h3", { textContent: d.name }), el("p", { textContent: d.role }), el("p"), el("p")]);
       hp!.textContent = seen ? `${Math.ceil(u.hp)} of ${u.def.hp} hit points` : "Out of sight";
       does!.textContent = now;
