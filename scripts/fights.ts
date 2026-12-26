@@ -1,6 +1,7 @@
 /**
  * Who beats whom: two armies of about equal price meet on open land, on each map from both sides.
  *   bun scripts/fights.ts                                  the pairs below, over all their sizes. Fails if one misses its limit
+ *   bun scripts/fights.ts 4200                             the pairs below that have no sizes of their own, or have this one
  *   bun scripts/fights.ts tank+sniper:heavy_tank 3500      a pair and a size of your own, half the metal for each kind
  *   bun scripts/fights.ts "tank*2+heavy_flak*1:bomber"     2 parts of the metal for the one and 1 for the other
  *   bun scripts/fights.ts --maps 41-80                     other maps
@@ -97,7 +98,7 @@ export function read(args: string[]): { names: string[]; sizes: number[]; from: 
     else if (armies.length === 2 && armies.every((x) => x.split("+").every((k) => /^\w+(\*[1-9]\d*)?$/.test(k) && KINDS.includes(k.split("*")[0] as DefId)))) pairs.push(a);
     else throw new Error(`"${a}" is not a pair, a size or --maps from-to. A pair is two armies such as tank+sniper:heavy_tank or tank*2+sniper*1:heavy_tank, made of ${KINDS.join(" ")}`);
   }
-  const [from, to] = maps.split("-").map(Number) as [number, number], full = !sizes.length, asked = { names: pairs.length ? [...new Set(pairs)] : Object.keys(LIMITS), sizes: full ? SIZES : [...new Set(sizes)], from, to, full };
+  const [from, to] = maps.split("-").map(Number) as [number, number], full = !sizes.length, fits = (pair: string) => sizes.every((metal) => LIMITS[pair]![2]?.includes(metal) ?? true), asked = { names: pairs.length ? [...new Set(pairs)] : Object.keys(LIMITS).filter(fits), sizes: full ? SIZES : [...new Set(sizes)], from, to, full };
   if (from > to) throw new Error(`--maps ${maps} runs backwards`);
   for (const pair of asked.names) for (const metal of sizesOf(pair, asked)) for (const army of pair.split(":")) {
     const team = muster(army, metal), cost = price(army, metal);

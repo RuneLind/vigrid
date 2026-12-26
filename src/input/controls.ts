@@ -1,6 +1,7 @@
 import { CELL, DEFS, STRUCTURES, offers, starts, type DefId, type UnitDef } from "../sim/defs.ts";
 import type { Order, Sim, Unit } from "../sim/sim.ts";
 import type { Overlay, Scene3D } from "../render/scene.ts";
+import { ends } from "../render/models.ts";
 import { ALL, BOTH } from "../render/sight.ts";
 import type { SoundId } from "../audio/mix.ts";
 import { Fingers, SLOP, isFinger } from "./touch.ts";
@@ -308,9 +309,10 @@ export class Controls {
       if (u.dead || (this.overlay.viewer >= 0 && !this.sim.detects(this.overlay.viewer, u))) continue;
       const s = this.scene.cam.project(u.x, u.y + u.def.height * 0.4, u.z);
       if (s.behind) continue;
-      const d = Math.hypot(s.x - px, s.y - py), r = Math.max(this.near, u.def.radius * scale * 1.1);
-      if (d > r) continue;
-      const v = d / r + (u.def.cls === "building" ? 0.6 : 0) + (u.owner === this.me ? 0 : 0.1);
+      let d = Math.hypot(s.x - px, s.y - py) / Math.max(this.near, u.def.radius * scale * 1.1);
+      if (this.seen(u)) for (const [x, y, z, r] of ends(u)) { const e = this.scene.cam.project(x, y, z); if (!e.behind) d = Math.min(d, Math.hypot(e.x - px, e.y - py) / (r * scale)); }
+      if (d > 1) continue;
+      const v = d + (u.def.cls === "building" ? 0.6 : 0) + (u.owner === this.me ? 0 : 0.1);
       if (v < score) { score = v; best = u; }
     }
     return best;

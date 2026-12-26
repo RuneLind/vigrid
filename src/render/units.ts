@@ -18,7 +18,7 @@ export interface Legs {
   /** how high a foot is lifted, and how much the body goes up and down */
   lift: number; bob: number;
 }
-export interface Plan { body: (k: Kit, /** how high its cranes have been lifted */ up?: number) => void; turret?: (k: Kit) => void; /** height of the turret */ ty?: number; /** how far in front of the middle it turns, such as a head */ tz?: number; /** what an upgrade puts on the building it comes from. It is in the body too */ extra?: (k: Kit) => void; legs?: Legs & { parts: Record<"thigh" | "shin" | "foot", (k: Kit) => void> } }
+export interface Plan { body: (k: Kit, /** how high its cranes have been lifted */ up?: number) => void; turret?: (k: Kit) => void; /** height of the turret */ ty?: number; /** how far in front of the middle it turns, such as a head */ tz?: number; /** what sticks out so far that a click there would miss the unit: how high and how far in front the middle of it is, and its radius */ ends?: { on: "body" | "turret"; y: number; z: number; r: number }[]; /** what an upgrade puts on the building it comes from. It is in the body too */ extra?: (k: Kit) => void; legs?: Legs & { parts: Record<"thigh" | "shin" | "foot", (k: Kit) => void> } }
 
 const FORE: Opt = { rx: Math.PI / 2 };
 /** A barrel: how far it jumps back, on which side it is where there are two, and how steeply it points up. */
@@ -553,7 +553,7 @@ export const units: Partial<Record<DefId, Plan>> = {
   },
 
   fenrir: {
-    ty: 25.5, tz: 9.5,
+    ty: 25.5, tz: 9.5, ends: [{ on: "turret", y: 5.5, z: 12, r: 10 }, { on: "body", y: 20.5, z: -24.5, r: 9 }],
     body: (k) => {
       // a deep chest, a thin waist and high hind quarters
       k.prism([[-7.5, -4.6], [-4, -6.8], [5, -7], [8.4, -3.4], [8, 2.6], [3, 5.4], [-7.5, 4.2]], 9.6, 0, 21.4, 4.8, DARK, { bevel: 0.5 }).prism([[-6, -3], [6, -3.8], [6, 3.8], [-6, 3.2]], 6.4, 0, 21.4, -5.6, DARK, { bevel: 0.4 }).prism([[-7.4, -0.6], [-3.4, -5.2], [3.6, -4.6], [5.4, -0.4], [4.4, 3.6], [-4, 3.8], [-7, 2]], 9, 0, 21, -13, DARK, { bevel: 0.5 });

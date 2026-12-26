@@ -56,6 +56,15 @@ describe("what the script is asked for", () => {
     expect([all.names.length, all.sizes.length, all.from, all.to, all.full]).toEqual([13, 5, 1, 40, true]);
   });
 
+  test("a size without a pair is fought by all the pairs it fits, so those with sizes of their own come along only at one of those", () => {
+    const names = (...args: string[]) => read(args).names, all = names(), usual = all.filter((n) => !n.startsWith("fenrir"));
+    expect(all.length - usual.length).toBe(2);
+    for (const size of ["2800", "4200", "5600"]) expect(names(size)).toEqual(usual);
+    for (const size of ["3500", "7000"]) expect(names(size)).toEqual(all);
+    expect(names("3500", "4200")).toEqual(usual);
+    expect(() => read(["fenrir:heavy_tank", "4200"])).toThrow("fenrir costs 3500 at 4200 metal"); // asked for by name
+  });
+
   test("a pair with sizes of its own is fought at those, unless a size is named", () => {
     const all = read([]), own = read(["fenrir:heavy_tank"]), one = read(["fenrir:heavy_tank", "10500"]);
     expect([sizesOf("fenrir:heavy_tank", all), sizesOf("tank+sniper:tank", all), sizesOf("fenrir:heavy_tank", own), sizesOf("fenrir:heavy_tank", one)]).toEqual([[3500, 7000], [2800, 3500, 4200, 5600, 7000], [3500, 7000], [10500]]);

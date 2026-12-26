@@ -57,6 +57,20 @@ const setup = (id: DefId = "engineer", size?: SizeName) => { const s = new Sim(7
 const mex = (s: Sim, owner: number, p: { id: string; x: number; z: number }, def: DefId = "mex") => { const m = s.spawn(def, owner, p.x, p.z, 1); (s as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
 const far = (s: Sim) => s.commander(1)!;
 
+test("a click on the head or the tail of a Fenrir finds it, also with its head turned, but not on one that only radar sees", async () => {
+  const { s, e } = setup("tank"), f = s.spawn("fenrir", 1, e.x + 90, e.z, 1); s.step(); f.heading = f.turret = Math.PI / 2;
+  const h = await hands(s, [e]), found = (x: number, z = 0) => h.c.unitAt(f.x + x, f.z + z)?.id === f.id;
+  expect([-32, -24, 0, 22, 29, 34, -36].map((x) => found(x))).toEqual([true, true, true, true, true, false, false]);
+  expect([found(9, 21), found(22, 21)]).toEqual([false, false]); // beside it
+  h.click({ x: f.x + 28, z: f.z }, { shiftKey: false });
+  expect(e.orders).toMatchObject([{ t: "attack", target: f.id }]);
+  f.turret = 0; // it looks to its side, that is along z
+  expect([found(29), found(9, 21), found(9, 28), found(-24)]).toEqual([false, true, false, true]);
+  f.turret = Math.PI / 2;
+  s.sees = () => false; s.detects = () => true;
+  expect([found(0), found(28), found(-28)]).toEqual([true, false, false]);
+});
+
 test("U asks for the tech tree, whatever is going on, but Ctrl+U is the browser's and a U in a text is a letter", async () => {
   const { s, e } = setup(), h = await hands(s, [e]), press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more });
   h.heard();

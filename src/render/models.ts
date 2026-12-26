@@ -1,5 +1,6 @@
 import type * as THREE from "three";
 import { DEFS, type DefId } from "../sim/defs.ts";
+import type { Unit } from "../sim/sim.ts";
 import { buildings } from "./buildings.ts";
 import { Kit, assemble, single, type Kits, type V3 } from "./kit.ts";
 import { units, type Legs, type Plan } from "./units.ts";
@@ -35,6 +36,15 @@ export function model(id: DefId): Model {
 
 /** Where the turret of a unit is on its body when it has turned this far. */
 export const seat = (out: THREE.Matrix4, { ty = 0, tz = 0 }: Pick<Model, "ty" | "tz">, turn = 0): THREE.Matrix4 => out.makeRotationY(turn).setPosition(0, ty, tz);
+
+/** The middle and the radius of each part of a unit that sticks far out, such as a head. */
+export function ends({ def, x, y, z, heading, turret }: Pick<Unit, "def" | "x" | "y" | "z" | "heading" | "turret">): [x: number, y: number, z: number, r: number][] {
+  const { ty = 0, tz = 0, ends = [] } = plans[def.id];
+  return ends.map((e) => {
+    const on = e.on === "turret", turn = on ? turret : heading, up = on ? ty : 0, fore = on ? tz : 0;
+    return [x + Math.sin(heading) * fore + Math.sin(turn) * e.z, y + up + e.y, z + Math.cos(heading) * fore + Math.cos(turn) * e.z, e.r];
+  });
+}
 
 export type PartName = "body" | "turret" | "extra" | "thigh" | "shin" | "foot";
 /** In what order the parts are built: from when to when. */
