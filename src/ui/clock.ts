@@ -3,3 +3,17 @@ export function clock({ paused, help, waiting }: { paused: boolean; help: boolea
   const stopped = paused || help;
   return { run: !stopped && !waiting, paused: stopped };
 }
+
+/** Was the page shown all the time since the last question? Some browsers draw nothing while it is hidden, so the first picture after that must know it too. */
+export class Shown {
+  private all: boolean;
+  constructor(private page: Pick<Document, "hidden" | "addEventListener">) {
+    this.all = !page.hidden;
+    page.addEventListener("visibilitychange", () => { this.all = false; });
+  }
+  ask(): boolean {
+    const { all } = this;
+    this.all = !this.page.hidden;
+    return all;
+  }
+}

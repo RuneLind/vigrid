@@ -13,7 +13,7 @@ import { Scene3D, TEAM, prepare } from "./render/scene.ts";
 import { BARE, OUTSETS, SIZES, TICK, USUAL, isOutset, isSize, type OutsetName, type SizeName } from "./sim/defs.ts";
 import { generateMap } from "./sim/map.ts";
 import { Sim } from "./sim/sim.ts";
-import { clock } from "./ui/clock.ts";
+import { Shown, clock } from "./ui/clock.ts";
 import { keepEsc, toggleFull } from "./ui/full.ts";
 import { History } from "./ui/graphs.ts";
 import { Matches } from "./ui/matches.ts";
@@ -30,6 +30,7 @@ const VERSION = import.meta.hot ? "unknown" : version();
 
 const prefs = load<WheelPrefs & SoundPrefs>("prefs", { scroll: "pan", zoomSpeed: 1, volume: 0.7, muted: false });
 const sound = new Sound(prefs);
+const shown = new Shown(document);
 const side = (who: Who): Side => ({ who, level: "normal", model: "claude-opus-5-6", effort: "low", style: "", gap: 5 });
 const setup: Setup = load("setup", { sides: [side("you"), side("llm")], seed: 7, size: USUAL, outset: BARE, wait: false } as Setup);
 if (!isSize(setup.size)) setup.size = USUAL; // of another version of the game
@@ -115,8 +116,6 @@ class Match {
   private last = performance.now();
   /** seconds the last frame took, before the graphics card got it */
   private busy = 0;
-  /** the page was hidden at the last frame */
-  private hidden = false;
   private raf = 0;
   private ended = false;
 
@@ -155,8 +154,8 @@ class Match {
   private frame(now: number): void {
     const t0 = performance.now();
     this.raf = requestAnimationFrame((t) => this.frame(t));
-    const all = Math.max(0, (now - this.last) / 1000), dt = Math.min(0.1, all), seen = !this.hidden && !document.hidden;
-    this.last = now; this.hidden = document.hidden;
+    const all = Math.max(0, (now - this.last) / 1000), dt = Math.min(0.1, all);
+    this.last = now;
     const waiting = this.s.wait && this.drivers.some((d) => d.busy) && !this.sim.over;
     const { run, paused } = clock({ paused: this.paused, help: ["controls", "tree"].some((id) => $<HTMLDialogElement>(id).open), waiting });
     if (run) {
@@ -168,7 +167,7 @@ class Match {
     this.ctl.update(dt);
     const { cam } = this.scene;
     sound.frame(this.sim, this.ctl.overlay.viewer, this.ctl.eyes, { x: cam.x, z: cam.z, dist: cam.dist, wide: (cam.unitsPerPixel * cam.w) / 2 }, run && !this.sim.over);
-    this.scene.render(Math.min(1, this.acc / TICK), dt, this.ctl.overlay, { all, page: this.busy, seen });
+    this.scene.render(Math.min(1, this.acc / TICK), dt, this.ctl.overlay, { all, page: this.busy, seen: shown.ask() });
     this.rec.look({ selected: this.ctl.overlay.selected, cam, viewer: this.ctl.overlay.viewer, paused, speed: this.speed });
     this.hud.update(dt, { paused: this.paused, speed: this.speed, waiting });
     if (this.sim.over && !this.ended) { this.ended = true; setTimeout(() => this === match && this.finish(), 2600); }
