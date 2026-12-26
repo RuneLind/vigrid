@@ -17,6 +17,7 @@ import { clock } from "./ui/clock.ts";
 import { keepEsc, toggleFull } from "./ui/full.ts";
 import { History } from "./ui/graphs.ts";
 import { Matches } from "./ui/matches.ts";
+import { Tree, owned } from "./ui/tree.ts";
 import { $, Hud, drawMap, el, mmss } from "./ui/hud.ts";
 
 type Who = "you" | "script" | "llm";
@@ -134,7 +135,7 @@ class Match {
     });
     this.scene = new Scene3D(canvas, this.sim);
     this.ctl = new Controls(this.sim, this.scene, canvas, me, prefs, {
-      speed: (d) => this.setSpeed(d), pause: () => this.togglePause(), help: () => openHelp(), full: toggleFull, changed: () => {}, sound: (id) => sound.play(id),
+      speed: (d) => this.setSpeed(d), pause: () => this.togglePause(), help: () => openHelp(), tree: () => toggleTree(), full: toggleFull, changed: () => {}, sound: (id) => sound.play(id),
     });
     this.hud = new Hud(this.sim, this.scene, this.ctl, this.drivers, names, this.history);
     this.hud.resize();
@@ -152,7 +153,7 @@ class Match {
     const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
     this.last = now;
     const waiting = this.s.wait && this.drivers.some((d) => d.busy) && !this.sim.over;
-    const { run, paused } = clock({ paused: this.paused, help: $<HTMLDialogElement>("controls").open, waiting });
+    const { run, paused } = clock({ paused: this.paused, help: ["controls", "tree"].some((id) => $<HTMLDialogElement>(id).open), waiting });
     if (run) {
       this.acc += dt * this.speed;
       let n = 0;
@@ -186,7 +187,7 @@ class Match {
     this.rec.end("over");
     shelf.ended();
     sound.play(me < 0 || w === me ? "won" : "lost");
-    $<HTMLDialogElement>("controls").close(); // or it would lie under this one, and Esc would close it first
+    for (const id of ["controls", "tree"]) $<HTMLDialogElement>(id).close(); // or it would lie under this one, and Esc would close it first
     $<HTMLDialogElement>("end").showModal();
   }
 
@@ -212,7 +213,16 @@ async function saveRecording(): Promise<void> {
 }
 function openHelp(): void { $<HTMLSelectElement>("pref-scroll").value = prefs.scroll; $<HTMLInputElement>("pref-zoom").value = String(prefs.zoomSpeed); $<HTMLInputElement>("pref-volume").value = String(prefs.volume); $<HTMLInputElement>("pref-mute").checked = prefs.muted; $<HTMLDialogElement>("controls").showModal(); }
 
+const tree = new Tree($<HTMLDialogElement>("tree"));
+/** Opens the tech tree, or closes it. In a match it is about the side whose eyes one sees through. With both sides on show it is about one's own, or about nobody when one only watches. It begins with the type that is selected, but not with one of another side than it is about: what is remembered of a building may have become something else. */
+function toggleTree(): void {
+  const side = match?.ctl.eyes ?? -1, types = new Set(match?.ctl.selection.filter((u) => side < 0 || u.owner === side).map((u) => u.def.id));
+  tree.toggle(TEAM[Math.max(0, side)]!, side < 0 ? null : { name: match!.sim.players[side]!.name, have: owned(match!.sim, side) }, types.size === 1 ? [...types][0] : undefined);
+}
+
 $("start").onclick = start;
+$("open-tree").onclick = toggleTree;
+$("show-tree").onclick = () => match?.ctl.tree();
 $("open-matches").onclick = () => { $("menu").hidden = true; matches.show(); };
 $("reroll").onclick = () => { setup.seed = 1 + Math.floor(Math.random() * 99999); $<HTMLInputElement>("seed").value = String(setup.seed); changed(); preview(); };
 $<HTMLInputElement>("seed").value = String(setup.seed);
@@ -224,7 +234,7 @@ sizes.onchange = () => { setup.size = sizes.value as SizeName; changed(); previe
 $("pause").onclick = () => match?.togglePause();
 $("slower").onclick = () => match?.setSpeed(-1);
 $("faster").onclick = () => match?.setSpeed(1);
-$("help").onclick = openHelp;
+$("help").onclick = () => match?.ctl.help();
 $("quit").onclick = showMenu;
 $("end-look").onclick = () => $<HTMLDialogElement>("end").close();
 $("end-save").onclick = $("menu-save").onclick = () => void saveRecording();
@@ -236,7 +246,7 @@ $<HTMLInputElement>("pref-volume").oninput = (e) => { prefs.volume = Number((e.t
 $<HTMLInputElement>("pref-mute").onchange = (e) => { prefs.muted = (e.target as HTMLInputElement).checked; soundPref(); };
 addEventListener("pointerdown", () => match && sound.unlock()); // some browsers put sound to sleep by themselves
 // a focused button or checkbox would swallow Space and letters meant for the match
-$("hud").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button, input[type=checkbox]")) (document.activeElement as HTMLElement | null)?.blur(); });
+$("hud").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button, input[type=checkbox]") && $("hud").contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); }); // not what has the focus in a dialog that it opened
 addEventListener("resize", () => match?.resize());
 document.addEventListener("keydown", keepEsc);
 // in a match the controls listen for this key

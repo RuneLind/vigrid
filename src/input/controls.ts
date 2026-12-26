@@ -1,4 +1,4 @@
-import { CELL, DEFS, offers, starts, type DefId } from "../sim/defs.ts";
+import { CELL, DEFS, STRUCTURES, offers, starts, type DefId, type UnitDef } from "../sim/defs.ts";
 import type { Order, Sim, Unit } from "../sim/sim.ts";
 import type { Overlay, Scene3D } from "../render/scene.ts";
 import { ALL, BOTH } from "../render/sight.ts";
@@ -19,6 +19,8 @@ const SPENT = -1;
 export interface Choice { def: DefId; key: string }
 /** The builder whose choices are on show: the one with the highest level, the first of them if there are more. An order goes to all of the selected who can build it. */
 export const foreman = (sel: Unit[], me: number): Unit | undefined => sel.reduce<Unit | undefined>((a, b) => (b.owner === me && b.def.build && b.def.cls !== "building" && (!a || b.def.level > a.def.level) ? b : a), undefined);
+/** What a builder can start. The key goes by the building, so where a builder lacks one the others keep theirs. */
+export const builderMenu = (d: UnitDef): Choice[] => d.build!.options.map((def) => ({ def, key: GRID_KEYS[STRUCTURES.indexOf(def)]! }));
 /** The player's own factories, once they are finished. */
 export const factories = (sel: Unit[], me: number): Unit[] => sel.filter((u) => u.owner === me && u.def.build && u.def.cls === "building" && u.progress >= 1);
 /** The buildings that take what the keys and the panel order: those, and the extractors that can be upgraded. */
@@ -32,7 +34,7 @@ export function factoryMenu(sel: Unit[], me: number): { maker: Unit; choices: Ch
   return { maker, choices: [...own.map((def, i) => ({ def, key: DEFS[def].from ? UPGRADE_KEY : FACTORY_KEYS[i] ?? "" })), ...[...more].map((def) => ({ def, key: "" }))] };
 }
 
-export interface Hooks { speed(step: number): void; pause(): void; help(): void; full(): void; changed(): void; sound(id: SoundId): void }
+export interface Hooks { speed(step: number): void; pause(): void; help(): void; tree(): void; full(): void; changed(): void; sound(id: SoundId): void }
 
 /** Mouse, touchpad and keyboard for the human side (or for a spectator, who can only look). */
 export class Controls {
@@ -72,9 +74,14 @@ export class Controls {
     canvas.addEventListener("contextmenu", (e) => e.preventDefault(), o);
     window.addEventListener("keydown", (e) => this.key(e), o);
     window.addEventListener("keyup", (e) => { this.keys.delete(e.key); this.overlay.showOrders = e.shiftKey; this.alt = e.altKey; }, o);
-    window.addEventListener("blur", () => { this.keys.clear(); this.down = this.box = this.stroke = this.overlay.line = null; this.overlay.showOrders = false; }, o);
+    window.addEventListener("blur", () => this.letGo(), o);
   }
   dispose(): void { this.off.abort(); }
+  /** The controls, and the tech tree: by their keys or their buttons. */
+  help(): void { this.letGo(); this.hooks.help(); }
+  tree(): void { this.letGo(); this.hooks.tree(); }
+  /** What is held down counts no more: from now on another window or a dialog has the mouse and the keys. */
+  private letGo(): void { this.keys.clear(); this.down = this.box = this.stroke = this.overlay.line = null; this.overlay.showOrders = false; }
 
   /** The side that takes orders here now. -1 = none: who looks through the eyes of a side that somebody else plays can only look. */
   get me(): number { return this.overlay.plans ? -1 : this.side; }
@@ -374,20 +381,21 @@ export class Controls {
     }
     if (k === " ") { e.preventDefault(); this.scene.cam.toggleOverview(this.mx, this.my); return; }
     if (k === "Escape") { if (this.mode || this.overlay.place || this.buildKeys) this.cancel(); else this.select([]); return; }
-    if (k === "?") return this.hooks.help();
+    if (k === "?") return this.help();
+    if (k === "u" && plain) return this.tree();
     if (k === "f" && !this.buildKeys && plain) return this.hooks.full();
     if (k === "j") return this.hooks.speed(-1);
     if (k === "k") return this.hooks.pause();
     if (k === "l") return this.hooks.speed(1);
     const sel = this.selection.filter((u) => u.owner === this.me);
-    const slot = GRID_KEYS.indexOf(k), builder = foreman(sel, this.me), menu = builder ? null : factoryMenu(sel, this.me);
+    const builder = foreman(sel, this.me), menu = builder ? null : factoryMenu(sel, this.me);
     if (k === "v" && !(builder && (this.buildKeys || this.overlay.place))) { const all = this.views; return this.look(all[(all.indexOf(Math.max(-1, this.overlay.viewer)) + 1) % all.length]!); }
     if (this.open && plain) {
       if (k === "o" && this.overlay.viewer < 0) return this.setFog(!this.fog);
       if (k === "t") { this.graphs = !this.graphs; return; }
     }
     if (this.me < 0) return;
-    if (slot >= 0 && builder && this.buildKeys) { const d = builder.def.build!.options[slot]; if (d && plain) this.startPlace(d); return; }
+    if (GRID_KEYS.includes(k) && builder && this.buildKeys) { const c = builderMenu(builder.def).find((q) => q.key === k); if (c && plain) this.startPlace(c.def); return; }
     const made = menu?.choices.find((c) => c.key === k);
     if (made) { if (plain) this.queueUnit(made.def, e.shiftKey ? 5 : 1); return; }
     if (k === "Tab") {

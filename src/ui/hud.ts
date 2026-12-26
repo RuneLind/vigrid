@@ -2,7 +2,7 @@ import { DEF_IDS, DEFS, isEngineer, type DefId } from "../sim/defs.ts";
 import { heightAt, type GameMap } from "../sim/map.ts";
 import { shortOf } from "../sim/short.ts";
 import type { Sim, Unit } from "../sim/sim.ts";
-import { GRID_KEYS, factories, factoryMenu, foreman, makers, type Choice, type Controls, type Mode } from "../input/controls.ts";
+import { builderMenu, factories, factoryMenu, foreman, makers, type Choice, type Controls, type Mode } from "../input/controls.ts";
 import type { LlmDriver } from "../llm/driver.ts";
 import { LETTERS, sectorSide } from "../llm/places.ts";
 import { iconUrl } from "../render/icons.ts";
@@ -122,7 +122,7 @@ export class Hud {
     const m = $("mini");
     const jump = (e: PointerEvent) => { const r = m.getBoundingClientRect(); scene.cam.flyTo(((e.clientX - r.left) / r.width) * world, ((e.clientY - r.top) / r.height) * world, scene.cam.overview ? 700 : undefined); };
     m.onpointerdown = (e) => { m.setPointerCapture(e.pointerId); jump(e); };
-    m.onpointermove = (e) => { if (e.buttons & 1) jump(e); };
+    m.onpointermove = (e) => { if (e.buttons & 1 && !document.querySelector("dialog[open]")) jump(e); }; // the pointer that went down on it is still its own when a dialog opens
   }
 
   private addCard(d: LlmDriver, name: string): void {
@@ -153,7 +153,7 @@ export class Hud {
     this.slowT = 0.12;
     const { sim, ctl } = this;
     $("time").textContent = mmss(sim.time);
-    $("speed").textContent = state.waiting ? "waiting for the LLM" : `${state.speed}×`;
+    $("speed").textContent = state.waiting ? "waiting" : `${state.speed}×`; $("speed").title = state.waiting ? "for the LLM to answer" : ""; // a longer word would push the buttons down
     $("pause").textContent = state.paused ? "Resume" : "Pause";
     $("pause").classList.toggle("on", state.paused);
     $("top").hidden = ctl.eyes < 0;
@@ -268,7 +268,7 @@ export class Hud {
     const kinds = new Map<DefId, number>();
     for (const id of DEF_IDS) { const n = sel.filter((s) => type(s).id === id).length; if (n) kinds.set(id, n); } // in a fixed order, so that they do not change places when a unit dies
     const own = sim.over ? [] : sel.filter((s) => s.owner === ctl.me), builder = foreman(own, ctl.me), menu = builder ? null : factoryMenu(own, ctl.me);
-    const fac = menu?.maker, options: Choice[] = menu?.choices ?? builder?.def.build!.options.map((def, i) => ({ def, key: GRID_KEYS[i]! })) ?? [], pl = own.length ? sim.players[ctl.me]! : null, takers = makers(own, ctl.me);
+    const fac = menu?.maker, options: Choice[] = menu?.choices ?? (builder ? builderMenu(builder.def) : []), pl = own.length ? sim.players[ctl.me]! : null, takers = makers(own, ctl.me);
     const q = (id: DefId) => takers.reduce((n, f) => n + f.queue.reduce((m, e) => m + (e.def === id ? e.n : 0), 0) + (f.making?.def === id ? 1 : 0), 0);
     const next = u && !mine && (this.viewer < 0 || u.owner === this.viewer) ? DEF_IDS.map((id) => [u.queue.reduce((n, e) => n + (e.def === id ? e.n : 0), 0), DEFS[id].name] as const).filter(([n]) => n).map(([n, name]) => `${n} ${name}`).join(", ") : "";
     const live = !seen ? "unseen" : u ? `${Math.ceil(u.hp)}/${u.def.hp}/${Math.round(u.progress * 100)}/${u.orders[0]?.t ?? ""}${u.orders.length}/${u.making ? Math.round(u.making.progress * 100) : ""}` : "";

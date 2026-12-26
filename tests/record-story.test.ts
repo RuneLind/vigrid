@@ -40,7 +40,7 @@ function talk() {
 describe("the totals of the units are those of the last screen", () => {
   for (const seed of [14, 13]) test(`map ${seed}, to the end, and the graphs are those of the match`, () => {
     let h: History | undefined;
-    const { sim, rec } = play(seed, 12_000, true, (s) => { h ??= new History(s); if (s.tick) h.note(); }), s = read(rec!);
+    const made: number[][] = [], { sim, rec } = play(seed, 12_000, true, (s) => { h ??= new History(s); if (s.tick) h.note(); made[s.tick] = s.players.map((p) => p.stats.metalMade); }), s = read(rec!);
     expect(sim.over).not.toBeNull();
     const count = (f: (t: string) => boolean) => s.tallies.reduce((n, t) => n + [...t.types].filter(([k]) => f(k)).reduce((m, [, c]) => m + c.finished + c.upgraded, 0), 0);
     expect(count((t) => DEFS[t as "tank"].cls === "air")).toBeGreaterThan(0);
@@ -57,7 +57,8 @@ describe("the totals of the units are those of the last screen", () => {
     const army = [0, 1].map((i) => sim.units.reduce((n, u) => n + (!u.dead && u.owner === i && u.def.weapon && !u.def.build && u.def.cls !== "building" ? u.def.metal : 0), 0)), last = values.map((m) => m.map((side) => side.at(-1)!));
     expect([times.at(-1), last[2], last[3]]).toEqual([sim.tick / 10, army, end.stats.map((e) => e.metalKilled)]);
     expect([last[0]![loser], last[1]![loser], last[2]![loser], last[1]![1 - loser]]).toEqual([0, 0, 0, Math.round(sim.players[1 - loser]!.incE * 10) / 10]);
-    expect(Math.abs(last[0]![1 - loser]! - sim.players[1 - loser]!.incM)).toBeLessThan(5);
+    const from = Math.floor((sim.tick - 20) / 10) * 10, w = 1 - loser; // the last metal is what came in since then
+    expect(Math.abs(last[0]![w]! - ((sim.players[w]!.stats.metalMade - made[from]![w]!) * 10) / (sim.tick - from))).toBeLessThan(0.11);
   }, 60_000);
 
   test("a site, a blast, a unit in a factory, an upgrade and the commander", () => {

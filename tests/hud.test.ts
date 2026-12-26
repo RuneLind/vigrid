@@ -8,8 +8,9 @@ import { Sim, type Unit } from "../src/sim/sim.ts";
 import { ALL, BOTH } from "../src/render/sight.ts";
 import { El } from "./page.ts";
 
+let dialog: object | null = null; // one that is open
 const page = new Map<string, El>(), $ = (id: string) => { if (!page.has(id)) page.set(id, new El(id)); return page.get(id)!; };
-const browser = { innerWidth: 800, innerHeight: 600, devicePixelRatio: 1, getSelection: () => null as object | null, document: { getElementById: $, createElement: (t: string) => new El(t) } };
+const browser = { innerWidth: 800, innerHeight: 600, devicePixelRatio: 1, getSelection: () => null as object | null, document: { getElementById: $, createElement: (t: string) => new El(t), querySelector: (what: string) => (what === "dialog[open]" ? dialog : null) } };
 beforeAll(() => { Object.assign(globalThis, browser); });
 afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Record<string, unknown>)[k]; }); // other test files share this process
 
@@ -38,6 +39,11 @@ async function panel(s: Sim, sel: Unit[], more: object = {}, drivers: object[] =
   return { ctl, hud, history, draw, all, button, click, asked };
 }
 const setup = () => { const s = new Sim(7, [{ name: "A" }, { name: "B" }]), b = s.commander(0)!, at = s.findPlacement("land_factory", b.x + 90, b.z)!; return { s, b, f: s.spawn("land_factory", 0, at.x, at.z, 1) }; };
+
+test("the bar says when the match waits for a model, in a word short enough for the buttons to stay where they are", async () => {
+  const { s } = setup(), { hud } = await panel(s, []), says = (waiting: boolean) => { hud.update(1, { paused: false, speed: 2, waiting }); return [$("speed").textContent, $("speed").title]; };
+  expect([says(false), says(true), says(false)]).toEqual([["2×", ""], ["waiting", "for the LLM to answer"], ["2×", ""]]);
+});
 
 test("a slow click on a factory at work is heard", async () => {
   const { s, f } = setup(), h = await panel(s, [f]), tank = DEFS.tank.name;
@@ -151,8 +157,8 @@ test("a slow click on a command, a building or a kind of unit is heard", async (
 test("the panel shows what the builder of the highest level can build, whichever was selected first", async () => {
   const { s, b } = setup(), put = (id: DefId, i: number) => s.spawn(id, 0, b.x + 60, b.z + 30 * i, 1), [e, e2, one, two] = [put("engineer", 0), put("engineer", 1), put("engineer_2", 2), put("engineer_2", 3)] as [Unit, Unit, Unit, Unit], h = await panel(s, [b]);
   const menu = (...sel: Unit[]) => { h.ctl.selection = sel; h.draw(); return $("build").children.map((x) => `${x.children[0]!.textContent}${x.title.split(":")[0]}`); };
-  const name = (id: DefId, i: number) => `${"QWERASDFZXCV"[i]}${DEFS[id].name}`, all = DEFS.engineer_2.build!.options.map(name), less = all.slice(0, 10);
-  expect([all.length, all.slice(10)]).toEqual([12, [`C${DEFS.fusion.name}`, `V${DEFS.forge.name}`]]);
+  const name = (id: DefId, i: number) => `${"QWERASDFZXCV"[i]}${DEFS[id].name}`, all = DEFS.engineer_2.build!.options.map(name), more = [`D${DEFS.bastion.name}`, `C${DEFS.fusion.name}`, `V${DEFS.forge.name}`], less = all.filter((t) => !more.includes(t));
+  expect([all.length, less.length]).toEqual([12, 9]);
   for (const sel of [[b], [e], [e, e2], [b, e]]) expect(menu(...sel)).toEqual(less);
   for (const sel of [[one], [e, one], [one, e], [b, one], [one, b], [one, two]]) expect(menu(...sel)).toEqual(all);
   // the Sindre dies during a slow click: the button is gone, and the engineer's menu is there
@@ -365,6 +371,17 @@ test("one who watches chooses the fog and the graphs, and one who plays sees nei
   expect([opts().o.hidden, $("graphs").hidden]).toEqual([true, true]);
   Object.assign(p.ctl, { open: true }); p.draw(); // the match is over
   expect([opts().o.hidden, $("graphs").hidden]).toEqual([false, false]);
+});
+
+test("a drag on the minimap takes the view along, but not under an open dialog", async () => {
+  const { s } = setup(), h = await panel(s, []), went: number[] = [];
+  Object.assign(h.hud["scene"].cam, { flyTo: (x: number) => went.push(x) });
+  const mini = Object.assign($("mini"), { setPointerCapture() {} }) as unknown as { onpointerdown(e: object): void; onpointermove(e: object): void }, at = { clientX: 237, clientY: 28 }; // the middle of it
+  const pull = (buttons: number) => { mini.onpointermove({ ...at, buttons }); return went.splice(0); };
+  mini.onpointerdown(at); expect(went.splice(0)).toEqual([s.map.size.world / 2]); // a click is enough
+  expect([pull(1), pull(0), pull(2)]).toEqual([[s.map.size.world / 2], [], []]);
+  dialog = {}; expect(pull(1)).toEqual([]); // the minimap still hears the pointer that went down on it
+  dialog = null; expect(pull(1)).toEqual([s.map.size.world / 2]);
 });
 
 test("the minimap is dark where no side on show sees", async () => {

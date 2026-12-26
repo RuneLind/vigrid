@@ -25,7 +25,7 @@ To open it from another machine, name the host it is reached by:
 
 On the start screen you choose the map by its number, and how large it is. Large is one and a half times as long on each side as Normal, with more metal spots and longer ways between the bases. The same number gives another land on each size.
 
-You start with one commander, the Jarl. It builds extractors on the metal spots, solar arrays for energy, and then factories. A finished land factory or air factory can be upgraded where it stands, and then makes heavier units, and a finished extractor can be upgraded to mine twice the metal. The level 2 land factory also makes a heavy builder, the Sindre, and nobody else can start a fusion plant or a Forge. Everything you build draws metal and energy little by little while it is being built, so running out slows all of it down. Destroy the enemy's Jarl to win. Lose yours and the match is over.
+You start with one commander, the Jarl. It builds extractors on the metal spots, solar arrays for energy, and then factories. A finished land factory or air factory can be upgraded where it stands, and then makes heavier units, and a finished extractor can be upgraded to mine twice the metal. The level 2 land factory also makes a heavy builder, the Sindre, and nobody else can start a bastion, a fusion plant or a Forge. Everything you build draws metal and energy little by little while it is being built, so running out slows all of it down. Destroy the enemy's Jarl to win. Lose yours and the match is over.
 
 ![A base with solar arrays, extractors, two land factories and an air factory, while builders put up more](docs/images/base.jpg)
 
@@ -47,7 +47,7 @@ One zoom goes all the way from a single tank to the whole map, where units turn 
 | **Skjold** | mobile anti-air |
 | **Berserk** | heavy tank, slow and tough, that breaks a line of Huskarls |
 | **Ull** | long-range gun that kills Berserks from behind the line, but is fragile and slow to reload |
-| **Sindre** | heavy builder that works three times as fast as a Brokk, and the only one that can start a fusion plant or a Forge |
+| **Sindre** | heavy builder that works three times as fast as a Brokk, and the only one that can start a bastion, a fusion plant or a Forge |
 | **Hugin** | fighter, only hits aircraft |
 | **Valkyrie** | bomber, only hits the ground |
 | **Munin** | heavy fighter that beats Hugins and lasts longer over missile towers |
@@ -55,6 +55,14 @@ One zoom goes all the way from a single tank to the whole map, where units turn 
 | **Jotun** | an enormous, slow walker that breaks bases |
 
 Land, units and sounds are all made in code. The game has no image, model or sound files.
+
+## Tech tree
+
+**U** in a match, or the button "Tech tree" there and on the start screen, shows what makes what in three levels, from the Jarl to the Jotun. Point at something to light up the way to it and read what that costs.
+
+![The tech tree: level 1, 2 and 3 side by side, with the way from the Jarl to the Forge lit up](docs/images/tech-tree.png)
+
+In a match it also has how many of each you have, and what you cannot make yet is pale. The match stands still meanwhile. When you look through the other side's eyes, it is about that side.
 
 ## Controls
 
@@ -150,7 +158,7 @@ Esc goes back. Only the game's own page can read recordings from the server.
 | `src/record/` | writes a match down, and reads it again. The log is described in `log.ts`, the drawing in `drawing.ts`, and `story.ts` turns a log into turns, orders, units and totals |
 | `src/audio/` | the sounds, computed in code; what is heard, how loud and from which side |
 | `src/render/` | three.js: terrain, instanced models, strategic icons, particles, camera |
-| `src/input/`, `src/ui/` | touchpad, mouse and keyboard; panels, minimap, graphs and the pages of recorded matches |
+| `src/input/`, `src/ui/` | touchpad, mouse and keyboard; panels, minimap, graphs, the tech tree and the pages of recorded matches |
 | `server/` | serves the page and holds the LLM sessions |
 
 `bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`. After a change to them, run `bun scripts/fights.ts`: armies of equal price fight it out, and it fails if a unit no longer beats what it is meant to beat. After a change to the match itself or to the recorder, run `bun scripts/check-recording.ts`: it plays 20 maps and checks that a recording leaves the match as it was, gives the same match again, and holds all that happened and all that is drawn. `--size large` plays them on large maps.
