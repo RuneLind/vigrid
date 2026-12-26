@@ -89,18 +89,39 @@ export class Fingers {
   }
 }
 
-/** A browser need not make a click of a tap while another finger lies on the glass, such as the thumb that holds the tablet. This does, and then leaves out the browser's own if there is one. */
-export function secondTaps(box: HTMLElement): void {
-  let down: { id: number; b: HTMLElement } | null = null, done: HTMLElement | null = null;
-  const button = (e: Event) => (e.target as Element).closest("button");
-  box.addEventListener("pointerdown", (e) => { const b = button(e); done = null; if (b && !e.isPrimary) down = { id: e.pointerId, b }; });
-  box.addEventListener("pointerup", (e) => {
-    if (e.pointerId !== down?.id) return;
-    const { b } = down, r = b.getBoundingClientRect();
-    down = null;
-    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return; // it slid off
-    b.click();
-    done = b;
+/** What a tap can be for: buttons, and what else turns something on or opens it. */
+const TAPPED = "button, summary, input[type=checkbox], label:has(> input[type=checkbox])";
+
+/**
+ * Chromium makes a click of a tap only if no other finger is down meanwhile, and a tablet is held with a thumb on
+ * the glass. Here every tap that was not alone all the time becomes a click, and if the browser makes one of it
+ * too, that one is left out.
+ */
+export function crowdTaps(page: Document): void {
+  /** the fingers that are down, what each of them went down on, and if there was another one at any time since */
+  const fingers = new Map<number, { on: HTMLElement | null; crowd: boolean }>();
+  /** clicks made here that the browser may still make as well */
+  const made = new Map<HTMLElement, number>();
+  const under = (e: Event) => (e.target as Element).closest<HTMLElement>(TAPPED);
+  page.addEventListener("pointerdown", (e) => {
+    const on = under(e);
+    if (on) made.delete(on); // it would have come by now
+    if (!isFinger(e)) return;
+    fingers.set(e.pointerId, { on, crowd: false });
+    if (fingers.size > 1) for (const f of fingers.values()) f.crowd = true;
+  }, true);
+  page.addEventListener("pointercancel", (e) => { fingers.delete(e.pointerId); }, true);
+  page.addEventListener("pointerup", (e) => {
+    const f = fingers.get(e.pointerId), r = f?.on?.getBoundingClientRect();
+    fingers.delete(e.pointerId);
+    if (!f?.on || !r || !f.crowd || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return; // or it slid off
+    f.on.click();
+    made.set(f.on, (made.get(f.on) ?? 0) + 1);
   });
-  box.addEventListener("click", (e) => { if (e.isTrusted && done && button(e) === done) { e.stopPropagation(); e.preventDefault(); } done = null; }, true);
+  page.addEventListener("click", (e) => {
+    const on = under(e), n = on && made.get(on);
+    if (!n || !e.isTrusted || !e.detail) return; // a key has a detail of 0
+    made.set(on, n - 1);
+    e.stopPropagation(); e.preventDefault();
+  }, true);
 }

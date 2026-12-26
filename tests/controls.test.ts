@@ -20,6 +20,7 @@ async function hands(s: Sim, sel: Unit[], side = 0) {
   const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, side, {} as never, { speed() {}, pause() {}, help: () => heard.push("help"), tree: () => heard.push("tree"), full: () => heard.push("full"), changed() {}, sound: (id) => heard.push(id) });
   last?.dispose(); last = c; // or those of the test before would hear the same keys
   c.select(sel.map((u) => u.id));
+  const press = (e: object) => { canvas.emit("pointerdown", e); win.emit("pointerdown", e); }; // as on a page, the window hears it too, after the map
   const at = (p: { x: number; z: number }, more = {}) => ({ clientX: p.x, clientY: p.z, shiftKey: true, altKey: false, target: canvas, pointerId: 1, ...more });
   return {
     c,
@@ -28,18 +29,18 @@ async function hands(s: Sim, sel: Unit[], side = 0) {
     /** what the preview shows with Shift held and the cursor there */
     over(p: { x: number; z: number }) { win.emit("pointermove", at(p)); c.update(0); return c.overlay.next; },
     /** a line drawn with two fingers, not let go of yet */
-    draw(path: { x: number; z: number }[], more: object) { canvas.emit("pointerdown", at(path[0]!, { button: 2, ...more })); for (const p of path.slice(1)) win.emit("pointermove", at(p, more)); c.update(0); return c.overlay.next; },
+    draw(path: { x: number; z: number }[], more: object) { press(at(path[0]!, { button: 2, ...more })); for (const p of path.slice(1)) win.emit("pointermove", at(p, more)); c.update(0); return c.overlay.next; },
     pull(path: { x: number; z: number }[]) { for (const p of path) win.emit("pointermove", at(p)); },
     drop(p: { x: number; z: number }, more = {}) { win.emit("pointerup", at(p, { button: 2, ...more })); },
     /** a button that is down and stays down */
-    hold(p: { x: number; z: number }, button: number, more = {}) { canvas.emit("pointerdown", at(p, { button, ...more })); c.update(0); },
+    hold(p: { x: number; z: number }, button: number, more = {}) { press(at(p, { button, ...more })); c.update(0); },
     /** a plain click, as a mode waits for */
-    tap(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 0, shiftKey: false, ...more })); win.emit("pointerup", at(p, { button: 0, shiftKey: false, ...more })); },
+    tap(p: { x: number; z: number }, more = {}) { press(at(p, { button: 0, shiftKey: false, ...more })); win.emit("pointerup", at(p, { button: 0, shiftKey: false, ...more })); },
     /** how the view was moved since the last time somebody asked */
     went: () => went.splice(0),
     /** fingers on the glass, each with a number of its own */
     finger: {
-      down(p: { x: number; z: number }, pointerId = 1) { canvas.emit("pointerdown", at(p, { button: 0, shiftKey: false, pointerType: "touch", pointerId })); },
+      down(p: { x: number; z: number }, pointerId = 1) { press(at(p, { button: 0, shiftKey: false, pointerType: "touch", pointerId })); },
       move(p: { x: number; z: number }, pointerId = 1) { win.emit("pointermove", at(p, { button: -1, shiftKey: false, pointerType: "touch", pointerId })); c.update(0); },
       up(p: { x: number; z: number }, pointerId = 1) { win.emit("pointerup", at(p, { button: 0, shiftKey: false, pointerType: "touch", pointerId })); c.update(0); },
       off(p: { x: number; z: number }, pointerId = 1) { win.emit("pointercancel", at(p, { button: 0, shiftKey: false, pointerType: "touch", pointerId })); c.update(0); },
@@ -48,7 +49,7 @@ async function hands(s: Sim, sel: Unit[], side = 0) {
       hold(p: { x: number; z: number }) { this.down(p); c.update(0.2); c.update(0.2); },
     },
     /** a click with two fingers */
-    click(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 2, ...more })); win.emit("pointerup", at(p, { button: 2, ...more })); },
+    click(p: { x: number; z: number }, more = {}) { press(at(p, { button: 2, ...more })); win.emit("pointerup", at(p, { button: 2, ...more })); },
   };
 }
 const setup = (id: DefId = "engineer", size?: SizeName) => { const s = new Sim(7, [{ name: "A" }, { name: "B" }], size), b = s.commander(0)!, p = s.nav.center(s.nav.nearestFree(b.x + 60, b.z + 60)), e = s.spawn(id, 0, p.x, p.z, 1); s.step(); return { s, e }; };
@@ -968,7 +969,7 @@ describe("fingers", () => {
 
   test("a real Shift counts for a finger too: it adds to the orders, the row and the selection", async () => {
     const t = await field(({ e }) => [e]), { h, e, a, b } = t, shift = { shiftKey: true, pointerType: "touch" }, tap = (p: { x: number; z: number }) => h.tap(p, shift);
-    tap(t.free); tap(by(t.free, 80)); expect(told(e)).toEqual(["move", "move"]);
+    h.tap(t.free, { pointerType: "touch" }); tap(by(t.free, 80)); expect(told(e)).toEqual(["move", "move"]); // the first with Shift adds already
     h.c.setMode("attackMove"); tap(t.free); expect([told(e), h.c.mode]).toEqual([["move", "move", "attackMove"], "attackMove"]); h.c.setMode(null);
     const at = t.s.findPlacement("solar", 1024, 1200)!; h.c.startPlace("solar"); tap(at); expect([told(e), h.c.overlay.place?.def]).toEqual([["move", "move", "attackMove", "build"], "solar"]);
     h.c.select([a.id]); tap(b); expect(t.picked()).toEqual([a.id, b.id]);
@@ -993,18 +994,45 @@ describe("fingers", () => {
   });
 });
 
-test("a button hears the second finger once, whether or not the browser makes a click of it", async () => {
-  const { secondTaps } = await import("../src/input/touch.ts"), box = target(), heard: string[] = [];
-  const button = (name: string) => { const b = { closest: () => b, getBoundingClientRect: () => ({ left: 0, top: 0, right: 90, bottom: 50 }), click: () => press(b, false), name }; return b; };
-  const press = (b: { name: string; closest(): unknown }, isTrusted = true) => { let on = true; box.emit("click", { target: b, isTrusted, stopPropagation() { on = false; }, preventDefault() {} }); if (on) heard.push(b.name); };
-  const a = button("army"), q = button("queue"), at = (b: object, more = {}) => ({ target: b, pointerType: "touch", pointerId: 2, isPrimary: false, clientX: 20, clientY: 20, ...more });
-  secondTaps(box as unknown as HTMLElement);
-  const tap = (b: ReturnType<typeof button>, clicks: boolean, more = {}) => { box.emit("pointerdown", at(b, more)); box.emit("pointerup", at(b, more)); if (clicks) press(b); return heard.splice(0); };
-  expect([tap(a, false), tap(a, true), tap(a, false), tap(q, true)]).toEqual([["army"], ["army"], ["army"], ["queue"]]);
-  expect([tap(a, true, { isPrimary: true }), tap(a, false, { isPrimary: true })]).toEqual([["army"], []]); // the first finger is the browser's
-  expect([tap(a, false, { clientX: 200 }), tap(a, true, { pointerType: "mouse" })]).toEqual([[], ["army"]]); // it slid off; and the mouse
-  tap(a, false); press(q); expect(heard.splice(0)).toEqual(["queue"]);
-  expect([tap(a, false), tap(a, true, { isPrimary: true })]).toEqual([["army"], ["army"]]); // the next tap is a tap of its own
-  box.emit("pointerdown", at(a, { isPrimary: true, pointerId: 1 })); box.emit("pointerdown", at(q, { pointerId: 2 })); box.emit("pointerup", at(a, { isPrimary: true, pointerId: 1 })); press(a); box.emit("pointerup", at(q, { pointerId: 2 }));
-  expect(heard.splice(0)).toEqual(["army", "queue"]); // each finger on a button of its own
+describe("taps while another finger is down", () => {
+  /** A page with buttons side by side. `makes`: does this browser make clicks of such taps itself? */
+  const glass = async (makes: boolean) => {
+    const { crowdTaps } = await import("../src/input/touch.ts"), doc = target(), heard: string[] = [], at = new Map<number, Button>();
+    type Button = ReturnType<typeof button>;
+    const click = (b: Button, isTrusted: boolean, detail = 1) => { let on = true; doc.emit("click", { target: b, isTrusted, detail, stopPropagation() { on = false; }, preventDefault() {} }); if (on) heard.push(isTrusted ? `${b.name}!` : b.name); }; // with a ! it was the browser's own
+    const button = (name: string, left: number) => { const b = { name, closest: () => b as object | null, getBoundingClientRect: () => ({ left, top: 100, right: left + 90, bottom: 150 }), click: () => click(b, false), left }; return b; };
+    crowdTaps(doc as unknown as Document);
+    const ev = (b: Button, pointerId: number, more: object) => ({ target: b, pointerType: "touch", pointerId, clientX: b.left + 20, clientY: 120, ...more });
+    const a = button("a", 0), b = button("b", 100), map = Object.assign(button("map", 200), { closest: () => null });
+    return {
+      a, b, map, click, said: () => heard.splice(0),
+      down(id: number, on: Button, more = {}) { at.set(id, on); doc.emit("pointerdown", ev(on, id, more)); },
+      /** @param alone no other finger was down at any time, so every browser makes a click of it */
+      up(id: number, alone = false, more = {}) { const on = at.get(id)!; at.delete(id); doc.emit("pointerup", ev(on, id, more)); if ((alone || makes) && on !== map) click(on, true); },
+      off(id: number) { doc.emit("pointercancel", ev(at.get(id)!, id, {})); at.delete(id); },
+    };
+  };
+  for (const makes of [false, true]) test(`each is heard once, in a browser that makes ${makes ? "a click" : "no click"} of them`, async () => {
+    const g = await glass(makes), { a, b, map } = g;
+    g.down(1, map); g.down(2, a); g.up(2); expect(g.said()).toEqual(["a"]); g.down(3, a); g.up(3); expect(g.said()).toEqual(["a"]); // a thumb holds the tablet
+    g.down(4, a); g.down(5, b); g.up(4); g.up(5); expect(g.said()).toEqual(["a", "b"]); // two more on buttons of their own
+    g.up(1); expect(g.said()).toEqual([]);
+    g.down(1, a); g.down(2, b); g.up(2); g.up(1); expect(g.said()).toEqual(["b", "a"]); // the first is no different
+    g.down(1, a); g.down(2, a); g.up(1); g.up(2); expect(g.said()).toEqual(["a", "a"]); // both on one
+    g.down(1, a); g.down(2, map); g.up(2); g.up(1); expect(g.said()).toEqual(["a"]); // it was not alone all the time
+    g.down(1, a); g.up(1, true); g.down(1, a); g.up(1, true); expect(g.said()).toEqual(["a!", "a!"]); // alone, it is the browser's
+  });
+  test("two that lift before the browser gets to its clicks are heard once each, and the next click counts", async () => {
+    const g = await glass(false), { a } = g;
+    g.down(1, a); g.down(2, a); g.up(1); g.up(2); g.click(a, true); g.click(a, true); expect(g.said()).toEqual(["a", "a"]);
+    g.click(a, true); expect(g.said()).toEqual(["a!"]);
+  });
+  test("one that slid off or was taken away is no tap, and a mouse or a key is never left out", async () => {
+    const g = await glass(false), { a, b, map } = g;
+    for (const [clientX, clientY] of [[-5, 120], [95, 120], [20, 95], [20, 155]]) { g.down(1, map); g.down(2, a); g.up(2, false, { clientX, clientY }); g.up(1); }
+    g.down(1, map); g.down(2, a); g.off(2); g.off(1); expect(g.said()).toEqual([]);
+    g.down(3, a); g.up(3, true); expect(g.said()).toEqual(["a!"]); // those two are gone, so this one is alone
+    g.down(1, map); g.down(2, a); g.up(2); g.click(a, true, 0); expect(g.said()).toEqual(["a", "a!"]); g.click(b, true); expect(g.said()).toEqual(["b!"]); // Enter on the same button, and another button
+    g.down(9, a, { pointerType: "mouse" }); g.up(9, true, { pointerType: "mouse" }); expect(g.said()).toEqual(["a!"]);
+  });
 });

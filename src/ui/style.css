@@ -157,7 +157,7 @@ dialog { background: #10171b; color: var(--text); border: 1px solid var(--line2)
 @media (pointer: coarse) {
   :root { --clock: 306px; }
   button, select, input:not([type=checkbox], [type=range]) { min-height: 44px; } #clock button { min-width: 44px; } #view label, .llm label, .prefs label { min-height: 44px; } input[type=checkbox] { width: 22px; height: 22px; }
-  #toasts { left: calc(var(--clock) + 20px); top: 90px; max-width: calc(100% - var(--clock) - 270px); } /* beside the clock: five of them would reach the panel above the minimap */
+  #toasts { left: calc(var(--clock) + 20px); top: 90px; max-width: calc(100% - var(--clock) - 270px); pointer-events: none; } #toasts button { pointer-events: auto; } /* beside the clock: five of them would reach the panel above the minimap */
   #hud:has(#touch:not([hidden])) #right { max-height: calc(50% - 190px); }
   #build { flex: 0 1 553px; width: auto; min-width: 200px; max-height: 330px; overflow: auto; }
 }
