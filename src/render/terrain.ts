@@ -13,6 +13,9 @@ import { Soil } from "./soil.ts";
 import { water } from "./water.ts";
 import { Woods } from "./woods.ts";
 
+/** The walls around the map go down to here, which is lower than any land. */
+const BOTTOM = -90;
+
 /** Uniforms shared by everything that must agree on fog, time and zoom, or on the land. */
 export const shared = {
   uFog: { value: null as THREE.Texture | null },
@@ -70,6 +73,9 @@ export class Terrain {
   private painted = false;
   /** the buildings that have worn the ground around them */
   private worn = new Set<number>();
+  /** where the map ends */
+  private walls: THREE.Mesh;
+  private floor: THREE.Mesh;
 
   constructor(private map: GameMap) {
     const { size } = map, { cols, grid } = size;
@@ -92,8 +98,12 @@ export class Terrain {
     shared.uColor.value = this.soil.color.texture; shared.uLand.value = this.soil.land.texture; shared.uParts.value = this.soil.parts.texture;
     this.relief = new Relief(map, ground);
     shared.uShape.value = this.relief.uShape.value;
-    this.group.add(this.relief.mesh, water(size), this.skirt(), this.woods.group);
+    this.walls = this.skirt(); this.floor = new THREE.Mesh(new THREE.PlaneGeometry(size.world, size.world).rotateX(-Math.PI / 2).translate(size.world / 2, BOTTOM, size.world / 2), this.walls.material); this.floor.visible = false;
+    this.group.add(this.relief.mesh, water(size), this.walls, this.woods.group, this.floor);
   }
+
+  /** @param is whether the land goes on around the map. Then the walls stand lower, where nobody sees them, but with a floor they still keep the sky out of the cracks in the cliffs */
+  surrounded(is: boolean): void { this.walls.position.y = is ? -8 : 0; this.floor.visible = is; }
 
   /** Vertical walls down from the rim, so the map reads as a slab on a table when zoomed out. */
   private skirt(): THREE.Mesh {
@@ -101,7 +111,7 @@ export class Terrain {
     const wall = (f: (t: number) => [number, number]) => {
       for (let i = 0; i < grid; i++) {
         const [ax, az] = f(i * HSTEP), [bx, bz] = f((i + 1) * HSTEP), ha = heightAt(m, ax, az), hb = heightAt(m, bx, bz);
-        pos.push(ax, ha, az, bx, hb, bz, ax, -90, az, bx, hb, bz, bx, -90, bz, ax, -90, az);
+        pos.push(ax, ha, az, bx, hb, bz, ax, BOTTOM, az, bx, hb, bz, bx, BOTTOM, bz, ax, BOTTOM, az);
       }
     };
     wall((t) => [t, 0]); wall((t) => [t, world]); wall((t) => [0, t]); wall((t) => [world, t]);

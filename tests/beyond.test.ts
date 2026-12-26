@@ -14,8 +14,8 @@ afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Rec
 
 const OUT = "screen, with the land outside";
 /** A match that somebody watches, and what is drawn in each frame: "land" when the ground gets its colours, "mirror" for each side of what the lakes mirror, "screen" for the view itself, or "screen, with the land outside". `off`: how far each of those who drew the sky was from the middle of it. `fog`: whether the fog of war was on for them. */
-function watched(size: SizeName = "normal") {
-  const sim = new Sim(7, [{ name: "a" }, { name: "b" }], size), scene = new Scene3D(card().canvas, sim), { gl, cam } = scene, draw = gl.render.bind(gl), did: string[] = [], off: number[] = [], fog: number[] = [];
+function watched(size: SizeName = "normal", seed = 7) {
+  const sim = new Sim(seed, [{ name: "a" }, { name: "b" }], size), scene = new Scene3D(card().canvas, sim), { gl, cam } = scene, draw = gl.render.bind(gl), did: string[] = [], off: number[] = [], fog: number[] = [];
   const { soil } = scene["terrain"] as unknown as { soil: { paint(...a: unknown[]): void } }, paint = soil.paint.bind(soil);
   soil.paint = (...a) => { did.push("land"); paint(...a); };
   const sky = new Vector3();
@@ -85,7 +85,7 @@ test("the fog of war goes on outside the map as it is at the edge, on the land, 
       const s = { uniforms: m instanceof ShaderMaterial ? m.uniforms : {} as ShaderMaterial["uniforms"], vertexShader: "", fragmentShader: m instanceof ShaderMaterial ? m.fragmentShader : ShaderLib.lambert.fragmentShader }; m.onBeforeCompile(s as never, null as never); const code = s.fragmentShader, use = /(?<!vec3 )warFog\(\w+, ([\w.]+)\)/.exec(code);
       n[use ? 0 : 1]!++; if (!use) continue;
       // that of the map, at the place that is drawn
-      expect([use[1] === "p" ? /vec2 p = ([\w.]+)[,;]/.exec(code)![1] : use[1], s.uniforms.uFog === shared.uFog, s.uniforms.uFogOn === shared.uFogOn, code.split("vec3 warFog(").length, code.split("uniform sampler2D uFog;").length]).toEqual(["vW.xz", true, true, 2, 2]);
+      expect([use[1] === "p" ? /vec2 p = ([\w.]+)[,;]/.exec(code)![1]!.replace(/^at\b/, code.includes("lake(vW,") ? "vW" : "at") : use[1], s.uniforms.uFog === shared.uFog, s.uniforms.uFogOn === shared.uFogOn, code.split("vec3 warFog(").length, code.split("uniform sampler2D uFog;").length]).toEqual(["vW.xz", true, true, 2, 2]);
     }
     return n;
   };
@@ -122,6 +122,74 @@ test("an explosion at the edge of the map burns the trees on it, and does nothin
   };
   const marks = "smoothstep(.22, .55, texture2D(uMarks, root.xz/2048.0).g)"; expect(burnt(scene["terrain"].woods.group)).toEqual([`MeshDepthMaterial: ${marks}`, `MeshLambertMaterial: ${marks}`]);
   expect(burnt(scene["beyond"]!.group)).toEqual(["MeshLambertMaterial: 0."]); // where the marks end, those at the edge would go on for ever
+}, 30000);
+
+test("the land outside begins with the corners that the map ends with, as high as they are drawn, and covers all there is out there once", () => {
+  const code = (o: Object3D) => { const s = { uniforms: {}, vertexShader: ShaderLib.lambert.vertexShader, fragmentShader: ShaderLib.lambert.fragmentShader }; ((o as Mesh).material as Material).onBeforeCompile(s as never, null as never); return s.vertexShader; }, how = (s: string) => /vec3 shaped\(vec2 m\)\{[^}]*\}/.exec(s)![0];
+  for (const size of ["normal", "large"] as const) {
+    const { scene, frame } = watched(size), { world, dot } = SIZES[size], mid = world / 2; frame(); const mesh = scene["beyond"]!.group.children[1] as Mesh, at = mesh.geometry.getAttribute("position"), idx = mesh.geometry.getIndex()!, [x, y, z] = [0, 1, 2].map((k) => (i: number) => at.getComponent(i, k)) as [(i: number) => number, (i: number) => number, (i: number) => number];
+    const edge = (v: number) => v === 0 || v === world, on = Array.from({ length: at.count }, (_, i) => i).filter((i) => (edge(x(i)) && z(i) >= 0 && z(i) <= world) || (edge(z(i)) && x(i) >= 0 && x(i) <= world)), name = (i: number) => `${x(i)} ${z(i)}`;
+    const all = new Set<string>(); for (let t = 0; t < world; t += dot) for (const n of [`${t} 0`, `${world} ${t}`, `${world - t} ${world}`, `0 ${world - t}`]) all.add(n);
+    expect([size, on.length, on.filter((i) => !all.has(name(i)) || y(i) !== 0), new Set(on.map(name)).size]).toEqual([size, all.size, [], all.size]);
+    // no triangle is turned over or missing, and each side of one is the side of just one other, but for those at the bottom and at the far end
+    let sum = 0, wrong = 0, down = 0, twice = 0; const sides = new Set<number>(), n = at.count, far = Array.from({ length: n }, (_, i) => Math.max(Math.abs(x(i) - mid), Math.abs(z(i) - mid))), end = far.reduce((a, b) => Math.max(a, b));
+    for (let i = 0; i < idx.count; i += 3) {
+      const [a, b, c] = [idx.getX(i), idx.getX(i + 1), idx.getX(i + 2)], area = ((x(b) - x(a)) * (z(c) - z(a)) - (x(c) - x(a)) * (z(b) - z(a))) / 2; if (Math.min(y(a), y(b), y(c)) < 0) down++; else { sum += area; if (!(area < 0)) wrong++; }
+      for (const side of [a * n + b, b * n + c, c * n + a]) { if (sides.has(side)) twice++; sides.add(side); }
+    }
+    const rim = far.filter((_, i) => y(i) < 0); expect([size, rim.length, rim.every((d) => d < mid && d > mid - 2)]).toEqual([size, all.size, true]); // what hangs down from the edge comes before the walls of the map
+    const loose = [...sides].map((s) => [Math.floor(s / n), s % n] as const).filter(([a, b]) => !sides.has(b * n + a)), low = loose.filter((s) => s.every((i) => y(i) < 0)).length, last = loose.filter((s) => s.every((i) => far[i] === end)).length;
+    expect([size, wrong, twice, down, low, loose.length - low - last, sum / (world ** 2 - (2 * end) ** 2)]).toEqual([size, 0, 0, all.size * 2, all.size, 0, expect.closeTo(1, 6)]);
+    // the height is that of the same corner
+    const { terrain, beyond } = scene as unknown as { terrain: { group: Object3D }; beyond: { group: Object3D } }, [map, out] = [terrain.group.children[0]!.children[0]!, beyond.group.children[1]!].map(code) as [string, string];
+    expect(how(out)).toBe(how(map)); expect(map).toContain("vec2 m = q.xz + aAt; vec3 s = shaped(m);"); expect(out).toContain("edge = shaped(clamp(position.xz, 0., WORLD)).y; vec3 transformed = vW = vec3(position.x, mix(edge, ");
+    expect(/uShape, min\(ivec2\(m\/([\d.]+) \+ \.5\), ivec2\((\d+)\)\), 0\)/.exec(how(map))?.slice(1).map(Number)).toEqual([dot, world / dot - 1]);
+  }
+}, 60000);
+
+test("while the land outside is there the dark walls of the map stand out of sight, but close every crack towards the sky together with a floor", () => {
+  for (const [seed, size] of [[7, "normal"], [45, "normal"], [435, "normal"], [7, "large"]] as const) {
+    const { scene, frame } = watched(size, seed), { world, grid } = SIZES[size], box = scene["terrain"].group.children as Mesh[], walls = box[2]!, floor = box[4], at = walls.geometry.getAttribute("position"), there = (free: number) => { frame(free); return [walls.visible, walls.position.y < 0, !!floor?.visible, scene["beyond"] && scene["beyond"].group.visible]; };
+    /** how far the walls stand over the land as it is drawn at the edge, bent through four heights as in `Relief`: at most, and at least */
+    const over = () => { const all: number[] = []; for (let w = 0; w < 4; w++) { const h = (i: number) => (i < grid ? at.getY((w * grid + Math.max(0, i)) * 6) : at.getY((w * grid + grid - 1) * 6 + 1)); for (let i = 0; i < grid; i++) for (let f = 0; f < 1; f += 1 / 8) { const [a, b, c, d] = [h(i - 1), h(i), h(i + 1), h(i + 2)] as const; all.push(walls.position.y + b + (c - b) * f - (b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a))))); } } return [Math.max(...all), Math.min(...all)]; };
+    const usual = there(0), low = there(0.02), [most, least] = over(), lower = there(9), back = there(0), { geometry } = scene["beyond"]!.group.children[1] as Mesh; geometry.computeBoundingBox(); expect(walls.position.y).toBe(0);
+    expect([size, seed, most! < -2, least! > geometry.boundingBox!.min.y + 2]).toEqual([size, seed, true, true]); // always under the land, and never under the rim that hangs down there
+    expect([usual, low, lower, back]).toEqual([[true, false, false, null], [true, true, true, true], [true, true, true, true], [true, false, false, false]]);
+    floor!.geometry.computeBoundingBox(); walls.geometry.computeBoundingBox(); const [f, w] = [floor!.geometry.boundingBox!, walls.geometry.boundingBox!];
+    expect([f.min.x, f.min.z, f.max.x, f.max.z]).toEqual([0, 0, world, world].map((v) => expect.closeTo(v, 6))); expect([f.min.y >= w.min.y, f.max.y < Math.min(...scene["sim"].map.heights)]).toEqual([true, true]);
+  }
+}, 60000);
+
+const step = (a: number, b: number, v: number) => { const k = Math.min(1, Math.max(0, (v - a) / (b - a))); return k * k * (3 - 2 * k); }, get = (code: string, line: RegExp) => line.exec(code)![1]!;
+/** a part of a shader, worked out for a place this far outside the map, where the noise is this strong */
+const worth = (part: string, d: number, r = 0.5) => new Function("smoothstep", "d", "g2", `return ${part}`)(step, d, { r }) as number;
+
+test("a lake at the edge of the map goes on outside, as high, with no dry strip between, and looks the same until further out", () => {
+  const { scene, frame } = watched(); frame(); const lakes = scene["terrain"].group.children[1] as Mesh, out = scene["beyond"]!.group.children[2] as Mesh, at = out.geometry.getAttribute("position"), mid = SIZES.normal.world / 2, [inside, outside] = [lakes, out].map((m) => m.material as ShaderMaterial) as [ShaderMaterial, ShaderMaterial];
+  // how far it is from the middle of each side to the first of the water outside, and none lies over the lakes
+  const least = (of: (x: number, z: number) => number) => Array.from({ length: at.count }, (_, i) => of(at.getX(i), at.getZ(i))).reduce((a, b) => Math.min(a, b));
+  expect([[0, mid], [mid * 2, mid], [mid, 0], [mid, mid * 2]].map(([a, b]) => least((x, z) => Math.hypot(x - a!, z - b!)))).toEqual([0, 0, 0, 0]); expect(least((x, z) => Math.max(Math.abs(x - mid), Math.abs(z - mid)))).toBe(mid);
+  expect([lakes.geometry.getAttribute("position").getY(0), get(outside.vertexShader, /vW = vec3\(position\.x, ([-.\d]+), position\.z\)/)]).toEqual([expect.closeTo(-0.6, 6), "-.6"]);
+  const how = (m: ShaderMaterial) => m.fragmentShader.slice(m.fragmentShader.indexOf("vec4 lake("), m.fragmentShader.indexOf("return vec4(warFog(c, p) + glint")); expect(how(outside)).toBe(how(inside)); expect(how(outside).length).toBeGreaterThan(1000);
+  expect(inside.fragmentShader).toContain("gl_FragColor = lake(vW, max(0., -.6 - texture2D(uHeight, heightUv(vW.xz)).r));"); expect([inside.transparent, outside.transparent]).toEqual([true, true]); // one sees the bed in the shallows
+  const [, far, world] = /gl_FragColor = mix\(lake\(vW, deep\), [^;]*?, (smoothstep\([\d., ]*)length\(p - clamp\(p, 0\., ([\d.]+)\)\)\)\);/.exec(outside.fragmentShader)!; expect([Number(world), worth(`${far}d)`, 0), worth(`${far}d)`, 900)]).toEqual([mid * 2, 0, 1]);
+}, 30000);
+
+test("grass, rock and snow go on outside as they are at the edge of the map, and change further out", () => {
+  const { scene, frame } = watched(); frame(); const lambert = (o: Object3D) => { const s = { uniforms: {}, vertexShader: "", fragmentShader: ShaderLib.lambert.fragmentShader }; ((o as Mesh).material as Material).onBeforeCompile(s as never, null as never); return s.fragmentShader; };
+  const { terrain, beyond } = scene as unknown as { terrain: { group: Object3D }; beyond: { group: Object3D } }, map = lambert(terrain.group.children[0]!.children[0]!), out = lambert(beyond.group.children[1]!);
+  // the same question about the same place, once the names are filled in
+  const [h, g1, g2, B] = [/float h = ([^,;]*),/, /vec4 g1 = ([^;]*?\)), g2/, /g2 = (texture2D\([^;]*?\)); float far/, /, B = (mat2\([^)]*\))/].map((l) => get(map, l)), asked = get(map, /float snow = (snowy\([^;]*?\)),/).replace("snowy(h,", `snowy(${h},`).replace("g1.r", `${g1}.r`).replace("g2.r", `${g2!.replace("B*", `${B}*`)}.r`);
+  expect(out).toContain(`float white = ${asked}*`); expect([get(map, /float rock = (rocky\([^;]*?\)),/), get(out, /max\([^;]*?(rocky\([^)]*\))/)]).toEqual(["rocky(grass.a, n0.y)", "rocky(near.a, n0.y)"]);
+  /** how much there is of what the map ends with: grass, rock and snow */
+  const left = (d: number, r: number) => [get(out, /c = mix\(near[^;]*?, c, (smoothstep\([^;]*\))\);/), get(out, /rocky\([^)]*\)\*\(1\. - (smoothstep\([^;]*?\*90\.\))\)/), get(out, /\*\(1\. - (smoothstep\(200\., 600\., d\))\)/)].map((part) => 1 - worth(part, d, r));
+  for (const r of [0, 0.5, 1]) { expect([r, ...left(0, r).map((v) => v > 0.85)]).toEqual([r, true, true, true]); expect([r, ...left(900, r)]).toEqual([r, 0, 0, 0]); }
+}, 30000);
+
+test("no water asks for the mirror of the lakes while that is being painted", () => {
+  const { scene, frame } = watched(), { gl } = scene, draw = gl.render.bind(gl), asked: boolean[] = []; gl.render = (s, by) => { if (by.parent && by.parent === scene["beyond"]?.["around"]) asked.push(!!shared.uAround.value || shared.uFree.value !== 0); draw(s, by); };
+  frame(); scene["repaint"](); frame(); expect(asked).toEqual(Array<boolean>(12).fill(false)); // the second time there is one already
+  expect([!!shared.uAround.value, shared.uFree.value]).toEqual([true, scene.cam.free]);
 }, 30000);
 
 test("the air takes away colour over long distances from a low angle, and not at all from the usual one", () => {

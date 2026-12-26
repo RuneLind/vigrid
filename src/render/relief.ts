@@ -10,9 +10,11 @@ const CHUNK = 64, CELLS = [1, 2, 4, 8];
 /** How far outside the picture the land is drawn towards the sun, so that its shadows fall into it. */
 const ROOM = 130;
 
+/** How far a corner of the land at this place on the map is moved sideways, and how high it lies: see `Relief.shape`. */
+export const SHAPED = ({ world, dot }: Size) => /* glsl */ `uniform sampler2D uShape; vec3 shaped(vec2 m){ return texelFetch(uShape, min(ivec2(m/${dot.toFixed(1)} + .5), ivec2(${world / dot - 1})), 0).xyz; }`;
 /** Puts a corner of the land where it belongs. For its shadow too. */
-export const SHAPE = ({ world, dot }: Size) => /* glsl */ `attribute vec2 aAt; uniform sampler2D uShape; varying vec2 vMap;
-vec3 landAt(vec3 q){ vec2 m = q.xz + aAt; vec3 s = texelFetch(uShape, min(ivec2(m/${dot.toFixed(1)} + .5), ivec2(${world / dot - 1})), 0).xyz; vMap = m; return vec3(m.x + s.x, s.y + q.y, m.y + s.z); }`;
+export const SHAPE = (size: Size) => /* glsl */ `attribute vec2 aAt; varying vec2 vMap; ${SHAPED(size)}
+vec3 landAt(vec3 q){ vec2 m = q.xz + aAt; vec3 s = shaped(m); vMap = m; return vec3(m.x + s.x, s.y + q.y, m.y + s.z); }`;
 
 /**
  * The shape of the land as it is drawn. The match knows a height for every 8 units. Between them the land is bent

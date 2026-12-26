@@ -562,6 +562,7 @@ export class Scene3D {
     const { free } = c;
     if (free) this.beyond ??= new Beyond(this.sim.map, this.scene);
     if (this.beyond) this.beyond.group.visible = free > 0;
+    this.terrain.surrounded(free > 0);
     shared.uFree.value = this.beyond ? free : 0;
     this.haze.set(free * 0.00016, c.dist * 1.3);
     this.camera.near = Math.max(2, c.dist * (0.08 - 0.07 * free));

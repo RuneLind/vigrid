@@ -230,7 +230,7 @@ test("the beams of a factory play over what an upgrade adds, where it is being b
 
 test("what an enemy builds out of sight leaves the metal and the trees there as they are, until the player has seen it", () => {
   const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), land = new Terrain(sim.map), me = sim.players[0]!, inner = sim as unknown as { hurt(v: Unit, dmg: number, by: number): void; footprint(def: string, x: number, z: number): number[] };
-  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands(), terrain: { setFog: () => {}, wear: () => {}, paint: () => {}, forget: land.forget.bind(land), update: land.update.bind(land) } });
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), routes: new Routes(sim), ...hands(), terrain: { setFog: () => {}, wear: () => {}, paint: () => {}, surrounded: () => {}, forget: land.forget.bind(land), update: land.update.bind(land) } });
   cam.w = 1440; cam.h = 860;
   const around = (p: { x: number; z: number }, viewer = 0) => { cam.jump(p.x, p.z, 200); draw(scene, viewer); return things(land).filter((o) => Math.hypot(o.x - p.x, o.z - p.z) < 60).map((o) => `${o.kind} ${o.x} ${o.z}`); };
   const wait = () => { for (let i = 0; i < 12; i++) sim.step(); }, hidden = (p: { x: number; z: number }) => !me.explored[sim.nav.cell(p.x, p.z)];

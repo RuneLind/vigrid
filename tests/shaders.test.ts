@@ -34,6 +34,7 @@ test("the finished shaders ask how something changes from pixel to pixel only wh
   expect([...Object.values(ONE_SIZE).map((u) => u.value!), scene["sun"].shadow.map!.depthTexture!].map((t) => t.generateMipmaps)).toEqual([false, false, false, false]);
   expect([[...new Set(all.flatMap((s) => s.match(/\bv(Inst|Shape|Col) = [^;]*/g) ?? []))].sort(), [...brings].sort()]).toEqual([["vCol = aCol", "vInst = iInfo", "vShape = aSiz.w"], ["aCol true", "aSiz true", "iInfo true"]]);
   expect(pixel.some((s) => s.includes("if (holo && mod("))).toBe(true); // what is not built yet is drawn see-through
+  expect(all.flatMap((s) => s.match(/.*(\$\{|\bundefined\b|\bNaN\b).*/g) ?? [])).toEqual([]); // nothing was left out where a shader was put together, which only a graphics card would notice
 }, 30000);
 
 /** The numbers of the usual size in the shaders of another one, with what stands before them: where somebody wrote the size down and did not ask the map. */

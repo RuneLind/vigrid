@@ -6,16 +6,18 @@ import { CLIFF } from "./earth.ts";
 import { fill, pass } from "./frame.ts";
 import { growth, type Kind } from "./plants.ts";
 import { HEAVEN, SKY } from "./sky.ts";
-import { LAND, NOISE } from "./soil.ts";
+import { SHAPED } from "./relief.ts";
+import { COVER, LAND, NOISE, SNOW } from "./soil.ts";
 import { FOG, shared } from "./terrain.ts";
+import { LAKE } from "./water.ts";
 import { leafMaterial } from "./woods.ts";
 
 /** Edge of the land around the map, in units. The map lies in the middle of it. */
 const WIDE = 17000;
 /** No place outside is further away than this from any on the map, however high it lies. */
 export const FARTHEST = ({ world }: Size) => Math.hypot((WIDE + world) / 2, (WIDE + world) / 2, 3500);
-/** Rings of corners from the edge of the map outwards. Each is this much further out than the one before, and the first are `STEP` apart. */
-const RINGS = 150, GROW = 1.033, STEP = 8;
+/** Rings of corners go from the edge of the map outwards. The first are `STEP` apart, and each step is this much longer than the one before. */
+const GROW = 1.033, STEP = 8;
 /** The layer that has only this in it, and the lights. */
 const OUTSIDE = 1;
 /** Trees stand this far out. Further away they are only a colour. */
@@ -90,10 +92,10 @@ export class Beyond {
     if (this.painted) return;
     this.painted = true;
     this.paint(gl);
-    const { uFogOn } = shared, on = uFogOn.value; uFogOn.value = 0; // it comes and goes, and this stays
+    const { uFogOn, uFree, uAround } = shared, on = uFogOn.value, free = uFree.value;
+    uFogOn.value = uFree.value = 0; uAround.value = null; // the fog comes and goes, and this stays. And no water can mirror what is just being painted
     this.around.update(gl, this.scene);
-    uFogOn.value = on;
-    shared.uAround.value = this.around.renderTarget.texture;
+    uFogOn.value = on; uFree.value = free; uAround.value = this.around.renderTarget.texture;
   }
 
   private paint(gl: THREE.WebGLRenderer): void {
@@ -119,17 +121,33 @@ export class Beyond {
   dispose(): void { this.high.dispose(); this.form.dispose(); this.around.renderTarget.dispose(); shared.uAround.value = null; this.group.traverse((o) => { if (o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh)) o.geometry.dispose(); }); }
 }
 
-/** Rings of corners around the map, close together at its edge and far apart in the distance. */
-function rings(world: number, from: number): THREE.BufferGeometry {
-  const side = Math.round(world / STEP / 4) * 4, n = side * 4, mid = world / 2, pos: number[] = [], idx: number[] = [];
-  for (let j = 0; j <= RINGS; j++) {
-    const d = from + (STEP * (GROW ** j - 1)) / (GROW - 1), wide = Math.min((mid + d) / mid, (WIDE / 2 - 1) / mid);
-    for (let i = 0; i < n; i++) {
-      const t = (i % side) * (world / side) - mid, [x, z] = ([[t, -mid], [mid, t], [-t, mid], [-mid, -t]] as const)[Math.floor(i / side)]!;
-      pos.push(mid + x * wide, 0, mid + z * wide);
-      if (j < RINGS) { const a = j * n + i, b = j * n + ((i + 1) % n); idx.push(a, b, a + n, b, b + n, a + n); }
+/**
+ * Rings of corners around the map, close together at its edge and far apart in the distance. The first has as many as the map itself where that is
+ * drawn finest.
+ * @param hang how far a rim hangs down from the edge, in front of the walls of the map. It closes the gaps where the map is drawn with fewer corners
+ */
+function rings({ world, dot }: Size, hang = 0): THREE.BufferGeometry {
+  const side = Math.round(world / STEP / 4) * 4, fine = STEP / dot, mid = world / 2, end = WIDE / 2 - 1 - mid, pos: number[] = [], idx: number[] = [];
+  /** @param d how far out. per: corners for each step along the edge. Near the map they lie straight out from it, or a ridge that goes on there would get teeth, and further out they spread evenly */
+  const ring = (d: number, per: number, y = 0) => {
+    const out = Math.min(d, end), straight = 10 * Math.exp(-d / 300), n = side * per;
+    for (let i = 0; i < n * 4; i++) {
+      const t = (i % n) * (world / n) - mid, along = t * (1 + (out / mid) * Math.abs(t / mid) ** straight), to = mid + out, [x, z] = ([[along, -to], [to, along], [-along, to], [-to, -along]] as const)[Math.floor(i / n)]!;
+      pos.push(mid + x, y, mid + z);
     }
+    return pos.length / 3 - n * 4;
+  };
+  /** fills the land between two rings that have equally many corners */
+  const join = (a: number, b: number, n: number) => { for (let i = 0; i < n; i++) { const k = (i + 1) % n; idx.push(a + i, a + k, b + i, a + k, b + k, b + i); } return b; };
+  const edge = ring(0, fine), all = side * 4, many = all * fine, half = fine / 2;
+  if (hang) join(ring(-1, fine, -hang), edge, many);
+  let last = ring(STEP, 1);
+  for (let i = 0; i < all; i++) { // to each step, from as many corners as there are at the edge
+    const at = (k: number) => edge + ((i * fine + k) % many), next = last + ((i + 1) % all);
+    for (let k = 0; k < fine; k++) idx.push(at(k), at(k + 1), k < half ? last + i : next);
+    idx.push(at(half), next, last + i);
   }
+  for (let d = STEP; d < end; ) last = join(last, ring((d = d * GROW + STEP), 1), all);
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
   return g;
@@ -140,12 +158,12 @@ function slopes(size: Size, uForm: { value: THREE.Texture }, thick: THREE.Textur
   const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
   m.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, shared, { uForm, uThick: { value: thick } });
-    s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\nvarying vec3 vW; uniform sampler2D uForm; ${LAND(size)}${AT(size)}`)
+    s.vertexShader = s.vertexShader.replace("#include <common>", `#include <common>\nvarying vec3 vW; uniform sampler2D uForm; ${LAND(size)}${AT(size)}${SHAPED(size)}`)
       .replace("#include <beginnormal_vertex>", "vec3 objectNormal = vec3(0., 1., 0.);")
-      // at the edge it is exactly as high as the map
-      .replace("#include <begin_vertex>", "vec2 off = max(vec2(0.), abs(position.xz - WORLD*.5) - WORLD*.5); float edge = texture2D(uHeight, heightUv(clamp(position.xz, 0., WORLD))).r; vec3 transformed = vW = vec3(position.x, mix(edge, textureLod(uForm, wideUv(position.xz), 0.).a, smoothstep(0., 24., length(off))), position.z);");
+      // at the edge it is as high as the map is drawn there
+      .replace("#include <begin_vertex>", `vec2 off = max(vec2(0.), abs(position.xz - WORLD*.5) - WORLD*.5); float edge = shaped(clamp(position.xz, 0., WORLD)).y; vec3 transformed = vW = vec3(position.x, mix(edge, textureLod(uForm, wideUv(position.xz), 0.).a, smoothstep(0., 24., length(off))) + position.y, position.z);`);
     s.fragmentShader = s.fragmentShader
-      .replace("#include <common>", `#include <common>\nvarying vec3 vW; uniform sampler2D uForm, uSoil, uThick; uniform sampler2DArray uTops; vec3 facing; float sunny; ${NOISE}${LAND(size)}${AT(size)}${FOG(size)}`)
+      .replace("#include <common>", `#include <common>\nvarying vec3 vW; uniform sampler2D uForm, uSoil, uThick; uniform sampler2DArray uTops; vec3 facing; float sunny; ${NOISE}${LAND(size)}${AT(size)}${FOG(size)}${COVER}`)
       .replace("#include <color_fragment>", /* glsl */ `
         // the same grass, woods, rock and snow as on the map, in larger strokes
         vec2 p = vW.xz; vec4 form = texture2D(uForm, wideUv(p)); vec3 n0 = normalize(vec3(form.x, sqrt(max(.02, 1. - dot(form.xy, form.xy))), form.y)); sunny = form.b;
@@ -155,29 +173,32 @@ function slopes(size: Size, uForm: { value: THREE.Texture }, thick: THREE.Textur
         vec3 c = mix(vec3(.112, .124, .050), vec3(.150, .128, .078), smoothstep(30., 150., h + g3.r*20.))*(.72 + .56*g3.r);
         float stand = texture2D(uThick, (p + ${WOODED.toFixed(1)})/(WORLD + ${(WOODED * 2).toFixed(1)})).r, wood = mix(smoothstep(.30, .75, stand + (g3.r - .5)*.5)*.75, smoothstep(.44, .56, g1.a*.55 + g2.r*.45), smoothstep(${(WOODED * 0.75).toFixed(1)}, ${WOODED.toFixed(1)}, d))*(1. - smoothstep(90., 210., h))*smoothstep(.72, .86, n0.y)*smoothstep(3., 9., vW.y);
         c = mix(c, vec3(.032, .050, .020)*(.45 + 1.1*g3.r), wood);
+        // it begins with the grass, the rock and the snow that the map ends with
+        float blur = mix(2., 5.5, smoothstep(0., 130., d)), in_ = exp2(blur)/WORLD; vec4 near = textureLod(uColor, clamp(p/WORLD, in_, 1. - in_), blur); c = mix(near.rgb*near.rgb*(.72 + .56*g3.r), c, smoothstep(0., 190., d + (g2.r - .5)*90.));
         // bare rock where it is steep, in bands, and snow on all that holds it
-        float steep = n0.y + (g2.r - .5)*.20 + (g3.r - .5)*.12 + (r2.a - .5)*.20; c = mix(c, vec3(.138, .134, .134)*(.30 + 1.35*r1.g)*(.40 + 1.2*r2.g), (1. - smoothstep(.74, .86, steep)));
+        float steep = n0.y + (g2.r - .5)*.20 + (g3.r - .5)*.12 + (r2.a - .5)*.20, rock = max(1. - smoothstep(.74, .86, steep), rocky(near.a, n0.y)*(1. - smoothstep(40., 160., d + (g2.r - .5)*90.)));
+        c = mix(c, vec3(.138, .134, .134)*(.30 + 1.35*r1.g)*(.40 + 1.2*r2.g), rock);
         float snow = smoothstep(.40, .60, smoothstep(170., 360., h) + (g3.r - .5)*.5 + (r2.a - .5)*.4)*smoothstep(.66, .79, steep + smoothstep(400., 1300., h)*.06); c = mix(c, vec3(.60, .66, .72)*(.90 + .2*g3.r), snow);
         c = mix(c, vec3(.150, .138, .112), (1. - smoothstep(1., 6., vW.y + g3.r*3.))*.7); // shingle along the fjords
-        vec3 near = textureLod(uColor, clamp(p/WORLD, .02, .98), 5.5).rgb; c = mix(near*near*(.72 + .56*g3.r), c, smoothstep(0., 190., d + (g2.r - .5)*90.));
+        float white = snowy(vW.y, n0.y, texture2D(uSoil, p/61.).r, texture2D(uSoil, mat2(.28,.96,-.96,.28)*p/223.).r)*(1. - smoothstep(200., 600., d)); snow = max(snow, white); c = mix(c, ${SNOW}*(.94 + .12*g3.r), smoothstep(.36, .60, white));
         vec3 rough = vec3(g3.g - .5, 0., g3.b - .5)*.8 + vec3(g2.g - .5, 0., g2.b - .5)*.7; facing = normalize(n0 - rough*(1. - snow*.5) - vec3(r1.g - .5, 0., r2.g - .5)*.9*(1. - snow));
         diffuseColor.rgb = c;`)
       .replace("#include <normal_fragment_maps>", "normal = normalize((viewMatrix*vec4(facing, 0.)).xyz);")
       .replace("#include <aomap_fragment>", "reflectedLight.directDiffuse *= sunny; reflectedLight.indirectDiffuse *= .72 + .28*sunny;")
       .replace("#include <opaque_fragment>", "outgoingLight = warFog(outgoingLight, vW.xz);\n#include <opaque_fragment>");
   };
-  const mesh = new THREE.Mesh(rings(size.world, 0), m);
+  const mesh = new THREE.Mesh(rings(size, 40), m);
   mesh.frustumCulled = false;
   mesh.renderOrder = 0.7;
   return mesh;
 }
 
-/** The water between the mountains, a sheet as on the lakes of the map. */
+/** The water between the mountains, a sheet as on the lakes of the map. A lake at the edge goes on in it: close to the map it looks as they do. */
 function fjords(size: Size, uForm: { value: THREE.Texture }): THREE.Mesh {
   const m = new THREE.ShaderMaterial({
-    uniforms: { ...shared, uForm },
-    vertexShader: "varying vec3 vW; void main(){ vW = position + vec3(0., -.6, 0.); gl_Position = projectionMatrix*viewMatrix*vec4(vW, 1.); }",
-    fragmentShader: /* glsl */ `varying vec3 vW; uniform sampler2D uRipple, uForm; ${SKY}${AT(size)}${FOG(size)}
+    uniforms: { ...shared, uForm }, transparent: true,
+    vertexShader: "varying vec3 vW; void main(){ vW = vec3(position.x, -.6, position.z); gl_Position = projectionMatrix*viewMatrix*vec4(vW, 1.); }",
+    fragmentShader: /* glsl */ `varying vec3 vW; uniform sampler2D uForm; ${AT(size)}${LAKE(size)}
       void main(){
         vec2 p = vW.xz; float t = uTime, px = length(fwidth(p)), far = smoothstep(.3, 6., px); const mat2 R = mat2(.80,.60,-.60,.80);
         vec4 w1 = texture2D(uRipple, p/210. + t*vec2(.006,.004)), w2 = texture2D(uRipple, R*p/61. + t*vec2(-.016,.011)), w3 = texture2D(uRipple, R*p/1900.);
@@ -189,10 +210,10 @@ function fjords(size: Size, uForm: { value: THREE.Texture }): THREE.Mesh {
         vec3 c = mix(mix(vec3(.055,.120,.115), vec3(.012,.040,.056), 1. - exp(-deep*.12)), mix(skyLight(m), vec3(.13, .15, .16), clamp(hill, 0., 1.)*.85), mirror);
         vec4 w4 = texture2D(uRipple, R*p/exp2(floor(log2(max(1e-4, px)*70.))) + t*vec2(.09,-.07)); vec2 spark = tilt*1.5 + (w4.gb - .5)*.5;
         c += vec3(1., .86, .66)*pow(max(0., dot(normalize(vec3(-spark.x, 1., -spark.y)), normalize(v + SUN))), 420.)*3.*texture2D(uForm, wideUv(p)).b;
-        gl_FragColor = vec4(warFog(c, p), 1.);
+        gl_FragColor = mix(lake(vW, deep), vec4(warFog(c, p), 1.), smoothstep(40., 500., length(p - clamp(p, 0., ${size.world.toFixed(1)}))));
       }`,
   });
-  const mesh = new THREE.Mesh(rings(size.world, 60), m);
+  const mesh = new THREE.Mesh(rings(size), m);
   mesh.frustumCulled = false;
   mesh.renderOrder = 0.75;
   return mesh;
