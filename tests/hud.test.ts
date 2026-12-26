@@ -2,13 +2,14 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { Controls } from "../src/input/controls.ts";
 import type { LlmDriver } from "../src/llm/driver.ts";
 import type { Scene3D } from "../src/render/scene.ts";
-import { DEFS, type DefId } from "../src/sim/defs.ts";
+import { DEFS, WORLD, type DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 import { ALL, BOTH } from "../src/render/sight.ts";
 import { El } from "./page.ts";
 
+let dialog: object | null = null; // one that is open
 const page = new Map<string, El>(), $ = (id: string) => { if (!page.has(id)) page.set(id, new El(id)); return page.get(id)!; };
-const browser = { innerWidth: 800, innerHeight: 600, devicePixelRatio: 1, getSelection: () => null as object | null, document: { getElementById: $, createElement: (t: string) => new El(t) } };
+const browser = { innerWidth: 800, innerHeight: 600, devicePixelRatio: 1, getSelection: () => null as object | null, document: { getElementById: $, createElement: (t: string) => new El(t), querySelector: (what: string) => (what === "dialog[open]" ? dialog : null) } };
 beforeAll(() => { Object.assign(globalThis, browser); });
 afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Record<string, unknown>)[k]; }); // other test files share this process
 
@@ -37,6 +38,11 @@ async function panel(s: Sim, sel: Unit[], more: object = {}, drivers: object[] =
   return { ctl, hud, history, draw, all, button, click, asked };
 }
 const setup = () => { const s = new Sim(7, [{ name: "A" }, { name: "B" }]), b = s.commander(0)!, at = s.findPlacement("land_factory", b.x + 90, b.z)!; return { s, b, f: s.spawn("land_factory", 0, at.x, at.z, 1) }; };
+
+test("the bar says when the match waits for a model, in a word short enough for the buttons to stay where they are", async () => {
+  const { s } = setup(), { hud } = await panel(s, []), says = (waiting: boolean) => { hud.update(1, { paused: false, speed: 2, waiting }); return [$("speed").textContent, $("speed").title]; };
+  expect([says(false), says(true), says(false)]).toEqual([["2×", ""], ["waiting", "for the LLM to answer"], ["2×", ""]]);
+});
 
 test("a slow click on a factory at work is heard", async () => {
   const { s, f } = setup(), h = await panel(s, [f]), tank = DEFS.tank.name;
@@ -364,6 +370,17 @@ test("one who watches chooses the fog and the graphs, and one who plays sees nei
   expect([opts().o.hidden, $("graphs").hidden]).toEqual([true, true]);
   Object.assign(p.ctl, { open: true }); p.draw(); // the match is over
   expect([opts().o.hidden, $("graphs").hidden]).toEqual([false, false]);
+});
+
+test("a drag on the minimap takes the view along, but not under an open dialog", async () => {
+  const { s } = setup(), h = await panel(s, []), went: number[] = [];
+  Object.assign(h.hud["scene"].cam, { flyTo: (x: number) => went.push(x) });
+  const mini = Object.assign($("mini"), { setPointerCapture() {} }) as unknown as { onpointerdown(e: object): void; onpointermove(e: object): void }, at = { clientX: 237, clientY: 28 }; // the middle of it
+  const pull = (buttons: number) => { mini.onpointermove({ ...at, buttons }); return went.splice(0); };
+  mini.onpointerdown(at); expect(went.splice(0)).toEqual([WORLD / 2]); // a click is enough
+  expect([pull(1), pull(0), pull(2)]).toEqual([[WORLD / 2], [], []]);
+  dialog = {}; expect(pull(1)).toEqual([]); // the minimap still hears the pointer that went down on it
+  dialog = null; expect(pull(1)).toEqual([WORLD / 2]);
 });
 
 test("the minimap is dark where no side on show sees", async () => {
