@@ -951,4 +951,49 @@ describe("fingers", () => {
     for (const end of [() => h.c.help(), () => win.emit("blur")]) { f.down(t.free); end(); f.up(t.free); f.hold(t.free); f.move(by(t.free, 90)); end(); f.up(by(t.free, 90)); }
     expect([a.orders, h.c.box, t.picked()]).toEqual([[], null, [a.id]]);
   });
+
+  test("a finger that rests on the map gives no order once another one has touched a button, or somebody else is selected", async () => {
+    for (const wait of [0, 0.4]) for (const then of [() => {}, (c: Awaited<ReturnType<typeof hands>>["c"]) => c.army(), (c: Awaited<ReturnType<typeof hands>>["c"]) => c.setQueue(true)]) {
+      const t = await field(({ e }) => [e]), { f, h } = t;
+      f.down(t.free); h.c.update(wait); win.emit("pointerdown", { pointerType: "touch", pointerId: 2, target: {} }); then(h.c); f.up(t.free);
+      expect([t.e, t.a, t.b].map(told)).toEqual([[], [], []]);
+    }
+    for (const then of [(c: Awaited<ReturnType<typeof hands>>["c"]) => c.army(), (c: Awaited<ReturnType<typeof hands>>["c"]) => c.startPlace("solar"), (c: Awaited<ReturnType<typeof hands>>["c"]) => c.setMode("attackMove")]) { // by a key
+      const t = await field(({ e, a }) => [e, a]), { f, h } = t;
+      f.hold(t.free); then(h.c); f.up(t.free); expect([t.e, t.a, t.b].map(told)).toEqual([[], [], []]);
+    }
+    const t = await field(({ e }) => [e]); // it can still move the map, from where it is
+    t.f.hold(t.free); t.f.move(by(t.free, 50)); t.h.c.army(); t.f.move(by(t.free, 70)); expect([t.h.went(), t.h.c.box]).toEqual([["pan -20 0"], null]);
+  });
+
+  test("a mode called off while the finger is held does nothing more", async () => {
+    for (const slide of [0, 40]) {
+      const t = await field(({ a }) => [a]), { f, h, a } = t;
+      h.c.setMode("attackMove"); f.hold(t.free); if (slide) f.move(by(t.free, slide)); h.c.escape(); f.up(by(t.free, slide));
+      expect([slide, a.orders, t.picked()]).toEqual([slide, [], [a.id]]);
+    }
+  });
+
+  test("the way stays on show for as long as the real Shift is down, whatever becomes of Queue", async () => {
+    const t = await field(({ a }) => [a]), c = t.h.c, key = (type: string, k: string, shiftKey: boolean) => win.emit(type, { key: k, code: "", shiftKey, target: {}, preventDefault() {} });
+    for (const k of ["v", "Escape"]) { key("keydown", "Shift", true); key("keydown", k, true); expect([k, c.overlay.showOrders]).toEqual([k, true]); }
+    c.setQueue(true); c.setQueue(false); expect(c.overlay.showOrders).toBe(true);
+    key("keyup", "Shift", false); expect(c.overlay.showOrders).toBe(false);
+  });
+});
+
+test("a button hears the second finger once, whether or not the browser makes a click of it", async () => {
+  const { secondTaps } = await import("../src/input/touch.ts"), box = target(), heard: string[] = [];
+  const button = (name: string) => { const b = { closest: () => b, getBoundingClientRect: () => ({ left: 0, top: 0, right: 90, bottom: 50 }), click: () => press(b, false), name }; return b; };
+  const press = (b: { name: string; closest(): unknown }, isTrusted = true) => { let on = true; box.emit("click", { target: b, isTrusted, stopPropagation() { on = false; }, preventDefault() {} }); if (on) heard.push(b.name); };
+  const a = button("army"), q = button("queue"), at = (b: object, more = {}) => ({ target: b, pointerType: "touch", pointerId: 2, isPrimary: false, clientX: 20, clientY: 20, ...more });
+  secondTaps(box as unknown as HTMLElement);
+  const tap = (b: ReturnType<typeof button>, clicks: boolean, more = {}) => { box.emit("pointerdown", at(b, more)); box.emit("pointerup", at(b, more)); if (clicks) press(b); return heard.splice(0); };
+  expect([tap(a, false), tap(a, true), tap(a, false), tap(q, true)]).toEqual([["army"], ["army"], ["army"], ["queue"]]);
+  expect([tap(a, true, { isPrimary: true }), tap(a, false, { isPrimary: true })]).toEqual([["army"], []]); // the first finger is the browser's
+  expect([tap(a, false, { clientX: 200 }), tap(a, true, { pointerType: "mouse" })]).toEqual([[], ["army"]]); // it slid off; and the mouse
+  tap(a, false); press(q); expect(heard.splice(0)).toEqual(["queue"]);
+  expect([tap(a, false), tap(a, true, { isPrimary: true })]).toEqual([["army"], ["army"]]); // the next tap is a tap of its own
+  box.emit("pointerdown", at(a, { isPrimary: true, pointerId: 1 })); box.emit("pointerdown", at(q, { pointerId: 2 })); box.emit("pointerup", at(a, { isPrimary: true, pointerId: 1 })); press(a); box.emit("pointerup", at(q, { pointerId: 2 }));
+  expect(heard.splice(0)).toEqual(["army", "queue"]); // each finger on a button of its own
 });

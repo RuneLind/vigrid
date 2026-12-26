@@ -23,7 +23,7 @@ export const isFinger = (e: { pointerType?: string }): boolean => e.pointerType 
 /** Tells a tap, a drag, a hold and two fingers from each other. */
 export class Fingers {
   private at = new Map<number, { x: number; y: number }>();
-  /** `spent`: a tap that does nothing any more, because what it was for is gone. It can still become a drag. */
+  /** `spent`: a tap or a hold that does nothing any more, because what it was for is gone. It can still become a drag. */
   private now: "none" | "tap" | "spent" | "pan" | "hold" | "two" = "none";
   private age = 0;
 
@@ -41,7 +41,7 @@ export class Fingers {
   move(id: number, x: number, y: number): void {
     const p = this.at.get(id);
     if (!p) return;
-    if (this.now === "hold") return this.to.pull(x, y);
+    if (this.now === "hold") { p.x = x; p.y = y; return this.to.pull(x, y); }
     if (this.now === "two") {
       const was = this.span();
       p.x = x; p.y = y;
@@ -74,7 +74,11 @@ export class Fingers {
     this.to.hold(p!.x, p!.y);
   }
 
-  spend(): void { if (this.now === "tap") this.now = "spent"; }
+  /** What the finger was put down for is gone, so that lifting it does nothing. */
+  spend(): void {
+    if (this.now === "hold") this.to.drop();
+    if (this.now === "tap" || this.now === "hold") this.now = "spent";
+  }
   /** Those that are down now count no more. */
   clear(): void { this.at.clear(); this.now = "none"; }
 
@@ -83,4 +87,20 @@ export class Fingers {
     const [a, b] = [...this.at.values()] as [{ x: number; y: number }, { x: number; y: number }];
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) };
   }
+}
+
+/** A browser need not make a click of a tap while another finger lies on the glass, such as the thumb that holds the tablet. This does, and then leaves out the browser's own if there is one. */
+export function secondTaps(box: HTMLElement): void {
+  let down: { id: number; b: HTMLElement } | null = null, done: HTMLElement | null = null;
+  const button = (e: Event) => (e.target as Element).closest("button");
+  box.addEventListener("pointerdown", (e) => { const b = button(e); done = null; if (b && !e.isPrimary) down = { id: e.pointerId, b }; });
+  box.addEventListener("pointerup", (e) => {
+    if (e.pointerId !== down?.id) return;
+    const { b } = down, r = b.getBoundingClientRect();
+    down = null;
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return; // it slid off
+    b.click();
+    done = b;
+  });
+  box.addEventListener("click", (e) => { if (e.isTrusted && done && button(e) === done) { e.stopPropagation(); e.preventDefault(); } done = null; }, true);
 }

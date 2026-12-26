@@ -62,6 +62,7 @@ export class Controls {
   private gesture = 1;
   private onMap = false;
   private alt = false;
+  private shifted = false;
   private off = new AbortController();
   /** Was it a finger that touched the page last, and not the mouse? */
   finger = false;
@@ -90,7 +91,7 @@ export class Controls {
     document.addEventListener("wheel", (e) => { if (e.ctrlKey) e.preventDefault(); }, np);
     for (const t of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(t, (e) => this.pinchSafari(e as Event & { scale: number }), np);
     canvas.addEventListener("pointerdown", (e) => this.press(e), o);
-    window.addEventListener("pointerdown", (e) => { this.finger = isFinger(e); }, o); // on a button too: what it starts waits for a finger then
+    window.addEventListener("pointerdown", (e) => { this.finger = isFinger(e); if (e.target !== canvas) this.fingers.spend(); }, o); // on a button too: what it starts waits for a finger then, and one that rests on the map gives no order
     window.addEventListener("pointermove", (e) => this.move(e), o);
     window.addEventListener("pointerup", (e) => this.release(e), o);
     window.addEventListener("pointercancel", (e) => { if (isFinger(e)) this.fingers.up(e.pointerId, e.clientX, e.clientY, true); }, o);
@@ -106,8 +107,8 @@ export class Controls {
   /** What is held down counts no more: from now on another window or a dialog has the mouse and the keys. */
   private letGo(): void { this.keys.clear(); this.fingers.clear(); this.down = this.box = this.stroke = this.overlay.line = null; this.shift(false); }
   /** The way of the selected units is on show as long as Shift is down, or what stands for it. */
-  private shift(down: boolean): void { this.overlay.showOrders = down || this.queue; }
-  setQueue(on: boolean): void { this.queue = on; this.shift(false); }
+  private shift(down: boolean): void { this.shifted = down; this.overlay.showOrders = down || this.queue; }
+  setQueue(on: boolean): void { this.queue = on; this.shift(this.shifted); }
 
   /** The side that takes orders here now. -1 = none: who looks through the eyes of a side that somebody else plays can only look. */
   get me(): number { return this.overlay.plans ? -1 : this.side; }
@@ -142,7 +143,7 @@ export class Controls {
   /** Calls off a mode, a placing or an open menu. A button that is down while something is being placed does nothing more after that, or letting go would be a click for whoever is selected. The middle one goes on moving the view. */
   cancel(): void {
     if (this.overlay.place && this.down && this.down.b !== 1) { this.down.b = SPENT; this.box = this.stroke = null; }
-    if (this.overlay.place || this.mode) this.fingers.spend();
+    this.fingers.spend(); // or it would send whoever is selected next
     this.mode = null; this.overlay.place = null; this.buildKeys = false; this.hooks.changed();
   }
   setMode(m: Mode | null): void { this.cancel(); this.mode = m; this.hooks.changed(); }
