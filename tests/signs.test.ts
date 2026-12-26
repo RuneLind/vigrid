@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import * as THREE from "three";
 import { StrategicCamera } from "../src/render/camera.ts";
-import { ICON_WRECK, Sprites, drawIcon, iconUrl } from "../src/render/icons.ts";
+import { ICON_WRECK, Sprites, drawIcon, iconSize, iconUrl } from "../src/render/icons.ts";
 import { Lines, Rings } from "../src/render/signs.ts";
 import { DEF_IDS, DEFS, SIZES, type DefId } from "../src/sim/defs.ts";
 
@@ -88,9 +88,13 @@ function whites(f: () => void): number[][] {
   return out;
 }
 
+test("a giant has the largest symbol, and a Forge that of a large building", () => {
+  expect([iconSize("jotun"), iconSize("fenrir"), iconSize("forge"), Math.max(...DEF_IDS.map(iconSize))]).toEqual([19, 19, 15, 19]);
+});
+
 test("what comes after an upgrade or takes a Sindre is level 2, the Forge and what it makes level 3, and every symbol of level 2 stands over two bars", () => {
   const of = (level: number) => DEF_IDS.filter((id) => DEFS[id].level === level).sort(), two: DefId[] = ["air_factory_2", "bastion", "engineer_2", "fusion", "heavy_bomber", "heavy_fighter", "heavy_flak", "heavy_tank", "land_factory_2", "mex_2", "sniper"];
-  expect([of(2), of(3), of(1).length]).toEqual([two, ["forge", "jotun"], DEF_IDS.length - 13]);
+  expect([of(2), of(3), of(1).length]).toEqual([two, ["fenrir", "forge", "jotun"], DEF_IDS.length - 14]);
   /** Which side of the middle the white shapes are on that lie wholly below the symbol. */
   const bars = (boxes: number[][], x: number, y: number) => boxes.filter((b) => b[0]! > x - 32 && b[1]! < x + 32 && b[2]! > y + 18 && b[3]! < y + 32).map((b) => (b[1]! < x ? "left" : b[0]! > x ? "right" : "across")).join(), all = whites(() => { new Sprites("icons", 1); });
   const sheet = DEF_IDS.filter((_, i) => bars(all, ((i % 8) + 0.5) * 64, (Math.floor(i / 8) + 0.5) * 64) === "left,right"), panel = DEF_IDS.filter((id) => bars(whites(() => { iconUrl(id, "a colour of its own"); }), 32, 32) === "left,right");

@@ -1,10 +1,11 @@
 /**
  * Who beats whom: two armies of about equal price meet on open land, on each map from both sides.
- *   bun scripts/fights.ts                                  the pairs below, over all sizes. Fails if one misses its limit
+ *   bun scripts/fights.ts                                  the pairs below, over all their sizes. Fails if one misses its limit
+ *   bun scripts/fights.ts 4200                             the pairs below that have no sizes of their own, or have this one
  *   bun scripts/fights.ts tank+sniper:heavy_tank 3500      a pair and a size of your own, half the metal for each kind
  *   bun scripts/fights.ts "tank*2+heavy_flak*1:bomber"     2 parts of the metal for the one and 1 for the other
  *   bun scripts/fights.ts --maps 41-80                     other maps
- * The size of the armies changes who wins, so the limits are for the sum over all five.
+ * The size of the armies changes who wins, so the limits are for the sum over all five, or over the sizes a pair has of its own.
  * So does the order of the kinds, because the first stands in front: tank+sniper wins 68% against heavy_tank on maps 1-40, sniper+tank 7%.
  */
 import { DEFS, DEF_IDS, type DefId } from "../src/sim/defs.ts";
@@ -15,10 +16,11 @@ const SIZES = [2800, 3500, 4200, 5600, 7000], AT_ONCE = 10, KINDS: DefId[] = DEF
 const OFF = 0.15;
 /** When one army is dearer than the other by more than this, both prices are shown beside the result. */
 const UNEVEN = 0.05;
-/** The share of the decided fights that the first of the two is to win, from and to. */
-const LIMITS: Record<string, [number, number]> = { "heavy_tank:tank": [0.6, 1], "bastion:heavy_tank": [0.6, 1], "tank+sniper:heavy_tank": [0.6, 1], "tank+sniper:tank": [0, 0.45],
+/** The share of the decided fights that the first of the two is to win, from and to, and the sizes that is for when `SIZES` do not fit: a giant is dear, and an army has a whole number of them. */
+const LIMITS: Record<string, [from: number, to: number, sizes?: number[]]> = { "heavy_tank:tank": [0.6, 1], "bastion:heavy_tank": [0.6, 1], "tank+sniper:heavy_tank": [0.6, 1], "tank+sniper:tank": [0, 0.45],
   "heavy_fighter:fighter": [0.6, 1], "aa_tower:heavy_fighter": [0.6, 1], "fighter:heavy_bomber": [0.6, 1], "flak:heavy_bomber": [0.6, 1],
-  "tank*2+heavy_flak*1:bomber*3+fighter*1": [0.6, 1], "heavy_tank*2+heavy_flak*1:tank*4+bomber*3+fighter*1": [0.6, 1], "heavy_flak:tank": [0, 0.4] };
+  "tank*2+heavy_flak*1:bomber*3+fighter*1": [0.6, 1], "heavy_tank*2+heavy_flak*1:tank*4+bomber*3+fighter*1": [0.6, 1], "heavy_flak:tank": [0, 0.4],
+  "fenrir:heavy_tank": [0.6, 1, [3500, 7000]], "fenrir:tank+sniper": [0, 0.4, [3500, 7000]] };
 export interface Tally { won: number; lost: number; even: number; /** maps without room for a battle */ skipped: number }
 
 /** The most open stretch of land in the middle of the map, or nothing if there is none. */
@@ -82,8 +84,11 @@ function battles(pair: string, metal: number, from: number, to: number): Tally {
   return t;
 }
 
+/** The sizes a pair is fought at: those asked for, or its own. */
+export const sizesOf = (pair: string, { sizes, full }: { sizes: number[]; full: boolean }): number[] => (full && LIMITS[pair]?.[2]) || sizes;
+
 /** What the command line asks for. */
-export function read(args: string[]): { names: string[]; sizes: number[]; from: number; to: number; /** all the sizes the limits are for */ full: boolean } {
+export function read(args: string[]): { names: string[]; sizes: number[]; from: number; to: number; /** no size was named, so the limits hold */ full: boolean } {
   let maps = "1-40";
   const pairs: string[] = [], sizes: number[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -93,9 +98,9 @@ export function read(args: string[]): { names: string[]; sizes: number[]; from: 
     else if (armies.length === 2 && armies.every((x) => x.split("+").every((k) => /^\w+(\*[1-9]\d*)?$/.test(k) && KINDS.includes(k.split("*")[0] as DefId)))) pairs.push(a);
     else throw new Error(`"${a}" is not a pair, a size or --maps from-to. A pair is two armies such as tank+sniper:heavy_tank or tank*2+sniper*1:heavy_tank, made of ${KINDS.join(" ")}`);
   }
-  const [from, to] = maps.split("-").map(Number) as [number, number], full = !sizes.length, asked = { names: pairs.length ? [...new Set(pairs)] : Object.keys(LIMITS), sizes: full ? SIZES : [...new Set(sizes)], from, to, full };
+  const [from, to] = maps.split("-").map(Number) as [number, number], full = !sizes.length, fits = (pair: string) => sizes.every((metal) => LIMITS[pair]![2]?.includes(metal) ?? true), asked = { names: pairs.length ? [...new Set(pairs)] : Object.keys(LIMITS).filter(fits), sizes: full ? SIZES : [...new Set(sizes)], from, to, full };
   if (from > to) throw new Error(`--maps ${maps} runs backwards`);
-  for (const metal of asked.sizes) for (const army of asked.names.flatMap((pair) => pair.split(":"))) {
+  for (const pair of asked.names) for (const metal of sizesOf(pair, asked)) for (const army of pair.split(":")) {
     const team = muster(army, metal), cost = price(army, metal);
     for (const { id, metal: share } of shares(army, metal)) if (!team.includes(id)) throw new Error(`${metal} metal buys no ${id} in ${army}: its share is ${Math.round(share)} and one costs ${DEFS[id].metal}`);
     if (Math.abs(cost - metal) > metal * OFF) throw new Error(`${army} costs ${cost} at ${metal} metal, so the armies would not be of equal price. Name a size that fits`);
@@ -112,7 +117,7 @@ export function verdict(pair: string, { won, lost, even }: Tally, full: boolean)
 
 async function main(args: string[]): Promise<void> {
   if (args[0] === "--one") return console.log(JSON.stringify(battles(args[1]!, Number(args[2]), Number(args[3]), Number(args[4])))); // one pair at one size, in a process of its own
-  const { names, sizes, from, to, full } = read(args), jobs = names.flatMap((pair) => sizes.map((metal) => ({ pair, metal })));
+  const asked = read(args), { names, from, to, full } = asked, jobs = names.flatMap((pair) => sizesOf(pair, asked).map((metal) => ({ pair, metal })));
   const done = new Map<string, Tally>(names.map((pair) => [pair, { won: 0, lost: 0, even: 0, skipped: 0 }]));
   const worker = async () => {
     for (let job = jobs.shift(); job; job = jobs.shift()) {
@@ -124,7 +129,7 @@ async function main(args: string[]): Promise<void> {
   };
   await Promise.all(Array.from({ length: AT_ONCE }, worker));
   for (const [pair, sum] of done) {
-    const { ok, text } = verdict(pair, sum, full);
+    const { ok, text } = verdict(pair, sum, full), sizes = sizesOf(pair, asked);
     console.log(`${text}. No room on ${sum.skipped / sizes.length} of ${to - from + 1} maps${uneven(pair, sizes)}`);
     if (!ok) process.exitCode = 1;
   }

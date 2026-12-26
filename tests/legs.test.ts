@@ -5,11 +5,12 @@ import { model } from "../src/render/models.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 
 const turn = (a: number, b: number, k: number) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * k; };
+const WALK = ["commander", "jotun", "fenrir"] as const;
 type Seen = { feet: Vector3[]; body: Vector3; /** how high each foot is above where it stands */ high: number[]; /** how much higher the body is than the match has it */ up: number };
 
 /** A unit on legs, drawn 60 times a second as in the game. `each` gets every picture. */
 /** On normal map 7, where a ridge and a mountain lie beside the commander. */
-function walker(id: "commander" | "jotun") {
+function walker(id: (typeof WALK)[number]) {
   const s = new Sim(7, [{ name: "a" }, { name: "b" }]), c = s.commander(0)!, u: Unit = id === "commander" ? c : s.spawn(id, 0, c.x + 70, c.z + 20, 1), g = new Gait(s), l = model(id).legs!;
   let acc = 0, apart = 0;
   g.tick(u, l);
@@ -38,8 +39,8 @@ function walker(id: "commander" | "jotun") {
 
 describe("units on legs", () => {
   test("a foot on the ground stays where it is while the body walks over it, and no joint comes apart", () => {
-    for (const id of ["commander", "jotun"] as const) for (const speed of [0.5, 1, 4]) {
-      const w = walker(id), { s, u } = w, down = w.l.hips.map(() => 0), from = { x: u.x, z: u.z };
+    for (const id of WALK) for (const speed of [0.5, 1, 4]) {
+      const w = walker(id), { s, u } = w, most = { commander: [4, 15], jotun: [7, 20], fenrir: [4.5, 20] }[id] as [number, number], down = w.l.hips.map(() => 0), from = { x: u.x, z: u.z };
       s.issue(0, { c: "order", units: [u.id], order: { t: "move", x: u.x + (id === "jotun" ? 260 : 330), z: u.z + (id === "jotun" ? 240 : 260) } }); // over a ridge, and round a mountain
       let last: Seen | undefined, slid = 0, fast = 0, under = 0, up = 0, frames = 0, bare = 0, jolt = 0;
       w.run(20, speed, (now) => {
@@ -57,14 +58,14 @@ describe("units on legs", () => {
       });
       expect(Math.hypot(u.x - from.x, u.z - from.z)).toBeGreaterThan(150);
       expect([id, speed, w.apart() < 0.001, under > -0.01, slid < 0.02, up > w.l.lift * 0.6]).toEqual([id, speed, true, true, true, true]);
-      expect([id, speed, fast < u.def.speed * (id === "jotun" ? 7 : 4), jolt < (id === "jotun" ? 20 : 15), bare]).toEqual([id, speed, true, true, 0]); // neither feet nor body jump, and it never flies
+      expect([id, speed, fast < u.def.speed * most[0], jolt < most[1], bare]).toEqual([id, speed, true, true, 0]); // neither feet nor body jump, and it never flies
       expect([id, speed, w.prints > 15, frames > 100]).toEqual([id, speed, true, true]);
     }
   });
 
   test("when it speeds up in the middle of a step, the foot in the air hurries, so that the other one is not left behind", () => {
     type Foot = { to: { x: number }; start: number; dur: number };
-    for (const id of ["commander", "jotun"] as const) {
+    for (const id of WALK) {
       const { s, u, l } = walker(id);
       let all = 0;
       for (let phase = 0; phase < 8; phase++) { // it goes slowly at first, and starts to run at any time in a step
@@ -82,7 +83,7 @@ describe("units on legs", () => {
   });
 
   test("they step round when the body turns, and stand as they should when it has stopped", () => {
-    for (const id of ["commander", "jotun"] as const) {
+    for (const id of WALK) {
       const w = walker(id), { u } = w, x = u.x, z = u.z;
       let far = 0, end: Seen | undefined;
       w.run(4, 1, (now) => {
@@ -119,7 +120,7 @@ describe("units on legs", () => {
   });
 
   test("a unit that is still being made stands on the floor it is made on", () => {
-    for (const id of ["commander", "jotun"] as const) {
+    for (const id of WALK) {
       const { s, l } = walker(id), at: number[] = [];
       new Gait(s).pose(null, l, new Matrix4().makeTranslation(700, 45, 600), 1, 45, (part, m) => { if (part === "foot") at.push(m.elements[13]! - l.ankle); });
       expect(at.map((y) => Math.round(y * 1000) / 1000)).toEqual(l.hips.map(() => 45));

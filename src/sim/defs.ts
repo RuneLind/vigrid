@@ -48,7 +48,7 @@ export const BARE: OutsetName = "bare";
 export const isOutset = (name: unknown): name is OutsetName => typeof name === "string" && Object.hasOwn(OUTSETS, name);
 
 export type DefId =
-  | "commander" | "engineer" | "scout" | "raider" | "tank" | "artillery" | "flak" | "heavy_tank" | "sniper" | "engineer_2" | "heavy_flak" | "jotun"
+  | "commander" | "engineer" | "scout" | "raider" | "tank" | "artillery" | "flak" | "heavy_tank" | "sniper" | "engineer_2" | "heavy_flak" | "jotun" | "fenrir"
   | "fighter" | "bomber" | "heavy_fighter" | "heavy_bomber"
   | "mex" | "mex_2" | "solar" | "fusion" | "fabricator" | "silo" | "radar"
   | "land_factory" | "land_factory_2" | "air_factory" | "air_factory_2" | "forge"
@@ -178,6 +178,11 @@ const spec: Record<DefId, Spec> = {
     cls: "ground", level: 3, metal: 5200, energy: 52000, work: 4200, hp: 34000, radius: 20, height: 50, speed: 21, turn: 1.2, vision: 260,
     weapon: { kind: "laser", range: 215, damage: 520, reload: 0.9, speed: 0, splash: 26, hits: "ground" },
   },
+  fenrir: {
+    name: "Fenrir", role: "experimental walker: a smaller, cheaper, faster giant",
+    cls: "ground", level: 3, metal: 3500, energy: 35000, work: 2800, hp: 15000, radius: 16, height: 30, speed: 44, turn: 2, vision: 240,
+    weapon: { kind: "laser", range: 130, damage: 350, reload: 0.7, speed: 0, splash: 22, hits: "ground" },
+  },
   fighter: {
     name: "Hugin", role: "air superiority, only hits aircraft",
     cls: "air", metal: 110, energy: 2400, work: 130, hp: 280, radius: 6, height: 4, speed: 165, turn: 2.6, vision: 230,
@@ -251,9 +256,9 @@ const spec: Record<DefId, Spec> = {
     build: { power: 24, range: 0, options: ["fighter", "bomber", "heavy_fighter", "heavy_bomber"] }, store: { metal: 100, energy: 100 },
   },
   forge: {
-    name: "Forge", role: "builds the experimental Jotun",
+    name: "Forge", role: "builds the giants of level 3: Jotun and Fenrir",
     cls: "building", level: 3, metal: 1600, energy: 12000, work: 1100, hp: 5500, radius: 54, height: 40, size: 7, vision: 170,
-    build: { power: 30, range: 0, options: ["jotun"] },
+    build: { power: 30, range: 0, options: ["jotun", "fenrir"] },
   },
   laser_tower: {
     name: "Laser tower", role: "cheap ground defence, stops raiders",

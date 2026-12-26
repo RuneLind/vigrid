@@ -1,7 +1,7 @@
 import { Matrix4, Vector3 } from "three";
 import { TICK } from "../sim/defs.ts";
 import type { Fx, Projectile, Sim, Unit } from "../sim/sim.ts";
-import { model } from "./models.ts";
+import { model, seat } from "./models.ts";
 
 type Point = [number, number, number];
 /** Seconds until a shell that left the end of a gun is where the match has it. */
@@ -23,7 +23,7 @@ export class Guns {
   /** The shot whose beam comes next. */
   private last: { by: number; from: Point } | undefined;
   private v = new Vector3();
-  private m = new Matrix4();
+  private m = new Matrix4(); private b = new Matrix4();
 
   constructor(private sim: Sim) {}
 
@@ -38,7 +38,7 @@ export class Guns {
   aim(u: Unit, body: Matrix4, heading: number): void {
     let d = this.drawn.get(u);
     if (!d) this.drawn.set(u, (d = { at: new Matrix4(), frame: 0 }));
-    d.at.makeRotationY(u.turret - heading).setPosition(0, model(u.def.id).ty ?? 0, 0).premultiply(body);
+    seat(d.at, model(u.def.id), u.turret - heading).premultiply(body);
     d.frame = this.frame;
   }
 
@@ -50,7 +50,7 @@ export class Guns {
     this.shots.set(u, n + 1);
     this.fired.set(u, { at: this.now, tip: n % tips.length });
     // out of sight or far away it is not drawn: then as if on level ground
-    const at = d?.frame === this.frame ? d.at : this.m.makeRotationY(u.turret).setPosition(u.x, u.y + (m!.ty ?? 0), u.z);
+    const at = d?.frame === this.frame ? d.at : seat(this.m, m!, u.turret - u.heading).premultiply(this.b.makeRotationY(u.heading).setPosition(u.x, u.y, u.z));
     return this.v.set(t.x, t.y, t.z).applyMatrix4(at).toArray();
   }
 

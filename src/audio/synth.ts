@@ -111,7 +111,7 @@ export const RECIPES: Record<SoundId | "work", Recipe> = {
       return Math.tanh(beam * 1.1 + n.run(noise(r), glide(6000, 1800, t, 30), 1.2).band * hit(t, 0.0004, 0.022) * 1.1 + s.at(glide(320, 90, t, 40)) * hit(t, 0.001, 0.035) * 0.7);
     };
   } },
-  // the Jotun's lance: a tearing beam over a deep thump
+  // the lance of a giant: a tearing beam over a deep thump
   lance: { len: 1.1, takes: 3, make: (r) => {
     const a = new Osc("saw"), b = new Osc("saw", 0.3), ring = new Osc(), f = new Filter(), n = new Filter(), v = r.range(0.94, 1.07), thump = bang(r, { sub: [130, 38, 16, 0.24], body: [2600, 180, 18, 0.07], crack: 1.1, push: 1.3 });
     return (t) => {

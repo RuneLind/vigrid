@@ -31,6 +31,8 @@ const draw: Record<DefId, (c: Ctx) => void> = {
   engineer_2: (c) => { diamond(c, 26); ink(c, 9); line(c, -14, 0, 14, 0); line(c, 0, -14, 0, 14); },
   heavy_flak: (c) => { diamond(c, 26); ink(c, 5); for (const x of [-8, 8]) { line(c, x, 11, x, -7); line(c, x - 6, 0, x, -8, x + 6, 0); } },
   jotun: (c) => { hex(c, 29); ink(c, 6); line(c, -13, -11, -5, 2, -13, 14); line(c, 13, -11, 5, 2, 13, 14); line(c, 0, -15, 0, 15); },
+  // the head of a wolf
+  fenrir: (c) => { hex(c, 29); ink(c); poly(c, [[-14, -17], [-5, -9], [5, -9], [14, -17], [15, 0], [5, 9], [3, 18], [-3, 18], [-5, 9], [-15, 0]]); c.fill(); c.fillStyle = "#fff"; for (const s of [-1, 1]) { poly(c, [[s * 4, 2], [s * 10, -4], [s * 9, 1]]); c.fill(); } },
   fighter: (c) => { tri(c); ink(c, 5); line(c, 0, -8, 0, 12); },
   bomber: (c) => { tri(c); ink(c); dot(c, 0, 5, 7); },
   heavy_fighter: (c) => { tri(c); ink(c, 6); line(c, 0, -10, 0, 15); line(c, -11, 8, 0, -3, 11, 8); },
@@ -153,6 +155,6 @@ export class Sprites {
 export const iconSize = (id: DefId): number => {
   const d = DEFS[id];
   if (id === "commander") return 17;
-  if (id === "jotun") return 19;
+  if (d.level === 3 && d.cls !== "building") return 19;
   return (d.cls === "building" ? (d.size >= 5 ? 15 : d.size === 3 ? 11 : 9.5) : 11) * (d.level === 2 ? 1.25 : 1); // room for the bars
 };

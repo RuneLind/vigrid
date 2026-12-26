@@ -59,7 +59,7 @@ export class Traces {
       if (u.dead || u.def.cls !== "ground" || u.progress < 1) continue;
       const seen = viewer < 0 || sim.sees(viewer, u), last = this.prints.get(u.id), d = last ? Math.hypot(u.x - last.x, u.z - last.z) : 0, { legs, body } = model(u.def.id);
       if (!seen) { if (last) { this.prints.delete(u.id); this.gait.forget(u.id); } continue; }
-      if (legs) for (const f of this.gait.tick(u, legs)) this.step(f, legs.hips.length === 4 ? 5.6 : 2, legs.hips.length === 4 ? 5.6 : 3, u.def.radius);
+      if (legs) for (const f of this.gait.tick(u, legs)) this.step(f, ...legs.print, u.def.radius);
       if (!last || d > 60) { this.prints.set(u.id, { x: u.x, z: u.z }); continue; }
       if (d > 0.5) this.woods?.fell(u.x, u.z, u.def.radius * 0.9, (u.x - last.x) / d, (u.z - last.z) / d);
       const track = body.userData.track as [number, number] | null;

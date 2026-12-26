@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Scene3D } from "../src/render/scene.ts";
+import { DRAWN, StrategicCamera } from "../src/render/camera.ts";
 import { ALL, BOTH } from "../src/render/sight.ts";
 import { CELL, DEFS, SIZES, wasOnce, type DefId, type SizeName } from "../src/sim/defs.ts";
 import { MAX_ORDERS, Sim, type Unit } from "../src/sim/sim.ts";
@@ -14,9 +15,9 @@ afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Rec
 
 let last: { dispose(): void } | null = null;
 /** The player's hands on a map seen from straight above, where one pixel is one unit of ground. */
-async function hands(s: Sim, sel: Unit[], side = 0) {
+async function hands(s: Sim, sel: Unit[], side = 0, seen?: StrategicCamera) {
   const { Controls } = await import("../src/input/controls.ts"), canvas = target(), heard: string[] = [], went: string[] = [];
-  const cam = { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false }), bounds: () => ({ x0: 0, z0: 0, x1: s.map.size.world, z1: s.map.size.world }), pan: (x: number, y: number) => went.push(`pan ${x} ${y}`), zoom: (f: number, x: number, y: number) => went.push(`zoom ${f} at ${x} ${y}`) };
+  const cam = seen ?? { unitsPerPixel: 1, dist: 200, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false, scale: 1 }), bounds: () => ({ x0: 0, z0: 0, x1: s.map.size.world, z1: s.map.size.world }), pan: (x: number, y: number) => went.push(`pan ${x} ${y}`), zoom: (f: number, x: number, y: number) => went.push(`zoom ${f} at ${x} ${y}`) };
   const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, side, {} as never, { speed() {}, pause() {}, help: () => heard.push("help"), tree: () => heard.push("tree"), full: () => heard.push("full"), changed() {}, sound: (id) => heard.push(id) });
   last?.dispose(); last = c; // or those of the test before would hear the same keys
   c.select(sel.map((u) => u.id));
@@ -56,6 +57,46 @@ const setup = (id: DefId = "engineer", size?: SizeName) => { const s = new Sim(7
 /** An extractor that holds its metal spot, as one built in a match does. */
 const mex = (s: Sim, owner: number, p: { id: string; x: number; z: number }, def: DefId = "mex") => { const m = s.spawn(def, owner, p.x, p.z, 1); (s as unknown as { spotTaken: Map<string, number> }).spotTaken.set(p.id, m.id); return m; };
 const far = (s: Sim) => s.commander(1)!;
+
+test("a click on the head or the tail of a Fenrir finds it, also with its head turned, but not on one that only radar sees", async () => {
+  const { s, e } = setup("tank"), f = s.spawn("fenrir", 1, e.x + 90, e.z, 1); s.step(); f.heading = f.turret = Math.PI / 2;
+  const h = await hands(s, [e]), found = (x: number, z = 0) => h.c.unitAt(f.x + x, f.z + z)?.id === f.id;
+  expect([-32, -24, 0, 22, 29, 32, -36].map((x) => found(x))).toEqual([true, true, true, true, true, false, false]);
+  expect([found(9, 21), found(22, 21)]).toEqual([false, false]); // beside it
+  h.click({ x: f.x + 28, z: f.z }, { shiftKey: false });
+  expect(e.orders).toMatchObject([{ t: "attack", target: f.id }]);
+  f.turret = 0; // it looks to its side, that is along z
+  expect([found(29), found(9, 21), found(9, 28), found(-24)]).toEqual([false, true, false, true]);
+  f.turret = Math.PI / 2;
+  s.sees = () => false; s.detects = () => true;
+  expect([found(0), found(28), found(-28)]).toEqual([true, false, false]);
+});
+
+test("as long as the model of a Fenrir is drawn a click on any part of it finds it, and none beside it; farther off only its middle counts", async () => {
+  const { s, e } = setup("tank"), f = s.spawn("fenrir", 1, 1000, 1000, 1), cam = new StrategicCamera(() => 0, s.map.size); f.y = 0; cam.w = 1280; cam.h = 800;
+  const h = await hands(s, [e], 0, cam), finds = (p: { x: number; y: number }) => h.c.unitAt(p.x, p.y)?.id === f.id;
+  s.sees = s.detects = () => true;
+  type Place = readonly [side: number, up: number, fore: number];
+  /** where a place on the body is on the screen, or one on the head, which turns 9.5 in front of the middle */
+  const at = ([x, y, z]: Place, head = false) => { const turn = head ? f.turret : f.heading, on = head ? 9.5 : 0; return cam.project(1000 + Math.sin(f.heading) * on + Math.sin(turn) * (z - on) + Math.cos(turn) * x, y, 1000 + Math.cos(f.heading) * on + Math.cos(turn) * (z - on) - Math.sin(turn) * x); };
+  const head = { snout: [0, 30, 29], ear: [3, 38, 14.5], neck: [3, 27, 7] } as const, body = { back: [0, 28, -9], tail: [0, 20.6, -32] } as const, missed: string[] = [];
+  for (const dist of [75, 100, 200, 500, 620, 800, 999, 1000, 1020, DRAWN - 1]) for (let i = 0; i < 8; i++) for (const look of [0, Math.PI / 2, Math.PI]) {
+    cam.jump(1000, 1000, dist); f.heading = (i * Math.PI) / 4; f.turret = f.heading + look;
+    for (const [name, p] of Object.entries(head)) if (!finds(at(p, true))) missed.push(`${name} at ${dist}, side ${i}, head turned ${look}`);
+    for (const [name, p] of Object.entries(body)) if (!finds(at(p))) missed.push(`${name} at ${dist}, side ${i}, head turned ${look}`);
+  }
+  expect(missed).toEqual([]);
+  // seen from its side: in front of the snout, over the ears, over the back, behind the tail
+  const beside: Place[] = [[0, 30, 35], [0, 49, 18], [0, 36, -14], [0, 20.6, -37]], found: string[] = [];
+  for (const dist of [75, 100, 200]) for (const side of [1, -1]) { cam.jump(1000, 1000, dist); f.heading = f.turret = (side * Math.PI) / 2; for (const p of beside) if (finds(at(p))) found.push(`${p} at ${dist}, side ${side}`); }
+  expect(found).toEqual([]);
+  cam.h = 1300;
+  for (const dist of [DRAWN, 1100, 1400]) { cam.jump(1000, 1000, dist); const m = cam.project(1000, 12, 1000); expect([0, 15, 35, 45].map((x) => finds({ x: m.x + x, y: m.y }))).toEqual([true, true, false, false]); }
+  // its middle is just in front of the camera and its head behind it: no click on the screen is near
+  cam.jump(1000, 1000, 75); f.heading = f.turret = 0;
+  const p = cam.position(), t = cam.tilt; f.z = p.z + (Math.sin(t) * (p.y - 12) - 5) / Math.cos(t);
+  expect([cam.project(f.x, 12, f.z).behind, cam.project(f.x, 32, f.z + 20).behind, finds({ x: 640, y: 650 })]).toEqual([false, true, false]);
+});
 
 test("U asks for the tech tree, whatever is going on, but Ctrl+U is the browser's and a U in a text is a letter", async () => {
   const { s, e } = setup(), h = await hands(s, [e]), press = (key: string, more = {}) => win.emit("keydown", { key, code: "", target: {}, preventDefault() {}, ...more });
@@ -109,6 +150,7 @@ test("each thing a factory can make has a key of its own, none of them one that 
     const upgrade = d.build.options.findIndex((id) => DEFS[id].from), units = d.build.options.length - +(upgrade >= 0);
     expect([d.id, keys]).toEqual([d.id, [...["q", "w", "e", "r", "a", "s", "d", "z", "", ""].slice(0, units), ...(upgrade < 0 ? [] : ["d"])]]); // an upgrade is last, and on D wherever it is. The ninth and tenth units of a factory have no key left: F is full screen, X the army, C the commander, V the view
   }
+  expect(factoryMenu([s.spawn("forge", 0, e.x + 60, e.z, 1)], 0)!.choices.map((c) => `${c.key} ${c.def}`)).toEqual(["q jotun", "w fenrir"]);
   const heavy = factoryMenu([s.spawn("land_factory_2", 0, e.x + 60, e.z, 1)], 0)!.choices;
   expect(heavy.map((c) => `${c.key} ${c.def}`)).toEqual(["q engineer", "w scout", "e raider", "r tank", "a artillery", "s flak", "d heavy_tank", "z sniper", " engineer_2", " heavy_flak"]); // what comes later takes no key from what is there
 });

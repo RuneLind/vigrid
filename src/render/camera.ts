@@ -5,6 +5,8 @@ export const MIN_DIST = 75;
 /** Between these distances the view turns from 3D battlefield into strategic map. */
 export const ICON_FROM = 620;
 export const ICON_FULL = 1000;
+/** From here on no models are drawn, only symbols. A click goes by what is drawn. */
+export const DRAWN = 1050;
 
 const TAN = Math.tan((FOV * Math.PI) / 360);
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
@@ -70,11 +72,11 @@ export class StrategicCamera {
     return { x: g.x, y, z: g.z };
   }
 
-  project(x: number, y: number, z: number): { x: number; y: number; behind: boolean } {
+  project(x: number, y: number, z: number): { x: number; y: number; behind: boolean; /** pixels per unit at that depth */ scale: number } {
     const p = this.position(), t = this.tilt, s = Math.sin(t), c = Math.cos(t);
     const dx = x - p.x, dy = y - p.y, dz = z - p.z;
     const f = -s * dy - c * dz, u = c * dy - s * dz;
-    return { x: (dx / (f * TAN * (this.w / this.h)) + 1) * 0.5 * this.w, y: (1 - u / (f * TAN)) * 0.5 * this.h, behind: f <= 1 };
+    return { x: (dx / (f * TAN * (this.w / this.h)) + 1) * 0.5 * this.w, y: (1 - u / (f * TAN)) * 0.5 * this.h, behind: f <= 1, scale: this.h / (2 * TAN * f) };
   }
 
   /** factor > 1 zooms out. */

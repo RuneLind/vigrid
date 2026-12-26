@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { BufferAttribute, BufferGeometry } from "three";
+import { Matrix4, type BufferAttribute, type BufferGeometry } from "three";
 import { buildings } from "../src/render/buildings.ts";
-import { GRID, Kit, LINK, ROLL, SHIFT } from "../src/render/kit.ts";
-import { levels, model } from "../src/render/models.ts";
+import { GRID, Kit, LINK, ROLL, SHIFT, assemble } from "../src/render/kit.ts";
+import { levels, model, seat } from "../src/render/models.ts";
 import { units, type Plan } from "../src/render/units.ts";
 import { DEFS, type DefId } from "../src/sim/defs.ts";
 import { measure, mixed } from "./measure.ts";
@@ -79,17 +79,18 @@ describe("models", () => {
 
   test("a model is about as large as the match takes it to be, and stands on the ground", () => {
     for (const id of ids) {
-      const { body, turret, ty = 0 } = model(id), at = [[body, 0], [turret, ty]].flatMap(([g, up]) => (g ? corners(g as BufferGeometry, 3).map((i) => { const p = (g as BufferGeometry).getAttribute("position"); return [Math.hypot(p.getX(i), p.getZ(i)), p.getY(i) + (up as number)] as const; }) : []));
+      const { body, turret, ty = 0, tz = 0 } = model(id), at = [[body, 0, 0], [turret, ty, tz]].flatMap(([g, up, fore]) => (g ? corners(g as BufferGeometry, 3).map((i) => { const p = (g as BufferGeometry).getAttribute("position"); return [Math.hypot(p.getX(i), p.getZ(i) + (fore as number)), p.getY(i) + (up as number)] as const; }) : []));
       const wide = Math.max(...at.map(([r]) => r)) / DEFS[id].radius, low = Math.min(...at.map(([, y]) => y));
       expect([id, wide > 0.75, wide < 2.1]).toEqual([id, true, true]);
       if (DEFS[id].cls !== "air" && !model(id).legs) expect([id, low > -0.15, low < 0.01]).toEqual([id, true, true]);
     }
   });
 
+  const WALK: DefId[] = ["commander", "jotun", "fenrir"];
   test("whatever drives leaves tracks inside its own width, and whatever walks does not", () => {
     for (const id of ids) {
       const t = model(id).body.userData.track as [number, number] | null;
-      expect([id, !!t, !!model(id).legs]).toEqual([id, DEFS[id].cls === "ground" && id !== "commander" && id !== "jotun", id === "commander" || id === "jotun"]);
+      expect([id, !!t, !!model(id).legs]).toEqual([id, DEFS[id].cls === "ground" && !WALK.includes(id), WALK.includes(id)]);
       if (t) expect(t[0] + t[1] / 2).toBeLessThan(DEFS[id].radius * 1.4);
     }
   });
@@ -133,5 +134,24 @@ describe("models", () => {
       const mean = (f: (i: number) => boolean) => { const l = all.filter(f); return l.reduce((s, i) => s + c.getW(i), 0) / l.length; };
       expect([id, mean((i) => n.getY(i) < -0.9 && p.getY(i) < top * 0.05) < 0.25, mean((i) => n.getY(i) > 0.9 && p.getY(i) > top * 0.8) > 0.35]).toEqual([id, true, true]);
     }
+  });
+
+  test("a body throws its shade on a turret that sits in front of the middle as on one in the middle", () => {
+    // a block, and a plate that turns right over it. Where on the unit both are makes no difference
+    const block = (z: number) => levels((k) => k.box(8, 4, 8, 0, 2, z, "#fff")), plate = levels((k) => k.box(8, 1, 8, 0, 1, 0, "#fff"));
+    const light = (z: number, tz: number) => { const g = assemble(block(z), plate, 4, tz, true).turret!, [n, c] = [g.getAttribute("normal"), g.getAttribute("color")], l = corners(g, 3).filter((i) => n.getY(i) < -0.9); return l.reduce((v, i) => v + c.getW(i), 0) / l.length; };
+    const middle = light(0, 0), front = light(12, 12), away = light(0, 12);
+    expect(Math.abs(front - middle)).toBeLessThan(0.02);
+    expect(away - middle).toBeGreaterThan(0.1);
+  });
+
+  test("a turret throws its shade where it sits, also when that is in front of the middle", () => {
+    const [body, turret] = [levels((k) => { for (const z of [-12, 12]) k.box(8, 2, 8, 0, 1, z, "#fff"); }, 3), levels((k) => { k.box(6, 2, 6, 0, 1, 0, "#fff"); }, 3)];
+    const light = (tz: number) => { const g = assemble(body, turret, 3, tz, true).body, [p, n, c] = ["position", "normal", "color"].map((k) => g.getAttribute(k)) as [BufferAttribute, BufferAttribute, BufferAttribute]; return [-1, 1].map((s) => { const l = corners(g, 3).filter((i) => n.getY(i) > 0.9 && p.getZ(i) * s > 0); return l.reduce((v, i) => v + c.getW(i), 0) / l.length; }); };
+    const [back, front] = light(12) as [number, number], [b, f] = light(0) as [number, number];
+    expect([front < back - 0.1, Math.abs(f - b) < 0.02]).toEqual([true, true]);
+    const { body: trunk, turret: head, ty, tz } = plans.fenrir, grid = DEFS.fenrir.radius / 7, shade = (at: number) => [...assemble(levels(trunk, Math.max(2.4, grid)), levels(head!, Math.max(2.4, grid)), ty!, at, true).body.getAttribute("color").array].join(), drawn = [...model("fenrir").body.getAttribute("color").array].join();
+    expect([drawn === shade(tz!), drawn === shade(0)]).toEqual([true, false]);
+    expect(seat(new Matrix4(), model("fenrir")).elements.slice(12, 15)).toEqual([0, ty!, tz!]); // where the head is drawn
   });
 });

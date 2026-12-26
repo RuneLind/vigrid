@@ -114,7 +114,7 @@ export class LlmCommander {
     const seen = foes.filter((u) => sim.sees(me, u)), blips = foes.filter((u) => !sim.sees(me, u));
     const bySector = new Map<string, Unit[]>();
     for (const u of seen) { const s = this.sector(u.x, u.z); bySector.set(s, [...(bySector.get(s) ?? []), u]); }
-    const vip = (us: Unit[]) => us.filter((u) => u.def.id === "commander" || u.def.id === "jotun").map((u) => ` [${u.def.id} #${u.id} hp ${hp([u])}%]`).join("");
+    const vip = (us: Unit[]) => us.filter((u) => u.def.id === "commander" || u.def.level === 3).map((u) => ` [${u.def.id} #${u.id} hp ${hp([u])}%]`).join("");
     out.push("ENEMY UNITS IN SIGHT " + ([...bySector].map(([s, us]) => `${s}: ${list(count(us, (u) => u.def.id))}${vip(us)}`).join("; ") || "none"));
     if (blips.length) out.push("RADAR CONTACTS " + [...count(blips, (u) => this.sector(u.x, u.z))].map(([s, n]) => `${n} at ${s}`).join(", "));
     const known = [...p.ghosts.values()];

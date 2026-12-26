@@ -56,12 +56,13 @@ One zoom goes all the way from a single tank to the whole map, where units turn 
 | **Munin** | heavy fighter that beats Hugins and lasts longer over missile towers |
 | **Fafnir** | slow, heavy bomber that breaks buildings but does little to units |
 | **Jotun** | an enormous, slow walker that breaks bases |
+| **Fenrir** | a smaller, cheaper and faster giant on four legs. One beats Berserks of the same price, but Huskarls with Ulls behind them stop it |
 
 Land, units and sounds are all made in code. The game has no image, model or sound files.
 
 ## Tech tree
 
-**U** in a match, or the button "Tech tree" there and on the start screen, shows what makes what in three levels, from the Jarl to the Jotun. Point at something to light up the way to it and read what that costs.
+**U** in a match, or the button "Tech tree" there and on the start screen, shows what makes what in three levels, from the Jarl to the giants. Point at something to light up the way to it and read what that costs.
 
 ![The tech tree: level 1, 2 and 3 side by side, with the way from the Jarl to the Forge lit up](docs/images/tech-tree.png)
 

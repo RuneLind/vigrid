@@ -33,6 +33,12 @@ export const levelIncome = (l: Level) => LEVELS[l].income;
  * A model is told these numbers too, all but `room`.
  */
 export const BIG = { sindre: 40, income: 45, metal: 700, flow: 90, room: 600 };
+/**
+ * A Forge makes a Jotun when what is in store and this many seconds of income, metal from wrecks too, pay for it, else a Fenrir, which is there sooner.
+ * It wins no matches: on 740 large maps, at normal and at hard, it won 692 of 1447 against the script that always made a Jotun, and that one won 705 of 1457 against itself.
+ * But more sides get a giant, 90 of 160 instead of 73, and one sees both kinds. With a Fenrir always, 394 of 820 on 420 of the maps, where this won 403 of 817.
+ */
+const GIANT = 30;
 /** Metal per second without what comes from wrecks, which is gone in a moment. */
 const lasting = (p: Player) => p.incM - p.wreckM;
 
@@ -251,7 +257,7 @@ export class SkirmishAI {
       if (f.def.cls !== "building" || !f.def.build || f.queue.length || f.making) continue;
       const make = (def: DefId, count = 1) => sim.issue(me, { c: "produce", factory: f.id, def, count });
       if (!f.rally) sim.issue(me, { c: "rally", factory: f.id, x: this.home.x + (this.mid - this.home.x) * 0.3, z: this.home.z + (this.mid - this.home.z) * 0.3 });
-      if (f.def.id === "forge") { make("jotun"); continue; }
+      if (f.def.id === "forge") { make(p.metal + p.incM * GIANT < DEFS.jotun.metal ? "fenrir" : "jotun"); continue; }
       if (wasOnce(f.def, "air_factory")) {
         const heavy = f.def.id === "air_factory_2", fighter = heavy ? "heavy_fighter" : "fighter";
         // by metal, because a Munin does the work of several Hugins
@@ -267,7 +273,7 @@ export class SkirmishAI {
       // A Heimdall only when as much is missing as one costs: that won 667 of 1000 matches against early bombers, as good as with Skjolds alone (670), and one already for two aircraft 650. None before it has seen a bomber: fighters do an army no harm
       if (short(airThreat)) { make(this.bombers && f.def.id === "land_factory_2" && lack(airThreat) >= DEFS.heavy_flak.metal ? "heavy_flak" : "flak"); continue; }
       if (f.def.id === "land_factory_2") {
-        // an Ull is no use against anything but Berserks
+        // Ulls against Berserks only. Behind tanks they stop a Fenrir too, but the script does not make them for that
         if (this.berserks > 0) { this.berserks--; make("sniper"); continue; }
         if (n("engineer_2") + ready.filter((u) => onOrder(u, "engineer_2")).length < 1 && lasting(p) > BIG.sindre) { make("engineer_2"); continue; }
         const mix = this.rng.next();
