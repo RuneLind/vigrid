@@ -183,6 +183,14 @@ describe("the keys of a factory go by your own factories, the finished ones firs
     other.owner = 1; press("q"); h.c.queueUnit("tank", 1); expect([queues(), h.heard()]).toEqual([["", ""], []]);
     h.c.dispose();
   });
+  test("with a tank selected too the letters are the factory's, finished or not", async () => {
+    for (const progress of [0.5, 1]) {
+      const { s, e } = setup(), f = s.spawn("land_factory", 0, e.x + 60, e.z, progress), t = s.spawn("tank", 0, e.x + 30, e.z, 1), h = await hands(s, [f, t]);
+      t.orders = [{ t: "move", x: 900, z: 900 }]; press("s"); press("a");
+      expect([progress, f.queue.map((q) => q.def), t.orders.length, h.c.mode]).toEqual([progress, ["flak", "artillery"], 1, null]);
+      h.c.dispose();
+    }
+  });
   test("one still being built goes before an extractor, which has no key then", async () => {
     const { factoryMenu } = await import("../src/input/controls.ts"), { s, e } = setup(), site = s.spawn("land_factory", 0, e.x + 60, e.z, 0.5), m = mex(s, 0, s.map.spots[0]!);
     for (const both of [[site, m], [m, site]]) expect(factoryMenu(both, 0)).toEqual({ maker: site, choices: [...factoryMenu([site], 0)!.choices, { def: "mex_2", key: "" }] });
