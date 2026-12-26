@@ -14,7 +14,7 @@ import { ICON_BLIP, ICON_SPOT, ICON_WRECK, Sprites, iconIndex, iconSize } from "
 import type { Level } from "./kit.ts";
 import type { Part } from "./legs.ts";
 import { WRECKED, unitMaterial } from "./material.ts";
-import { berth, model, seam, shape, solid, type PartName } from "./models.ts";
+import { berth, model, seam, seat, shape, solid, type PartName } from "./models.ts";
 import { KINDS, growth } from "./plants.ts";
 import { Routes, type Plan } from "./routes.ts";
 import { building, explored, inSight, lookers, partInSight } from "./sight.ts";
@@ -386,7 +386,7 @@ export class Scene3D {
     const t = this.part(d.id, "turret");
     if (t) {
       const spin = d.id === "radar" ? this.time * 0.9 : lerpA(u.pturret, u.turret, alpha) - (d.cls === "building" ? 0 : h);
-      this.m2.makeRotationY(spin).setPosition(0, md0.ty ?? 0, 0).premultiply(o.matrix);
+      seat(this.m2, md0, spin).premultiply(o.matrix);
       t.put(this.m2, col, p, flash, this.guns.kick(u), solid(d.id, "turret", p), y);
       this.guns.aim(u, o.matrix, d.cls === "building" ? 0 : h);
       const tool = md0.turret!.userData.tool as [number, number, number] | null;
@@ -399,7 +399,7 @@ export class Scene3D {
       else { o.position.set(x, y + floor, z + 6); o.rotation.set(0, 0, 0); o.updateMatrix(); this.part(md.id, "body")!.put(o.matrix, col, pr, 0, 0, solid(md.id, "body", pr)); }
       if (model(md.id).legs) this.drawLegs(null, md, o.matrix, alpha, y + floor, col, pr, 0);
       const mt = this.part(md.id, "turret");
-      if (mt) { this.m2.makeTranslation(0, model(md.id).ty ?? 0, 0).premultiply(o.matrix); mt.put(this.m2, col, pr, 0, 0, solid(md.id, "turret", pr)); }
+      if (mt) { seat(this.m2, model(md.id)).premultiply(o.matrix); mt.put(this.m2, col, pr, 0, 0, solid(md.id, "turret", pr)); }
       if (building(this.sim, u) && this.cam.dist < 700) for (const s of [-1, 1]) {
         const a = this.time * 3 + s;
         const [tx, ty, tz] = md.from ? seam(md.id, pr, s * (18 + Math.sin(a * 0.7) * 14), Math.sin(a * 0.4) * 34) : [Math.sin(a * 1.7) * md.radius * 0.6, 6 + pr * md.height, 6 + Math.cos(a * 1.3) * md.radius * 0.6];
@@ -412,7 +412,7 @@ export class Scene3D {
 
   /** @param u the unit, or nothing for one that is still being made. ground: where its feet are, or how high the floor is that it is made on */
   private drawLegs(u: Unit | null, d: UnitDef, body: THREE.Matrix4, alpha: number, ground: number, col: THREE.Color, p: number, flash: number, state = 0): void {
-    const l = model(d.id).legs!, big = l.hips.length === 4 ? 7.5 : 3.2;
+    const l = model(d.id).legs!, big = l.shade;
     this.traces.gait.pose(u, l, body, alpha, ground, (part: Part, at) => {
       this.part(d.id, part)!.put(at, col, p, flash, state, solid(d.id, part, p), ground);
       if (part === "foot") this.shade.put(this.m3.makeScale(big, 1, big).setPosition(at.elements[12]!, (u ? this.sim.height(at.elements[12]!, at.elements[14]!) : ground) + 0.3, at.elements[14]!));
@@ -443,7 +443,7 @@ export class Scene3D {
     }
     const t = this.part(d.id, "turret");
     if (!t) return;
-    this.m2.makeRotationFromEuler(this.e.set(0.09 + luck(3) * 0.1, luck(4) * 6.28, (luck(5) - 0.5) * 0.24, "YXZ")).setPosition(0, (m.ty ?? 0) * (d.cls === "building" ? 0.5 : 0.94), 0).premultiply(o.matrix);
+    this.m2.makeRotationFromEuler(this.e.set(0.09 + luck(3) * 0.1, luck(4) * 6.28, (luck(5) - 0.5) * 0.24, "YXZ")).setPosition(0, (m.ty ?? 0) * (d.cls === "building" ? 0.5 : 0.94), m.tz ?? 0).premultiply(o.matrix);
     if (luck(6) < 0.55 || d.cls === "building" || m.legs) { t.put(this.m2, GREY, 1, 0, state, 1, y); return; }
     // thrown up, turning over, and down beside the hull
     const k = Math.min(1, this.traces.age(w) / TOSS), way = luck(7) * 6.28, far = r * (1.5 + luck(8)), x = w.x + Math.sin(way) * far, z = w.z + Math.cos(way) * far, end = this.sim.height(x, z) + r * 0.22, from = this.m2.elements;
@@ -512,8 +512,8 @@ export class Scene3D {
     if (near) {
       this.o.position.set(at.x, y + 0.5, at.z); this.o.rotation.set(0, 0, 0); this.o.scale.setScalar(1); this.o.updateMatrix();
       this.part(id, "body", true)!.put(this.o.matrix, team, 0.0001, 0, 0);
-      const t = this.part(id, "turret", true), ty = model(id).ty ?? 0;
-      if (t) { this.m2.makeTranslation(0, ty, 0).premultiply(this.o.matrix); t.put(this.m2, team, 0.0001, 0, 0, 0); }
+      const t = this.part(id, "turret", true);
+      if (t) { seat(this.m2, model(id)).premultiply(this.o.matrix); t.put(this.m2, team, 0.0001, 0, 0, 0); }
     }
     for (const [a, b, c, e] of [[-s, -s, s, -s], [s, -s, s, s], [s, s, -s, s], [-s, s, -s, -s]] as const) this.lines.put(at.x + a, y + 2, at.z + b, at.x + c, y + 2, at.z + e, outline);
   }

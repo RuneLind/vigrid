@@ -64,6 +64,15 @@ describe("report", () => {
     expect(c.report()).toContain("ENEMY UNITS IN SIGHT none");
   });
 
+  test("names the giants it sees and the enemy commander one by one, and of the rest only how many there are", () => {
+    const s = duel(), c = new LlmCommander(s, 0), b = s.commander(0)!, foe = s.commander(1)!, side = b.x < 1000 ? 1 : -1;
+    foe.x = b.x + side * 60; foe.z = b.z;
+    const [jotun, fenrir] = (["jotun", "fenrir", "tank", "heavy_tank", "forge"] as const).map((id, i) => s.spawn(id, 1, b.x + side * 80, b.z + 20 * i, 1)) as [Unit, Unit];
+    s["updateFog"]();
+    const line = c.report().split("\n").find((l) => l.startsWith("ENEMY UNITS IN SIGHT"))!;
+    expect(line.match(/\[[^\]]+\]/g)!.sort()).toEqual([`[commander #${foe.id} hp 100%]`, `[fenrir #${fenrir.id} hp 100%]`, `[jotun #${jotun.id} hp 100%]`]);
+  });
+
   test("lists its own extractors by spot, with their level and how far an upgrade has come", () => {
     const s = duel(), c = new LlmCommander(s, 0), line = () => c.report().split("\n").find((l) => l.startsWith("EXTRACTORS")), put = (i: number, def: "mex" | "mex_2", owner = 0, done = 1) => { const p = s.map.spots[i]!, u = s.spawn(def, owner, p.x, p.z, done); s["spotTaken"].set(p.id, u.id); return u; };
     expect(line()).toBeUndefined();
@@ -109,8 +118,8 @@ describe("report", () => {
     const a = buildBrief(duel(), 0, "");
     expect(a).toContain("land_factory_2 makes: engineer, scout, raider, tank, artillery, flak, heavy_tank, sniper, engineer_2, heavy_flak.");
     expect(a).toContain("land_factory makes: engineer, scout, raider, tank, artillery, flak.");
-    expect(a).toContain("one for every 3 or 4 of their aircraft, and at least one. flak for the same metal does much worse. If they have ground units too, make the rest of the army heavy_tank"); expect(a).toContain("Only a land_factory_2 makes it: until you have one, make flak.");
-    expect(a).toContain("forge makes: jotun.");
+    expect(a).toContain("one for every 3 or 4 of their aircraft, and at least one. flak for the same metal does much worse. If they have ground units and 3 aircraft or more, make the rest of the army heavy_tank"); expect(a).toContain("Only a land_factory_2 makes it: until you have one, make flak.");
+    expect(a).toContain("forge makes: jotun, fenrir."); expect(a).toContain("For the same metal, one or two fenrir beat heavy_tank, but lose to laser_tower, and to sniper behind tanks or heavy_tank. One or two jotun beat all of those.");
     expect(a).toContain("Builders (commander, engineer, engineer_2) can build: mex, solar, land_factory, air_factory, laser_tower, aa_tower, radar, silo, fabricator. Only an engineer_2 can start: bastion, fusion, forge. Any builder can assist one that has begun. An engineer_2 builds 3 times as fast as an engineer.\n");
     expect(a).toContain("One engineer_2 is enough for bastions, a fusion and a forge. Unless you want bastions sooner, it is of little use before about 40 M/s. A fusion costs 2200 M and 9000 E, and gives as much as 22 solars.");
     expect(a).toContain("air_factory makes: fighter, bomber."); expect(a).toContain("air_factory_2 makes: fighter, bomber, heavy_fighter, heavy_bomber.");
@@ -129,7 +138,7 @@ describe("report", () => {
 /** What was measured: a plant and then a Forge begun by this rule cost no matches. That an early plant alone costs any was not. */
 test("the brief says when a fusion plant and a Forge cost no matches, with the numbers the script plays by, and no more than that", () => {
   const a = buildBrief(duel(), 0, "");
-  expect(a).toContain("A fusion and then a forge cost no matches when each was begun above 45 M/s with 700 M in store, or above 90 M/s whatever was in store. Begun with little in store, or with the forge first, they did. One jotun takes 52000 E.");
+  expect(a).toContain("A fusion and then a forge cost no matches when each was begun above 45 M/s with 700 M in store, or above 90 M/s whatever was in store. Begun with little in store, or with the forge first, they did. One jotun takes 52000 E, one fenrir 35000 E.");
   expect(a).not.toContain("begun earlier");
 });
 

@@ -131,8 +131,8 @@ describe("what driving and fighting leave behind", () => {
   test("tracks behind belts and wheels, one foot after the other behind legs, and nothing behind what is out of sight", () => {
     const s = new Sim(7, [{ name: "a" }, { name: "b" }]), c = s.commander(0)!, t = new Traces(s, new Particles()), made: { k: string; x: number; z: number; side: number }[] = [];
     t.marks.track = (a, b) => { made.push({ k: "track", x: b.x, z: b.z, side: Math.hypot(b.x - a.x, b.z - a.z) }); };
-    t.marks.foot = (x, z) => { made.push({ k: "foot", x, z, side: 0 }); };
-    const walk = (id: "tank" | "commander" | "jotun", owner: 0 | 1, viewer: number) => {
+    t.marks.foot = (x, z, _, w) => { made.push({ k: "foot", x, z, side: w }); };
+    const walk = (id: "tank" | "commander" | "jotun" | "fenrir", owner: 0 | 1, viewer: number) => {
       const u = id === "commander" ? s.commander(owner)! : s.spawn(id, owner, owner ? 1500 : c.x + 80, owner ? 1500 : c.z + 80, 1);
       u.heading = 0; made.length = 0;
       for (let i = 0; i < 30; i++) { u.z += 2; s.tick++; t.frame(0, 0.1, viewer); }
@@ -144,8 +144,15 @@ describe("what driving and fighting leave behind", () => {
     expect(tank.mine.reduce((n, m) => n + m.side, 0)).toBeGreaterThan(54); // without holes, along the 58 it drove
     const { sides, mine } = walk("commander", 0, 0);
     expect([mine.length > 4, mine.every((m) => m.k === "foot"), sides.every((v, i) => !i || v === -sides[i - 1]!)]).toEqual([true, true, true]);
-    const jotun = walk("jotun", 0, 0), pairs = Array.from({ length: jotun.mine.length >> 1 }, (_, i) => [i * 2, i * 2 + 1].map((k) => ({ side: jotun.sides[k]!, z: jotun.mine[k]!.z })).sort((a, b) => b.z - a.z)); // on four legs: one in front and the one across from it behind
-    expect([pairs.length > 1, jotun.mine.length % 2, pairs.every(([a, b]) => a!.side === -b!.side && a!.z - b!.z > 12), pairs.every(([a], i) => !i || a!.side === -pairs[i - 1]![0]!.side)]).toEqual([true, 0, true, true]);
+    const wide = [mine[0]!.side];
+    // on four legs: one in front and the one across from it behind
+    for (const [id, far] of [["jotun", 12], ["fenrir", 8]] as const) {
+      const w = walk(id, 0, 0), pairs = Array.from({ length: w.mine.length >> 1 }, (_, i) => [i * 2, i * 2 + 1].map((k) => ({ side: w.sides[k]!, z: w.mine[k]!.z })).sort((a, b) => b.z - a.z));
+      expect([id, pairs.length > 1, w.mine.length % 2, pairs.every(([a, b]) => a!.side === -b!.side && a!.z - b!.z > far), pairs.every(([a], i) => !i || a!.side === -pairs[i - 1]![0]!.side)]).toEqual([id, true, 0, true, true]);
+      for (const v of s.units) if (v.def.id === id) v.dead = true;
+      wide.push(w.mine[0]!.side);
+    }
+    expect(wide).toEqual([2, 5.6, 2.8]); // each as wide as its foot
     expect(walk("tank", 1, 0).mine).toEqual([]);
     expect(walk("tank", 1, -1).mine.length).toBeGreaterThan(5);
   });
@@ -160,7 +167,7 @@ describe("what driving and fighting leave behind", () => {
   });
 
   test("a heavy foot throws up dust as it comes down, but not in water", () => {
-    const dust = (id: "scout" | "commander" | "jotun", wet = false) => {
+    const dust = (id: "scout" | "commander" | "jotun" | "fenrir", wet = false) => {
       const s = new Sim(7, [{ name: "a" }, { name: "b" }]), c = s.commander(0)!, fx = new Particles(), t = new Traces(s, fx), u = id === "commander" ? c : s.spawn(id, 0, c.x + 80, c.z + 80, 1);
       let n = 0, feet = 0;
       fx.extra = () => { n++; }; const foot = t.marks.foot.bind(t.marks); t.marks.foot = (...a) => { feet++; foot(...a); };
@@ -169,7 +176,7 @@ describe("what driving and fighting leave behind", () => {
       for (let i = 0; i < 30; i++) { u.z += 2; s.tick++; t.frame(0, 0.1, 0); }
       return feet ? n / feet : n;
     };
-    expect([dust("scout"), dust("commander") > 0, dust("jotun") > 2 * dust("commander"), dust("jotun", true)]).toEqual([0, true, true, 0]);
+    expect([dust("scout"), dust("commander") > 0, dust("jotun") > 2 * dust("commander"), dust("fenrir") > 2 * dust("commander"), dust("jotun", true)]).toEqual([0, true, true, true, 0]);
   });
 
   test("burnt ground only where something big enough went off near it", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { fight, read, uneven, verdict } from "../scripts/fights.ts";
+import { fight, read, uneven, verdict, sizesOf } from "../scripts/fights.ts";
 import type { DefId } from "../src/sim/defs.ts";
 import { Sim, type Unit } from "../src/sim/sim.ts";
 
@@ -53,7 +53,12 @@ describe("what the script is asked for", () => {
     expect(read(["--maps", "7-7", "tank:tank+sniper", "2800"])).toEqual({ names: ["tank:tank+sniper"], sizes: [2800], from: 7, to: 7, full: false });
     expect(read(["tank:heavy_tank+artillery"]).full).toBe(true); // at 3500 metal the second is 13% too dear
     const all = read([]);
-    expect([all.names.length, all.sizes.length, all.from, all.to, all.full]).toEqual([11, 5, 1, 40, true]);
+    expect([all.names.length, all.sizes.length, all.from, all.to, all.full]).toEqual([13, 5, 1, 40, true]);
+  });
+
+  test("a pair with sizes of its own is fought at those, unless a size is named", () => {
+    const all = read([]), own = read(["fenrir:heavy_tank"]), one = read(["fenrir:heavy_tank", "10500"]);
+    expect([sizesOf("fenrir:heavy_tank", all), sizesOf("tank+sniper:tank", all), sizesOf("fenrir:heavy_tank", own), sizesOf("fenrir:heavy_tank", one)]).toEqual([[3500, 7000], [2800, 3500, 4200, 5600, 7000], [3500, 7000], [10500]]);
   });
 
   test("a kind has as many parts of the metal as it says, and one if it says nothing", () => {

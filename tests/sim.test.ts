@@ -1760,10 +1760,15 @@ describe("the script's upgrades", () => {
       u.dead = true; const next = t.put("engineer_2"); t.look(); expect(t.to(next)).toBe(0);
     });
 
-    test("in a match it gets to a fusion plant, a Forge and a Jotun, also when it makes Heimdalls on the way", () => {
+    test("its Forge makes a Jotun when the store and half a minute of income pay for one, and a Fenrir when not", () => {
+      const makes = (metal: number, incM: number) => { const t = left([["forge", 450, 1]], 1, metal, incM); t.go(); return t.vs[0]!.queue.map((q) => q.def); };
+      expect([makes(2200, 100), makes(2199, 100), makes(700, 150), makes(700, 149), makes(5200, 0), makes(0, 50)]).toEqual([["jotun"], ["fenrir"], ["jotun"], ["fenrir"], ["jotun"], ["fenrir"]]);
+    });
+
+    test("in a match it gets to a fusion plant, a Forge and a giant, also when it makes Heimdalls on the way", () => {
       const s = duel(190), ai = [0, 1].map((p) => new SkirmishAI(s, p, "normal")), got = new Set<string>();
-      while (!s.over && s.tick < 12000 && !got.has("jotun")) { ai.forEach((a) => a.tick()); s.step(); s.fx.length = 0; for (const u of s.units) if (u.progress >= 1) got.add(u.def.id); }
-      expect(["heavy_flak", "engineer_2", "fusion", "forge", "jotun"].filter((id) => !got.has(id))).toEqual([]);
+      while (!s.over && s.tick < 12000 && !got.has("jotun") && !got.has("fenrir")) { ai.forEach((a) => a.tick()); s.step(); s.fx.length = 0; for (const u of s.units) if (u.progress >= 1) got.add(u.def.id); }
+      expect(["heavy_flak", "engineer_2", "fusion", "forge", "fenrir"].filter((id) => !got.has(id))).toEqual([]);
     }, 60000);
   });
 

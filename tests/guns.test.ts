@@ -23,7 +23,7 @@ describe("where shots start", () => {
     const units = list.map(({ id, turret }, i) => ({ id: i + 1, def: DEFS[id], x: 500, y: 20, z: 700, heading: 1, turret }) as Unit), guns = new Guns({ get: (id: number) => units[id - 1], projectiles: [] } as unknown as Sim);
     const flash = (u: Unit) => guns.shot({ k: "muzzle", by: u.id, kind: "laser", x: 7, y: 8, z: 9, big: 1 });
     guns.begin();
-    return { units, guns, flash, shot: (u: Unit) => { const [x, y, z] = flash(u), dx = x - u.x, dz = z - u.z, sin = Math.sin(u.turret), cos = Math.cos(u.turret); return along(u.def.id, dx * cos - dz * sin, y - u.y - model(u.def.id).ty!, dx * sin + dz * cos); } };
+    return { units, guns, flash, shot: (u: Unit) => { const [x, y, z] = flash(u), dx = x - u.x, dz = z - u.z, fore = model(u.def.id).tz ?? 0, a = dx - Math.sin(u.heading) * fore, b = dz - Math.cos(u.heading) * fore, sin = Math.sin(u.turret), cos = Math.cos(u.turret); return along(u.def.id, a * cos - b * sin, y - u.y - model(u.def.id).ty!, a * sin + b * cos); } };
   };
 
   test("at the end of a barrel, whichever way the turret points", () => {
@@ -47,7 +47,7 @@ describe("where shots start", () => {
 
   test("at the end of the barrel as it is drawn, tilted on a slope", () => {
     for (const id of armed) {
-      const a = alone({ id, turret: 0.4 }), u = a.units[0]!, body = new Matrix4().makeRotationFromEuler(new Euler(0.3, -0.9, 0.25, "YXZ")).setPosition(480, 33, 710), at = body.clone().multiply(new Matrix4().makeTranslation(0, model(id).ty!, 0)).multiply(new Matrix4().makeRotationY(1.3)), ends = corners(id).map((p) => p.at.applyMatrix4(at));
+      const a = alone({ id, turret: 0.4 }), u = a.units[0]!, body = new Matrix4().makeRotationFromEuler(new Euler(0.3, -0.9, 0.25, "YXZ")).setPosition(480, 33, 710), at = body.clone().multiply(new Matrix4().makeTranslation(0, model(id).ty!, model(id).tz ?? 0)).multiply(new Matrix4().makeRotationY(1.3)), ends = corners(id).map((p) => p.at.applyMatrix4(at));
       const off = () => { const f = new Vector3(...a.flash(u)); return Math.min(...ends.map((e) => e.distanceTo(f))); };
       a.guns.aim(u, new Matrix4(), 0); a.guns.begin(); a.guns.aim(u, body, 0.4 - 1.3); // the newest place counts
       expect([id, off() < 3.2, off() < 3.2]).toEqual([id, true, true]);
@@ -75,8 +75,8 @@ describe("where shots start", () => {
     for (const id of armed) {
       const g = model(id).turret!, [info, move] = [g.getAttribute("info"), g.getAttribute("move")], tips = g.userData.tips as unknown[], moves = new Set<string>();
       for (let i = 0; i < info.count; i++) if (info.getW(i) === KICK) moves.add([move.getX(i) >= 0.4, Math.sign(move.getY(i)), Math.round(move.getZ(i) * 100) / 100].join());
-      if (id === "flak" || id === "heavy_flak" || id === "aa_tower") expect([id, moves.size]).toEqual([id, 0]); // rockets leave their box as it is
-      else expect([id, [...moves].sort()]).toEqual([id, (tips.length === 1 ? [[true, 0, UP[id] ?? 0]] : [[true, 1, 0], [true, -1, 0]]).map((m) => m.join()).sort()]);
+      if (id === "flak" || id === "heavy_flak" || id === "aa_tower") expect([id, moves.size]).toEqual([id, 0]); // rockets leave their box as it is. The lower jaw of Fenrir drops
+      else expect([id, [...moves].sort()]).toEqual([id, [...(id === "fenrir" ? [[true, 0, 1.57]] : []), ...(tips.length === 1 ? [[true, 0, UP[id] ?? 0]] : [[true, 1, 0], [true, -1, 0]])].map((m) => m.join()).sort()]);
     }
   });
 
