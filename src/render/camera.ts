@@ -5,6 +5,8 @@ export const MIN_DIST = 75;
 /** Between these distances the view turns from 3D battlefield into strategic map. */
 export const ICON_FROM = 620;
 export const ICON_FULL = 1000;
+/** From here on no models are drawn, only symbols. A click goes by what is drawn. */
+export const DRAWN = 1050;
 
 const TAN = Math.tan((FOV * Math.PI) / 360);
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));

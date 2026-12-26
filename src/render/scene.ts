@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { CELL, DEFS, TICK, wasOnce, type DefId, type UnitDef } from "../sim/defs.ts";
 import { angleDiff, type Order, type Sim, type Unit, type Wreck } from "../sim/sim.ts";
 import { Bands } from "./bands.ts";
-import { StrategicCamera, FOV } from "./camera.ts";
+import { DRAWN, FOV, StrategicCamera } from "./camera.ts";
 import { Cover } from "./cover.ts";
 import { Detail } from "./detail.ts";
 import { Beams, Particles, Shade } from "./fx.ts";
@@ -261,7 +261,7 @@ export class Scene3D {
     cam.update(dt);
     const now = (sim.tick + alpha) * TICK;
     this.passed = Math.max(0, Math.min(0.5, now - this.now)); this.now = now;
-    const strat = cam.strategic, near = cam.dist < 1050;
+    const strat = cam.strategic, near = cam.dist < DRAWN;
     shared.uStrat.value = strat;
 
     if (ov.viewer !== this.fogViewer && ov.viewer >= 0 && this.fogViewer !== null) { this.terrain.forget(); this.traces.forget(); this.fx.forget(); this.beams.forget(); this.shake = 0; }

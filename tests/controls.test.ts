@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Scene3D } from "../src/render/scene.ts";
-import { StrategicCamera } from "../src/render/camera.ts";
+import { DRAWN, StrategicCamera } from "../src/render/camera.ts";
 import { ALL, BOTH } from "../src/render/sight.ts";
 import { CELL, DEFS, SIZES, wasOnce, type DefId, type SizeName } from "../src/sim/defs.ts";
 import { MAX_ORDERS, Sim, type Unit } from "../src/sim/sim.ts";
@@ -17,7 +17,7 @@ let last: { dispose(): void } | null = null;
 /** The player's hands on a map seen from straight above, where one pixel is one unit of ground. */
 async function hands(s: Sim, sel: Unit[], side = 0, seen?: StrategicCamera) {
   const { Controls } = await import("../src/input/controls.ts"), canvas = target(), heard: string[] = [], went: string[] = [];
-  const cam = seen ?? { unitsPerPixel: 1, strategic: 0, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false, scale: 1 }), bounds: () => ({ x0: 0, z0: 0, x1: s.map.size.world, z1: s.map.size.world }), pan: (x: number, y: number) => went.push(`pan ${x} ${y}`), zoom: (f: number, x: number, y: number) => went.push(`zoom ${f} at ${x} ${y}`) };
+  const cam = seen ?? { unitsPerPixel: 1, dist: 200, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false, scale: 1 }), bounds: () => ({ x0: 0, z0: 0, x1: s.map.size.world, z1: s.map.size.world }), pan: (x: number, y: number) => went.push(`pan ${x} ${y}`), zoom: (f: number, x: number, y: number) => went.push(`zoom ${f} at ${x} ${y}`) };
   const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, side, {} as never, { speed() {}, pause() {}, help: () => heard.push("help"), tree: () => heard.push("tree"), full: () => heard.push("full"), changed() {}, sound: (id) => heard.push(id) });
   last?.dispose(); last = c; // or those of the test before would hear the same keys
   c.select(sel.map((u) => u.id));
@@ -72,20 +72,26 @@ test("a click on the head or the tail of a Fenrir finds it, also with its head t
   expect([found(0), found(28), found(-28)]).toEqual([true, false, false]);
 });
 
-test("from every side and height a click on the snout, an ear, the neck, the back or the tail of a Fenrir finds it, but not one beside its symbol", async () => {
+test("as long as the model of a Fenrir is drawn a click on any part of it finds it, and none beside it; farther off only its middle counts", async () => {
   const { s, e } = setup("tank"), f = s.spawn("fenrir", 1, 1000, 1000, 1), cam = new StrategicCamera(() => 0, s.map.size); f.y = 0; cam.w = 1280; cam.h = 800;
   const h = await hands(s, [e], 0, cam), finds = (p: { x: number; y: number }) => h.c.unitAt(p.x, p.y)?.id === f.id;
   s.sees = s.detects = () => true;
-  // how far to the side, how high and how far in front, with the head straight ahead
-  const parts = { snout: [0, 30, 29], ear: [3, 39.2, 14.5], neck: [3, 27, 7], back: [0, 28, -9], tail: [0, 20.6, -32] } as const, missed: string[] = [];
-  for (const dist of [75, 100, 200, 500]) for (let i = 0; i < 8; i++) {
-    cam.jump(1000, 1000, dist); f.heading = f.turret = (i * Math.PI) / 4;
-    for (const [name, [x, y, z]] of Object.entries(parts)) if (!finds(cam.project(1000 + Math.sin(f.heading) * z + Math.cos(f.heading) * x, y, 1000 + Math.cos(f.heading) * z - Math.sin(f.heading) * x))) missed.push(`${name} at ${dist}, side ${i}`);
+  type Place = readonly [side: number, up: number, fore: number];
+  /** where a place on the body is on the screen, or one on the head, which turns 9.5 in front of the middle */
+  const at = ([x, y, z]: Place, head = false) => { const turn = head ? f.turret : f.heading, on = head ? 9.5 : 0; return cam.project(1000 + Math.sin(f.heading) * on + Math.sin(turn) * (z - on) + Math.cos(turn) * x, y, 1000 + Math.cos(f.heading) * on + Math.cos(turn) * (z - on) - Math.sin(turn) * x); };
+  const head = { snout: [0, 30, 29], ear: [3, 38, 14.5], neck: [3, 27, 7] } as const, body = { back: [0, 28, -9], tail: [0, 20.6, -32] } as const, missed: string[] = [];
+  for (const dist of [75, 100, 200, 500, 620, 800, 999, 1000, 1020, DRAWN - 1]) for (let i = 0; i < 8; i++) for (const look of [0, Math.PI / 2, Math.PI]) {
+    cam.jump(1000, 1000, dist); f.heading = (i * Math.PI) / 4; f.turret = f.heading + look;
+    for (const [name, p] of Object.entries(head)) if (!finds(at(p, true))) missed.push(`${name} at ${dist}, side ${i}, head turned ${look}`);
+    for (const [name, p] of Object.entries(body)) if (!finds(at(p))) missed.push(`${name} at ${dist}, side ${i}, head turned ${look}`);
   }
   expect(missed).toEqual([]);
-  cam.h = 1300; cam.jump(1000, 1000, 1100); f.heading = f.turret = Math.PI / 2;
-  const m = cam.project(1000, 12, 1000);
-  expect([0, 20, 35, 45].map((x) => finds({ x: m.x + x, y: m.y }))).toEqual([true, true, false, false]);
+  // seen from its side: in front of the snout, over the ears, over the back, behind the tail
+  const beside: Place[] = [[0, 30, 35], [0, 49, 18], [0, 36, -14], [0, 20.6, -37]], found: string[] = [];
+  for (const dist of [75, 100, 200]) for (const side of [1, -1]) { cam.jump(1000, 1000, dist); f.heading = f.turret = (side * Math.PI) / 2; for (const p of beside) if (finds(at(p))) found.push(`${p} at ${dist}, side ${side}`); }
+  expect(found).toEqual([]);
+  cam.h = 1300;
+  for (const dist of [DRAWN, 1100, 1400]) { cam.jump(1000, 1000, dist); const m = cam.project(1000, 12, 1000); expect([0, 15, 35, 45].map((x) => finds({ x: m.x + x, y: m.y }))).toEqual([true, true, false, false]); }
   // its middle is just in front of the camera and its head behind it: no click on the screen is near
   cam.jump(1000, 1000, 75); f.heading = f.turret = 0;
   const p = cam.position(), t = cam.tilt; f.z = p.z + (Math.sin(t) * (p.y - 12) - 5) / Math.cos(t);
