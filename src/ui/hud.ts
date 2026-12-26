@@ -3,6 +3,7 @@ import { heightAt, type GameMap } from "../sim/map.ts";
 import { shortOf } from "../sim/short.ts";
 import type { Sim, Unit } from "../sim/sim.ts";
 import { builderMenu, factories, factoryMenu, foreman, makers, type Choice, type Controls, type Mode } from "../input/controls.ts";
+import { HOLD, isFinger } from "../input/touch.ts";
 import type { LlmDriver } from "../llm/driver.ts";
 import { LETTERS, sectorSide } from "../llm/places.ts";
 import { iconUrl } from "../render/icons.ts";
@@ -38,7 +39,8 @@ export function drawMap(c: CanvasRenderingContext2D, map: GameMap, size: number)
   c.putImageData(img, 0, 0);
 }
 
-const CMDS: { mode: Mode | "stop"; key: string; label: string; ok: (us: Unit[]) => boolean }[] = [
+const CMDS: { mode: Mode | "stop"; key: string; label: string; ok: (us: Unit[]) => boolean; touch?: boolean }[] = [
+  { mode: "move", key: "M", label: "Move", ok: () => true, touch: true }, // a tap on a unit selects it, so this is the way to go right there
   { mode: "attackMove", key: "A", label: "Attack", ok: (us) => us.some((u) => u.def.weapon) },
   { mode: "patrol", key: "P", label: "Patrol", ok: () => true },
   { mode: "guard", key: "G", label: "Guard", ok: () => true },
@@ -51,6 +53,9 @@ const HINTS: Record<Mode, string> = {
   attackMove: "Click where to attack", patrol: "Click patrol points, Shift for several", guard: "Click a friendly unit to guard", repair: "Click a friendly unit, site or factory",
   reclaim: "Click a wreck to turn it into metal", overcharge: "Click an enemy near the commander (500 energy)", move: "Click where to go",
 };
+
+/** The same for a finger, which clicks and has Shift in its own way. */
+const byFinger = (hint: string) => hint.replace("Click", "Tap").replace("Drag", "Hold and drag").replace("Shift", "Queue").replace("Press V", "Tap your own side, above the minimap,");
 
 const ORDER_NAME: Record<Stop["t"], string> = { move: "Move", attackMove: "Attack towards", patrol: "Patrol", attack: "Attack", overcharge: "Overcharge", guard: "Guard", repair: "Repair", reclaim: "Reclaim", build: "Build" };
 
@@ -96,6 +101,8 @@ export class Hud {
   private chart: HTMLInputElement;
   private opts: HTMLElement;
   private graphs: Graphs;
+  /** the buttons for a finger, which has no keys */
+  private bar: { box: HTMLElement; queue: HTMLElement; off: HTMLElement };
   /** what is on show. NaN: nothing yet */
   private viewer = NaN;
   /** the side whose news is on show, or -1 */
@@ -116,6 +123,8 @@ export class Hud {
     this.opts = el("div", { className: "opts" }, el("label", { title: "Dark where neither side sees (O)" }, this.fog, "Fog of war"), el("label", { title: "How each side does (T)" }, this.chart, "Graphs"));
     $("view").replaceChildren(el("span", { textContent: "See the match as" }), ...this.looks.map((l) => l.b), this.opts);
     this.graphs = new Graphs(history, names);
+    this.bar = { box: $("touch"), queue: el("button", { textContent: "Queue", onclick: () => ctl.setQueue(!ctl.queue) }), off: el("button") };
+    this.bar.box.replaceChildren(el("button", { textContent: "Idle builder", onclick: () => ctl.nextIdle() }), el("button", { textContent: "Army", onclick: () => ctl.army() }), this.bar.queue, this.bar.off);
     $("llms").replaceChildren();
     $("toasts").replaceChildren();
     for (const d of drivers) this.addCard(d, names[d.side]!);
@@ -166,6 +175,7 @@ export class Hud {
     if (ctl.open && ctl.graphs) this.graphs.draw();
     this.drawMini();
     this.panel();
+    this.touch();
     this.news();
     this.llm();
   }
@@ -176,6 +186,14 @@ export class Hud {
     if (this.ctl.eyes !== this.told) { this.told = this.ctl.eyes; this.newsAt = this.sim.tick; this.lastToast.clear(); $("toasts").replaceChildren(); }
     for (const { v, b } of this.looks) b.classList.toggle("on", v === Math.max(-1, this.viewer));
     this.slowT = 0;
+  }
+
+  private touch(): void {
+    const { ctl, bar } = this, begun = !!(ctl.mode || ctl.overlay.place || ctl.buildKeys), says = begun ? "Cancel" : "Deselect";
+    bar.box.hidden = ctl.me < 0 || !!this.sim.over;
+    bar.queue.classList.toggle("on", !!ctl.queue);
+    // a new button when it says something else, so that a slow tap never does the other thing
+    if (bar.off.textContent !== says) { const b = el("button", { textContent: says, onclick: () => ctl.escape() }); bar.off.replaceWith(b); bar.off = b; }
   }
 
   private resources(): void {
@@ -217,6 +235,8 @@ export class Hud {
     const c = this.o2, b = this.ctl.box, k = this.scene.cam.strategic;
     c.clearRect(0, 0, innerWidth, innerHeight);
     if (b) { c.fillStyle = "rgba(125,255,176,.08)"; c.strokeStyle = "rgba(160,255,200,.9)"; c.lineWidth = 1; c.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); c.strokeRect(b.x0 + 0.5, b.y0 + 0.5, b.x1 - b.x0, b.y1 - b.y0); }
+    const f = this.ctl.held;
+    if (f) { c.strokeStyle = "rgba(160,255,200,.9)"; c.lineWidth = 2; c.beginPath(); c.arc(f.x, f.y, 44, 0, 7); c.stroke(); } // wide enough to be seen around a finger
     if (this.ctl.overlay.showOrders || this.ctl.overlay.plans) this.stops();
     if (k < 0.3) return;
     c.font = '600 15px "Barlow Condensed", sans-serif'; c.textAlign = "center"; c.textBaseline = "middle";
@@ -258,8 +278,9 @@ export class Hud {
 
   private panel(): void {
     const { ctl, sim } = this, sel = ctl.selection, hint = $("hint"), p = ctl.overlay.place, away = ctl.side >= 0 && ctl.me < 0 && !sim.over;
-    hint.hidden = !(ctl.mode || p || ctl.buildKeys || away);
-    if (!hint.hidden) hint.textContent = away ? `You see what ${this.names[this.viewer]} sees. Press V to go back and give orders` : ctl.mode ? HINTS[ctl.mode] : p ? `Place ${DEFS[p.def].name}. ${p.def === "mex" ? "It snaps to metal spots." : "Drag for a row."} Shift places more` : "Press the letter of a structure";
+    hint.hidden = !(ctl.mode || p || ctl.buildKeys || away || ctl.queue);
+    const tip = away ? `You see what ${this.names[this.viewer]} sees. Press V to go back and give orders` : ctl.mode ? HINTS[ctl.mode] : p ? `Place ${DEFS[p.def].name}. ${p.def === "mex" ? "It snaps to metal spots." : "Drag for a row."} Shift places more` : ctl.buildKeys ? "Press the letter of a structure" : "Orders are queued, and a unit you tap is added";
+    if (!hint.hidden) hint.textContent = ctl.finger ? byFinger(tip) : tip;
     $("panel").hidden = !sel.length;
     if (!sel.length) { this.sig = ""; return; }
     const one = sel.length === 1 ? sel[0]! : null, mine = sel[0]!.owner === ctl.me && !sim.over, u = one;
@@ -289,17 +310,23 @@ export class Hud {
     }
 
     const mobile = mine ? sel.filter((s) => s.def.cls !== "building") : [], cmds = mobile.length ? CMDS.filter((c) => c.ok(mobile)) : [];
-    const buttons = this.fill("cmds", cmds.map((c) => c.mode).join(), () => cmds.map((c) => el("button", { onclick: () => (c.mode === "stop" ? ctl.stop() : ctl.setMode(c.mode)) }, el("kbd", { textContent: c.key }), c.label)));
+    const buttons = this.fill("cmds", cmds.map((c) => c.mode).join(), () => cmds.map((c) => el("button", { className: c.touch ? "for-touch" : "", onclick: () => (c.mode === "stop" ? ctl.stop() : ctl.setMode(c.mode)) }, el("kbd", { textContent: c.key }), c.label)));
     cmds.forEach((c, i) => buttons[i]!.classList.toggle("on", ctl.mode === c.mode));
 
     const items = this.fill("build", options.map((c) => c.def + c.key).join(), () => [
       ...options.map(({ def: id, key }) => {
         const d = DEFS[id];
-        return el("button", {
+        // a finger has no second button: it takes one away by lying on it for a while
+        let timer: ReturnType<typeof setTimeout> | undefined, held = false;
+        const lift = () => clearTimeout(timer);
+        const b: HTMLElement = el("button", {
           title: `${d.from ? "Upgrade to " : ""}${d.name}: ${d.role}\n${d.metal} metal, ${d.energy} energy, ${d.hp} hit points${d.weapon ? `, range ${d.weapon.range}` : ""}${d.from ? `\n${DEFS[d.from].build ? "The factory makes nothing meanwhile" : "It goes on mining meanwhile"}. Two-finger click to cancel and get back what it has cost, as far as there is room for it` : fac ? "\nClick to add, Shift for five, two-finger click to remove" : ""}`,
-          onclick: (e: MouseEvent) => (fac ? ctl.queueUnit(id, e.shiftKey ? 5 : 1) : ctl.startPlace(id)),
-          oncontextmenu: (e: MouseEvent) => { e.preventDefault(); if (fac) ctl.queueUnit(id, e.shiftKey ? -5 : -1); },
+          onpointerdown: (e: PointerEvent) => { lift(); held = false; if (fac && isFinger(e)) timer = setTimeout(() => { held = true; if ($("build").contains(b)) ctl.queueUnit(id, -1); }, HOLD * 1000); },
+          onpointerup: lift, onpointercancel: lift, onpointerleave: lift,
+          onclick: (e: MouseEvent) => { if (held) held = false; else if (fac) ctl.queueUnit(id, e.shiftKey ? 5 : 1); else ctl.startPlace(id); },
+          oncontextmenu: (e: MouseEvent) => { e.preventDefault(); if (fac && !isFinger(e as PointerEvent)) ctl.queueUnit(id, e.shiftKey ? -5 : -1); },
         }, ...(key ? [el("kbd", { textContent: key.toUpperCase() })] : []), el("img", { src: iconUrl(id, TEAM[ctl.me]!), alt: "" }), d.from ? "Upgrade" : d.name, el("small", { textContent: `${num(d.metal)} · ${num(d.energy)}` }), el("span", { className: "q" }));
+        return b;
       }),
       ...(fac?.def.build ? [el("button")] : []),
     ]);

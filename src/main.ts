@@ -248,7 +248,7 @@ $<HTMLInputElement>("pref-zoom").oninput = (e) => { prefs.zoomSpeed = Number((e.
 const soundPref = () => { save("prefs", prefs); sound.unlock(); sound.apply(); sound.play("order"); };
 $<HTMLInputElement>("pref-volume").oninput = (e) => { prefs.volume = Number((e.target as HTMLInputElement).value); soundPref(); };
 $<HTMLInputElement>("pref-mute").onchange = (e) => { prefs.muted = (e.target as HTMLInputElement).checked; soundPref(); };
-addEventListener("pointerdown", () => match && sound.unlock()); // some browsers put sound to sleep by themselves
+for (const t of ["pointerdown", "pointerup"]) addEventListener(t, () => match && sound.unlock()); // with a finger only the second counts as a click. some browsers put sound to sleep by themselves
 // a focused button or checkbox would swallow Space and letters meant for the match
 $("hud").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button, input[type=checkbox]") && $("hud").contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); }); // not what has the focus in a dialog that it opened
 addEventListener("resize", () => match?.resize());

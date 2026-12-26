@@ -5,15 +5,18 @@
 :root {
   --ink: #0c1115; --panel: rgba(13, 18, 22, .88); --line: #2b363d; --line2: #46545c;
   --text: #dbe2e5; --mute: #93a0a7; --steel: #b8c7cf; --volt: #ecc658; --ok: #6fd08a; --bad: #f0705a;
-  --a: #3fa9dc; --b: #ee6234;
+  --a: #3fa9dc; --b: #ee6234; --clock: 270px;
   font: 500 16px/1.35 "Barlow Condensed", "Avenir Next Condensed", "Arial Narrow", sans-serif;
   color: var(--text); background: var(--ink);
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; }
+html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: pan-x pan-y; }
 [hidden] { display: none !important; }
 canvas#world, canvas#over { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
 canvas#over { pointer-events: none; }
+/* what is only for a finger, and what is only for a mouse, a touchpad or keys. A tablet with a keyboard that has a touchpad gets both */
+@media not all and (pointer: coarse) { .for-touch { display: none !important; } }
+@media not all and (any-pointer: fine) { .for-keys, kbd { display: none !important; } }
 button, select, input, textarea { font: inherit; color: inherit; }
 button { background: #1a2329; border: 1px solid var(--line); border-radius: 3px; padding: 4px 12px; cursor: pointer; }
 button:hover { border-color: var(--line2); background: #222d34; }
@@ -91,10 +94,10 @@ b, #speed, .n { font-variant-numeric: tabular-nums; }
 .in, .out { font-size: 15px; line-height: 1.05; min-width: 44px; font-variant-numeric: tabular-nums; } .in { color: var(--ok); } .out { color: var(--bad); grid-column: 4; }
 #stall { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 6px; padding: 2px 12px; background: #5b1f16; border-radius: 3px; white-space: nowrap; }
 /* time and speed in one row and the buttons in the next, or it would reach the metal and energy in the middle */
-#clock { top: 8px; left: 10px; width: 270px; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 5px 9px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
+#clock { top: 8px; left: 10px; width: var(--clock); display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 5px 9px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
 #clock b { min-width: 46px; font-size: 19px; } #clock button { padding: 1px 9px; } #speed { min-width: 28px; color: var(--mute); }
 #clock button.on { background: var(--volt); color: #1a1505; }
-#mini { left: 10px; bottom: 10px; width: 210px; height: 210px; border: 1px solid var(--line2); border-radius: 3px; background: var(--ink); cursor: crosshair; }
+#mini { left: 10px; bottom: 10px; width: 210px; height: 210px; border: 1px solid var(--line2); border-radius: 3px; background: var(--ink); cursor: crosshair; touch-action: none; }
 #view { left: 10px; bottom: 228px; width: 210px; display: grid; gap: 3px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
 #view span { color: var(--mute); font-size: 15px; line-height: 1; padding: 0 2px 2px; } #view button { padding: 1px 9px; text-align: left; border-left: 4px solid var(--c, var(--line2)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #view button.on { background: #33424b; border-color: var(--volt); border-left-color: var(--c, var(--line2)); }
 #view .opts { display: flex; justify-content: space-between; padding: 3px 2px 0; font-size: 15px; } #view label { display: flex; gap: 6px; align-items: center; cursor: pointer; } #view label:has(:disabled) { color: var(--mute); cursor: default; }
@@ -145,4 +148,18 @@ dialog { background: #10171b; color: var(--text); border: 1px solid var(--line2)
 @media (max-width: 760px) { .about { grid-template-columns: 52px minmax(0, 1fr); height: 284px; } .about dl { grid-column: 2; } }
 @media (max-width: 1180px) { #build { width: 289px; max-height: 330px; overflow: auto; } #info { width: 170px; } #right { width: 230px; } }
 @media (max-width: 880px) { #hint { margin-right: 0; } }
+/* metal and energy go to the right of the clock where they would lie under it, and above it where there is no room for that either */
+@media (max-width: 1240px) { #top { left: calc(var(--clock) + 20px); transform: none; gap: 16px; padding-inline: 14px; } .res { grid-template-columns: auto auto 80px auto; } }
+@media (max-width: 1100px) { #top { left: 50%; transform: translateX(-50%); } #clock { top: 58px; } #toasts { top: 138px; } #right { top: 58px; max-height: calc(100% - 66px); } }
+/* a finger needs 44 pixels */
+#touch { right: 10px; top: 50%; transform: translateY(-50%); width: 92px; display: grid; gap: 6px; }
+#touch button { min-height: 52px; padding: 4px 6px; line-height: 1.05; background: var(--panel); } #touch button.on { background: var(--volt); color: #1a1505; }
+@media (pointer: coarse) {
+  :root { --clock: 306px; }
+  button, select, input:not([type=checkbox], [type=range]) { min-height: 44px; } #clock button { min-width: 44px; } #view label, .llm label, .prefs label { min-height: 44px; } input[type=checkbox] { width: 22px; height: 22px; }
+  #toasts { left: calc(var(--clock) + 20px); top: 90px; max-width: calc(100% - var(--clock) - 270px); pointer-events: none; } #toasts button { pointer-events: auto; } /* beside the clock: five of them would reach the panel above the minimap */
+  #hud:has(#touch:not([hidden])) #right { max-height: calc(50% - 190px); }
+  #build { flex: 0 1 553px; width: auto; min-width: 200px; max-height: 330px; overflow: auto; }
+}
+@media (pointer: coarse) and (max-width: 900px) { #panel { flex-wrap: wrap; } #info { flex: 1; } #build { flex-basis: 100%; max-height: 250px; border-top: 1px solid var(--line); } #panel > #build { border-left: 0; } }
 @media (prefers-reduced-motion: no-preference) { #stall { animation: warn 1.6s ease-in-out infinite; } @keyframes warn { 50% { background: #8a2d1e; } } }
