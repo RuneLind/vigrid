@@ -7,10 +7,10 @@ const FRAME = 1 / 60;
 const ENOUGH = 1 / 47;
 /** How long it watches before it judges, and how long it looks away: after a change, and when a match begins, while everything is drawn for the first time. */
 const WATCH = 1, SETTLE = 0.4, BEGIN = 3;
-/** How long it waits before it tries again. Each time it was in vain it waits twice as long, at most a minute for more detail and four for less. When more has been good for `HELD`, it begins with `WAIT` again. */
-const WAIT = 5, HELD = 15;
-/** Less detail has to make a frame at least this much shorter to be of use. While it is slow anyway, more may make a frame this much longer in all, so that less would not help again. */
-const HELPS = 0.9, CHEAP = 1.07;
+/** How long it waits before it tries again. Each time it was in vain it waits twice as long, at most a minute for more detail and four for less. When every second of `HELD` was quick enough, the load is gone: then it may try less at once, and if it has had more detail all that time, it begins with `WAIT` again for more. */
+const WAIT = 5, HELD = 30;
+/** Less detail has to make a frame at least this much shorter to be of use. While it is slow anyway, more may make a frame this much longer in all, so that less would not help again, and a step that by itself takes no longer than `FREE` is always right. */
+const HELPS = 0.9, CHEAP = 1.07, FREE = 1.02;
 
 /** Tries of one kind: how long to wait after the next one that is in vain, and until when to wait now. */
 class Patience {
@@ -19,8 +19,14 @@ class Patience {
   constructor(private longest: number) {}
   /** It was in vain. */
   lose(now: number): void { this.until = now + this.wait; this.wait = Math.min(this.longest, this.wait * 2); }
-  forget(now: number): void { this.wait = WAIT; this.until = Math.min(this.until, now + WAIT); }
 }
+
+/** How long a frame took, at least and at most, when less detail was no help. */
+interface Vain { least: number; most: number }
+const NEVER: Vain = { least: Infinity, most: 0 };
+const widen = ({ least, most }: Vain, took: number): Vain => ({ least: Math.min(least, took), most: Math.max(most, took) });
+/** Whether a frame takes about as long as one of those. If not, less detail may be another matter. */
+const alike = ({ least, most }: Vain, took: number) => took >= least * HELPS && took <= most / HELPS;
 
 /**
  * Gives up detail on a machine that cannot keep up, and takes it back when there is time for it again.
@@ -44,12 +50,14 @@ export class Detail {
   private trying: { from: number; took: number; more: boolean } | null = null;
   private more = new Patience(60);
   private less = new Patience(240);
-  /** how long a frame took when less detail did not help */
-  private vain = 0;
+  /** since less detail has last made it quick enough */
+  private vain = NEVER;
   /** how much longer a slow frame takes with the detail there is than it did with less. Many small steps up can be a large one in all */
   private cost = 1;
   /** when more detail was last found to be all right */
   private raised: number | null = null;
+  /** when it was last slow */
+  private slowAt = 0;
 
   /** @param screen dots of the screen for each CSS pixel */
   constructor(screen: number) {
@@ -68,7 +76,7 @@ export class Detail {
     if (!seen) return null;
     this.now += dt;
     if (this.rest > 0) { this.rest -= dt; return null; }
-    const own = dt - Math.floor(busy / FRAME) * FRAME; // frames that were missed while the page still worked are not the picture's fault
+    const late = Math.floor(busy / FRAME) * FRAME, own = late ? Math.max(FRAME, dt - late) : dt; // frames that were missed while the page still worked are not the picture's fault. What is left is a frame at least, or it would make up for slow ones beside it
     this.sum += own; this.n++; this.time += dt;
     this.longest = Math.max(this.longest, own);
     if (this.time < WATCH || this.n < 2) return null;
@@ -78,34 +86,35 @@ export class Detail {
   }
 
   private judge(took: number): Look | null {
-    const { level, now, trying, more, less } = this, last = this.looks.length - 1, slow = took > ENOUGH;
+    const { level, now, trying, more, less, vain } = this, last = this.looks.length - 1, slow = took > ENOUGH;
     let from = { from: level, took };
     this.trying = null;
+    if (slow) this.slowAt = now;
+    if (now - this.slowAt >= HELD) less.until = Math.min(less.until, now);
     if (trying?.more) {
       const cost = slow ? (this.cost * took) / trying.took : 1;
-      if (cost > CHEAP) { more.lose(now); return this.go(trying.from); }
+      if (cost > CHEAP && took > trying.took * FREE) { more.lose(now); return this.go(trying.from); }
       this.cost = cost; this.raised = now; more.until = now + WAIT;
       return null;
     }
+    if (trying) this.cost = 1;
     if (trying && took > trying.took * HELPS && (slow || level === last)) {
       if (level === last) {
-        this.cost = trying.took / took; this.vain = trying.took;
-        less.lose(now); more.until = Math.max(more.until, now + WAIT);
+        this.vain = widen(vain, trying.took); less.lose(now);
         return this.go(trying.from);
       }
       from = trying; // so far it has not helped, but all of it may
     } else if (trying) {
-      this.cost = 1;
-      if (!slow && took <= trying.took * HELPS) less.forget(now);
+      if (!slow) this.vain = NEVER;
       if (this.raised !== null) more.lose(now); // that was too much after all
-      else more.until = Math.max(more.until, now + more.wait);
+      else more.until = now + more.wait;
       this.raised = null;
     }
-    if (slow && level < last && (now >= less.until || took > this.vain / HELPS)) {
+    if (slow && level < last && (trying || now >= less.until || !alike(vain, took))) {
       this.trying = { ...from, more: false };
       return this.go(this.under(took));
     }
-    if (this.raised !== null && !slow && now - this.raised >= HELD) { this.raised = null; more.forget(now); }
+    if (this.raised !== null && now - Math.max(this.raised, this.slowAt) >= HELD) { this.raised = null; more.wait = WAIT; }
     if (!level || now < more.until) return null;
     this.trying = { from: level, took, more: true };
     return this.go(level - 1);
@@ -114,7 +123,7 @@ export class Detail {
   /** The first step down that would do if a frame took as long as it has dots. It does not go too far: some of the time is always for something else. */
   private under(took: number): number {
     const { looks, level, look } = this, last = looks.length - 1;
-    if (this.less.wait > WAIT) return last; // it was in vain before: find out at once
+    if (alike(this.vain, took)) return last; // it was in vain before: find out at once
     for (let i = level + 1; i < last; i++) if (looks[i]!.dots ** 2 <= (look.dots ** 2 * ENOUGH) / took) return i;
     return last;
   }

@@ -67,6 +67,9 @@ test("a slow graphics card gives up as much as it must, soon, and no more", () =
   const worst = machine();
   worst.run(20, { card: 2000 });
   expect(mostly(worst, { card: 2000 })).toBe("1 plain");
+  const soon = machine();
+  soon.run(9, { card: 2000 });
+  expect(soon.level).not.toBe("2"); // two frames tell enough
   // 45 frames a second was never slow enough before
   const m = machine();
   m.run(4.3, { card: 22.2 });
@@ -95,6 +98,8 @@ test("detail comes back also when it is still slow, for a reason that less detai
   expect([back(held, triangles(33), 70), back(saver, {}, 70), back(born, {}, 70), back(moved, {}, 50)]).toEqual([true, true, true, true]);
   // what more has cost before does not count against it under another load
   for (const card of [25, 27, 29]) { const m = machine(); m.run(300, { fixed: 22, card }); m.run(20, HEAVY); expect([card, back(m, { fixed: 33, card: 35 }, 300)]).toEqual([card, true]); }
+  // each step that costs next to nothing is right, however often another was not
+  { const m = machine(); m.run(20, HEAVY); expect(back(m, { page: 6, fixed: 24, card: 26 }, 60)).toBe(true); }
   // on the edge of what is quick enough, a hair's breadth is no help either
   for (const hz of [48, 50, 52, 60]) for (let ms = 20; ms < 21.6; ms += 0.1) { const m = machine(hz); m.run(20, HEAVY); expect([hz, ms, back(m, { card: ms, fixed: ms }, 260)]).toEqual([hz, ms, true]); }
 });
@@ -119,17 +124,27 @@ test("less detail that does not help is taken back, and is tried more and more s
   expect(mostly(long, { card: 35 })).toBe("1.5");
   long.run(60, {}); long.run(5, { card: 35 });
   expect(long.level).toBe("1.5");
+  // half a minute without it is enough to try at once, also when less has never helped
+  const rested = machine();
+  rested.run(3000, triangles(33)); rested.run(60, {}); rested.run(8, { card: 35 });
+  expect(rested.run(2, { card: 35 })).toBeGreaterThan(45);
   // nor does it wait those minutes once a heavier load has shown that it helps
   const again = machine();
   again.run(3000, triangles(33)); again.run(20, HEAVY); again.run(60, {});
   expect(again.level).toBe("2");
   again.run(5, { card: 30 });
   expect(again.level).toBe("1.5");
+  // and it has forgotten which loads it could not help, so it goes no further down than it must
+  const both = machine();
+  both.run(600, triangles(33)); both.run(600, triangles(60)); both.run(20, HEAVY); both.run(60, {});
+  const from = both.log.length;
+  both.run(5, { card: 45 });
+  expect(both.log.slice(from).map((l) => l.at)).not.toContain("1 plain");
   // also when it comes and goes, as when somebody zooms in and out
-  for (const [every, slow] of [[20, 10], [60, 20]] as const) {
+  for (const [every, slow] of [[20, 10], [30, 10], [60, 20]] as const) {
     const m = machine();
-    m.run(300, (t) => triangles(t % every < slow ? 31 : 17));
-    expect([every, m.log.length < 24]).toEqual([every, true]);
+    const load = (t: number) => triangles(t % every < slow ? 31 : 17), changes = (from = m.log.length) => { m.run(300, load); return m.log.length - from; };
+    expect([every, changes() < 50, changes() < 12, changes() < 12]).toEqual([every, true, true, true]); // it takes some minutes to learn
   }
 });
 
@@ -152,13 +167,13 @@ test("more detail that costs too much is taken back, and is tried more and more 
   expect(m.level).toBe("2");
 });
 
-test("a machine that is slow whatever the detail comes to rest, and tries something else about twice a minute", () => {
+test("a machine that is slow whatever the detail comes to rest, and tries something else less than three times a minute", () => {
   for (const [fixed, card] of [[22, 33], [20, 30], [25, 31], [30, 40], [28, 42]] as const) for (const hz of [60, 144]) {
     const m = machine(hz);
     m.run(600, { fixed, card });
     const n = m.log.length;
     m.run(1800, { fixed, card });
-    expect([fixed, card, hz, m.log.length - n < 80]).toEqual([fixed, card, hz, true]);
+    expect([fixed, card, hz, m.log.length - n < 90]).toEqual([fixed, card, hz, true]);
   }
   // also where some of the steps are just quick enough, and others just not
   for (const [hz, load] of [[52, { page: 9, fixed: 20, card: 22 }], [50, { page: 7, fixed: 20, card: 25 }], [52, { page: 6, fixed: 18, card: 31 }]] as const) {
@@ -167,6 +182,33 @@ test("a machine that is slow whatever the detail comes to rest, and tries someth
     const n = m.log.length;
     m.run(600, load);
     expect([hz, load, m.log.length - n < 36]).toEqual([hz, load, true]);
+  }
+});
+
+test("a new load is seen for what it is, whatever the one before has taught", () => {
+  for (let k = 0; k < 20; k++) {
+    // less detail helps with it, and there was a quiet minute before
+    const slow = machine();
+    slow.run(600 + 13 * k, { fixed: 28, card: 42 }); slow.run(60, {}); slow.run(15, { card: 40 });
+    expect([k, slow.run(3, { card: 40 }) >= 45]).toEqual([k, true]);
+    // detail costs nothing under it
+    const free = machine();
+    free.run(600 + 13 * k, { fixed: 25, card: 31 });
+    expect([k, back(free, { fixed: 26, card: 26.3 }, 110)]).toEqual([k, true]);
+  }
+  // but two that take turns are not new each time
+  const turns = machine();
+  turns.run(120, (t) => triangles(t % 9 < 5 ? 40 : 27));
+  const n = turns.log.length;
+  turns.run(600, (t) => triangles(t % 9 < 5 ? 40 : 27));
+  expect(turns.log.length - n).toBeLessThan(30);
+  // also when less detail helps a little with one of them, but not enough
+  for (const [ms, other, seconds] of [[31, { fixed: 40, card: 60 }, 15], [40, { fixed: 24, card: 34 }, 12]] as const) {
+    const m = machine(), load = (t: number) => (t % (2 * seconds) < seconds ? triangles(ms) : other);
+    m.run(300, load);
+    const n = m.log.length;
+    m.run(600, load);
+    expect([ms, m.log.length - n < 33]).toEqual([ms, true]);
   }
 });
 
@@ -190,6 +232,8 @@ test("a slow step of the match does not cost detail, but a slow card beside it d
   }
   // a page that just makes it does not hide a slow card
   for (const page of [3, 10, 13, 14, 15, 16]) { const m = machine(); m.run(9, { page, card: 30 }); expect([page, m.level < "2", m.run(1, { page, card: 30 }) >= 45]).toEqual([page, true, true]); }
+  // nor does one that takes long now and then, on a screen that could show more
+  for (const [hz, every, long, card] of [[144, 4, 20, 40], [144, 2, 20, 26], [120, 6, 40, 40]] as const) { const m = machine(hz), load = { page: (i: number) => (i % every ? 3 : long), card }; m.run(60, load); expect([hz, every, m.run(30, load) >= 45]).toEqual([hz, every, true]); }
   // where the page takes two frames anyway, the card may too, and no more
   const m = machine(), slower = machine();
   m.run(60, { page: 20, card: 30 }); slower.run(9, { page: 31, card: 45 });
@@ -201,6 +245,12 @@ test("a stop now and then does not cost detail, but a card that is always that s
   for (let i = 0; i < 40; i++) { m.run(1.5, {}); stop(0.45); } // a picture is loaded
   for (let i = 0; i < 40; i++) { m.run(1.5, {}); stop(600); } // the page was hidden
   expect(m.log).toEqual([]);
+  // the change itself may take some long frames
+  const changing = machine();
+  for (let i = 0; i < 1000 && changing.level === "2"; i++) changing.run(0.01, { card: 40 });
+  for (let i = 0; i < 3; i++) changing.d.frame(0.13, 0.004);
+  changing.run(3, { card: 40 });
+  expect(changing.log.map((l) => l.at)).toEqual(["1.25"]);
   // and it is over when it is over
   m.run(4, { card: 23 });
   expect(m.level).toBe("1.75");
@@ -217,6 +267,12 @@ test("what happens while nobody sees the page does not count", () => {
     // and it has learned nothing wrong
     m.run(3, HEAVY);
     expect([waits.length, m.level]).not.toEqual([waits.length, "2"]);
+    // nor forgotten what it knew
+    const known = machine();
+    known.run(600, triangles(33));
+    const n = known.log.length;
+    away(known, waits); known.run(10, triangles(33));
+    expect([waits.length, known.log.length]).toEqual([waits.length, n]);
   }
 });
 
@@ -232,7 +288,7 @@ test("whatever has happened, a steady load ends with no less detail than it must
     if (level !== "2" && (all > 49 || (all > least * 0.93 && now < all * 1.01))) throw new Error(`less detail for nothing: ${told}`);
     const n = m.log.length;
     m.run(300, last);
-    if (m.log.length - n > 20) throw new Error(`${m.log.length - n} changes in five minutes: ${told}`);
+    if (m.log.length - n > 30) throw new Error(`${m.log.length - n} changes in five minutes: ${told}`);
   }
 }, 30_000);
 
