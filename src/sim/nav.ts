@@ -2,17 +2,25 @@ import { CELL } from "./defs.ts";
 
 const COST = [10, 10, 10, 10, 14, 14, 14, 14];
 const INF = 0x3fffffff;
+/** What it costs extra to step on a cell: nothing, `NEAR` beside an obstacle so that groups do not scrape along walls, and `WALL` where nobody can go. */
+const NEAR = 7, WALL = 255;
 
 export interface FlowField {
   goal: number;
   dist: Int32Array;
   version: number;
   used: number;
+  /** what the cells cost when the field was begun. It is finished on the same land, also when something has been built since */
+  land: Uint8Array;
+  /** Every distance up to this one is there, and right. A longer one is only the best so far. `INF`: the field is whole */
+  upTo: number;
 }
 
 /**
  * Ground navigation on a square grid. One flow field per destination, shared
- * by every unit going there, so an order to 200 tanks costs one search.
+ * by every unit going there, so an order to 200 tanks costs one search. It
+ * ends a little beyond the one farthest off that has asked: most units go after
+ * somebody close by, and need not know the way from the whole map.
  */
 export class Nav {
   /** building id per cell, 0 = none */
@@ -22,8 +30,8 @@ export class Nav {
   /** the steps to the eight neighbours: straight ones first, and of the others those to the right have an even place */
   private dirs: number[];
   version = 1;
-  private pad: Uint8Array;
-  private padVersion = 0;
+  private land = new Uint8Array(0);
+  private landVersion = 0;
   private cache = new Map<number, FlowField>();
   private clock = 0;
   private budget = 0;
@@ -32,7 +40,6 @@ export class Nav {
   constructor(readonly terrain: Uint8Array) {
     const n = terrain.length, C = (this.cols = Math.sqrt(n));
     this.occupied = new Int32Array(n);
-    this.pad = new Uint8Array(n);
     this.dirs = [1, -1, C, -C, C + 1, C - 1, -C + 1, -C - 1];
   }
 
@@ -87,14 +94,16 @@ export class Nav {
     return -1;
   }
 
-  field(goal: number): FlowField {
+  /** The way to `goal`. @param from the cell it is asked for. The field may end a little beyond it, and without one it is whole */
+  field(goal: number, from = -1): FlowField {
     let f = this.cache.get(goal);
     if (f) {
       f.used = this.clock;
       if (f.version !== this.version && this.budget > 0) {
         this.budget--;
-        this.solve(f);
+        this.begin(f);
       }
+      this.reach(f, from);
       return f;
     }
     if (this.cache.size >= 96) {
@@ -102,34 +111,45 @@ export class Nav {
       for (const g of this.cache.values()) if (!old || g.used < old.used) old = g;
       if (old) this.cache.delete(old.goal);
     }
-    f = { goal, dist: new Int32Array(this.terrain.length), version: 0, used: this.clock };
-    this.solve(f);
+    f = { goal, dist: new Int32Array(this.terrain.length), version: 0, used: this.clock, land: this.land, upTo: 0 };
+    this.begin(f);
+    this.reach(f, from);
     this.cache.set(goal, f);
     return f;
   }
 
-  /** Extra cost next to obstacles, so groups do not scrape along walls. */
-  private refreshPad(): void {
-    if (this.padVersion === this.version) return;
-    this.padVersion = this.version;
-    this.pad.fill(0);
-    const { cols, dirs } = this;
-    for (let i = cols + 1; i < this.pad.length - cols - 1; i++) {
-      if (this.blocked(i)) continue;
-      for (const d of dirs) if (this.blocked(i + d)) { this.pad[i] = 7; break; }
+  /** The land as it is now. A new one each time: a field that is not whole keeps the one it was begun on. */
+  private survey(): Uint8Array {
+    if (this.landVersion === this.version) return this.land;
+    this.landVersion = this.version;
+    const { cols, dirs } = this, n = this.terrain.length, land = (this.land = new Uint8Array(n));
+    for (let i = 0; i < n; i++) if (this.blocked(i)) land[i] = WALL;
+    for (let i = cols + 1; i < n - cols - 1; i++) {
+      if (land[i] === WALL) continue;
+      for (const d of dirs) if (land[i + d] === WALL) { land[i] = NEAR; break; }
     }
+    return land;
   }
 
-  /** Dijkstra outwards from the goal with a circular bucket queue (Dial). */
-  private solve(f: FlowField): void {
-    this.refreshPad();
-    const { cols, dirs, pad } = this, { dist } = f, N = dist.length, B = this.buckets, M = B.length;
-    dist.fill(INF);
+  private begin(f: FlowField): void {
+    f.land = this.survey(); f.version = this.version; f.upTo = -1;
+    f.dist.fill(INF);
+    f.dist[f.goal] = 0;
+  }
+
+  /** Dijkstra outwards from the goal with a circular bucket queue (Dial). It goes on from where it stopped, until it has been at `from`. */
+  private reach(f: FlowField, from: number): void {
+    const { dist, land } = f;
+    if (f.upTo >= (from < 0 ? INF : dist[from]!)) return;
+    const { cols, dirs } = this, N = dist.length, B = this.buckets, M = B.length;
     for (const b of B) b.length = 0;
-    dist[f.goal] = 0;
-    B[0]!.push(f.goal);
-    let live = 1;
-    for (let d = 0; live > 0; d++) {
+    // what has been seen from a cell nearer the goal, but not been at yet
+    let live = 0, last = INF;
+    if (f.upTo < 0) live = B[0]!.push(f.goal);
+    else for (let i = 0; i < N; i++) { const v = dist[i]!; if (v > f.upTo && v < INF) { B[v % M]!.push(i); live++; } }
+    for (let d = f.upTo + 1; ; d++) {
+      if (!live) { f.upTo = INF; return; }
+      if (d > last) { f.upTo = last; return; }
       const b = B[d % M]!;
       while (b.length) {
         const i = b.pop()!;
@@ -138,13 +158,13 @@ export class Nav {
         const c = i % cols;
         if (c === 0 || c === cols - 1 || i < cols || i >= N - cols) continue;
         for (let k = 0; k < 8; k++) {
-          const n = i + dirs[k]!;
-          if (this.blocked(n)) continue;
+          const n = i + dirs[k]!, extra = land[n]!;
+          if (extra === WALL) continue;
           if (k >= 4) {
             const dc = k % 2 ? -1 : 1;
-            if (this.blocked(i + dc) || this.blocked(n - dc)) continue;
+            if (land[i + dc] === WALL || land[n - dc] === WALL) continue;
           }
-          const nd = d + COST[k]! + pad[n]!;
+          const nd = d + COST[k]! + extra;
           if (nd < dist[n]!) {
             dist[n] = nd;
             B[nd % M]!.push(n);
@@ -152,8 +172,9 @@ export class Nav {
           }
         }
       }
+      // some way further, for those who come behind
+      if (last === INF && from >= 0 && dist[from]! <= d) last = Math.ceil(d * 1.3) + 60;
     }
-    f.version = this.version;
   }
 
   /** Straight line free of obstacles? Samples every half cell. */
@@ -166,6 +187,7 @@ export class Nav {
     return true;
   }
 
+  /** For a field that is whole. */
   reachable(f: FlowField, x: number, z: number): boolean {
     return f.dist[this.cell(x, z)]! < INF;
   }
