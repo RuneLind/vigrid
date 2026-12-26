@@ -1097,7 +1097,7 @@ export class Sim {
     if (d < 300 && nav.clear(u.x, u.z, u.gx, u.gz)) { u.wx = u.gx; u.wz = u.gz; return; }
     let goal = this.nav.cell(u.fx, u.fz);
     if (nav.blocked(goal)) goal = nav.nearestFree(u.fx, u.fz);
-    const w = goal >= 0 ? nav.waypoint(nav.field(goal), u.x, u.z) : null;
+    const w = goal >= 0 ? nav.waypoint(nav.field(goal, nav.cell(u.x, u.z)), u.x, u.z) : null;
     const ahead = w ? dist(w.x - u.x, w.z - u.z) : 0;
     if (w && ahead > 3) {
       u.wx = w.x; u.wz = w.z;
