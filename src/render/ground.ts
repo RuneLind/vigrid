@@ -38,7 +38,7 @@ export function ground(relief: Relief): THREE.Material {
         float h = vW.y, px = length(fwidth(p)), dry = step(0., h);
         shadow = mix(1., .3 + .7*texture2D(uFog, uv).r, uFogOn); // weak where the player does not see now, or the land could not be read there
         vec4 g1 = texture2D(uSoil, p/61.), g2 = texture2D(uSoil, B*p/223.); float far = smoothstep(.06, .45, px), soft = mix(.09, .5, far);
-        // snow lies high up, first in what is low. It is as white on the strategic map as from close up
+        // snow lies high up, and is as white on the strategic map as from close up
         float snow = smoothstep(84., 104., h + (g1.r - .5)*22. + (g2.r - .5)*20.)*smoothstep(.62, .86, n0.y), white = 0.;
         if (uStrat < 1.) {
           vec2 dx = dFdx(p), dy = dFdy(p), mark = texture2D(uMarks, uv).rg; vec3 wx = dFdx(vW), wy = dFdy(vW);
@@ -61,12 +61,13 @@ export function ground(relief: Relief): THREE.Material {
           // larger patches, so that no picture is seen to repeat
           c = topC*(1. + (g1.r - .5)*.42 + (g2.r - .5)*.50); c = mix(c, c*vec3(1.13, .99, .80), smoothstep(.44, .70, g1.a*.5 + g2.a*.5)*.45*(1. - rock));
           topO = mix(1., topO, near); open *= topO; c *= mix(1., topO, .30);
+          // first in what is low
           if (snow > 0.) { white = smoothstep(.36 - soft*.3, .60 + soft*.3, snow + (.45 - topH)*.35); c = mix(c, ${SNOW}*(.94 + .12*g1.r), white); topT *= 1. - .75*white; }
           c = mix(c, vec3(.013, .012, .011)*(.5 + 1.1*g1.r + topH), burnt*.93);
           facing = normalize(mix(n0 - topT*near, n0, uStrat));
         } else {
           c = mix(mix(mix(mix(grass.rgb*grass.rgb, ${EARTH}, part.r), ${NEEDLES}, part.a), ${BEACH}, part.b), ${ROCK}, grass.a);
-          white = smoothstep(.36 - soft*.3, .60 + soft*.3, snow)*step(.001, snow); c = mix(c, ${SNOW}*(.94 + .12*g1.r), white);
+          white = smoothstep(.36 - soft*.3, .60 + soft*.3, snow); c = mix(c, ${SNOW}*(.94 + .12*g1.r), white);
         }
         // wet along the water, and dark under it
         c *= 1. - .42*(1. - smoothstep(-.4, 1.7, h)); c = mix(c, vec3(.020, .054, .058), 1. - smoothstep(-13., -.5, h));
@@ -81,7 +82,7 @@ export function ground(relief: Relief): THREE.Material {
           c = mix(c, vec3(.030, .050, .020)*(.45 + 1.1*crowns.r), wood*uStrat*.85);
           c = mix(c, chart, uStrat*mix(.42, .20, wood)); c *= mix(1., .74, (1.-smoothstep(.0,1.3,cl))*dry*uStrat);
           vec2 gw = abs(fract(p/${side}-.5)-.5) / max(vec2(1e-4), fwidth(p/${side}));
-          c += vec3(.10,.13,.14) * (1.-min(1., min(gw.x,gw.y))) * uStrat * .32;
+          float line = (1.-min(1., min(gw.x,gw.y)))*uStrat; c = mix(c + vec3(.10,.13,.14)*line*.32, c*(1. - line*.32), white); // on snow a light line would not be seen
         }
         diffuseColor.rgb = c;`)
       .replace("#include <normal_fragment_maps>", "normal = normalize((viewMatrix*vec4(facing, 0.)).xyz);")
