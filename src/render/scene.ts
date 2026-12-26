@@ -252,9 +252,9 @@ export class Scene3D {
     for (let i = 1; i <= n; i++) { const q = h((i / n) * Math.PI * 2); this.lines.put(...p, ...q, color); p = q; }
   }
 
-  /** alpha: how far we are between the last two sim ticks. dt: real seconds, which go on while the match is paused. spent: seconds from the last frame to this one, however many, and how many of them the page worked. */
-  render(alpha: number, dt: number, ov: Overlay, spent = { all: dt, page: 0 }): void {
-    const { sim, cam } = this, t0 = performance.now(), look = this.detail.frame(spent.all, spent.page);
+  /** alpha: how far we are between the last two sim ticks. dt: real seconds, which go on while the match is paused. spent: seconds from the last frame to this one, however many, how many of them the page worked, and whether it was shown. */
+  render(alpha: number, dt: number, ov: Overlay, spent = { all: dt, page: 0, seen: true }): void {
+    const { sim, cam } = this, t0 = performance.now(), look = this.detail.frame(spent.all, spent.page, spent.seen);
     if (look) this.frame.look(look);
     this.time += dt;
     shared.uTime.value = this.time;

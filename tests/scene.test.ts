@@ -327,8 +327,8 @@ test("how to draw is settled before the frame is drawn, from all of the time sin
   const sim = new Sim(7, [{ name: "a" }, { name: "b" }]), cam = new StrategicCamera((x, z) => sim.height(x, z), sim.map.size), fx = new Particles(), did: unknown[] = [], look = { dots: 1.5, plain: false };
   cam.w = 1440; cam.h = 860;
   const frame = { look: (l: unknown) => { did.push(l); }, draw: () => { did.push("drawn"); } };
-  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part: () => ({ put: () => {} }), frame, detail: { frame: (...a: number[]) => { did.push(a); return a[0] === 0.3 ? look : null; } } });
+  const scene = staged({ sim, cam, fx, traces: new Traces(sim, fx), ...hands(), part: () => ({ put: () => {} }), frame, detail: { frame: (...a: unknown[]) => { did.push(a); return a[0] === 0.3 ? look : null; } } });
   const ov = { viewer: ALL, selected: new Set<number>(), hover: -1, place: null, line: null, showOrders: false, plans: false, next: [] };
-  scene.render(1, 0.1, ov, { all: 0.3, page: 0.02 }); scene.render(1, 0.1, ov, { all: 0.1, page: 0.01 });
-  expect(did).toEqual([[0.3, 0.02], look, "drawn", [0.1, 0.01], "drawn"]);
+  scene.render(1, 0.1, ov, { all: 0.3, page: 0.02, seen: true }); scene.render(1, 0.1, ov, { all: 0.1, page: 0.01, seen: false });
+  expect(did).toEqual([[0.3, 0.02, true], look, "drawn", [0.1, 0.01, false], "drawn"]);
 });

@@ -115,6 +115,8 @@ class Match {
   private last = performance.now();
   /** seconds the last frame took, before the graphics card got it */
   private busy = 0;
+  /** the page was hidden at the last frame */
+  private hidden = false;
   private raf = 0;
   private ended = false;
 
@@ -153,8 +155,8 @@ class Match {
   private frame(now: number): void {
     const t0 = performance.now();
     this.raf = requestAnimationFrame((t) => this.frame(t));
-    const all = Math.max(0, (now - this.last) / 1000), dt = Math.min(0.1, all);
-    this.last = now;
+    const all = Math.max(0, (now - this.last) / 1000), dt = Math.min(0.1, all), seen = !this.hidden && !document.hidden;
+    this.last = now; this.hidden = document.hidden;
     const waiting = this.s.wait && this.drivers.some((d) => d.busy) && !this.sim.over;
     const { run, paused } = clock({ paused: this.paused, help: ["controls", "tree"].some((id) => $<HTMLDialogElement>(id).open), waiting });
     if (run) {
@@ -166,7 +168,7 @@ class Match {
     this.ctl.update(dt);
     const { cam } = this.scene;
     sound.frame(this.sim, this.ctl.overlay.viewer, this.ctl.eyes, { x: cam.x, z: cam.z, dist: cam.dist, wide: (cam.unitsPerPixel * cam.w) / 2 }, run && !this.sim.over);
-    this.scene.render(Math.min(1, this.acc / TICK), dt, this.ctl.overlay, { all, page: this.busy });
+    this.scene.render(Math.min(1, this.acc / TICK), dt, this.ctl.overlay, { all, page: this.busy, seen });
     this.rec.look({ selected: this.ctl.overlay.selected, cam, viewer: this.ctl.overlay.viewer, paused, speed: this.speed });
     this.hud.update(dt, { paused: this.paused, speed: this.speed, waiting });
     if (this.sim.over && !this.ended) { this.ended = true; setTimeout(() => this === match && this.finish(), 2600); }
