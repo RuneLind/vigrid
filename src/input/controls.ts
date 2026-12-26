@@ -214,14 +214,14 @@ export class Controls {
     this.canvas.focus();
     getSelection()?.removeAllRanges(); // the browser keeps text marked when the click is on a picture
     this.finger = isFinger(e);
-    if (this.finger) { this.onMap = true; this.shift(e.shiftKey); return this.fingers.down(e.pointerId, e.clientX, e.clientY); }
+    if (this.finger) { this.onMap = true; return this.fingers.down(e.pointerId, e.clientX, e.clientY); }
     const b = e.button === 0 && e.ctrlKey ? 2 : e.button;
     this.down = { b, x: e.clientX, y: e.clientY, world: this.scene.cam.pick(e.clientX, e.clientY), moved: false };
     this.canvas.setPointerCapture(e.pointerId);
   }
 
   private move(e: PointerEvent): void {
-    if (isFinger(e)) { this.shift(e.shiftKey); return this.fingers.move(e.pointerId, e.clientX, e.clientY); }
+    if (isFinger(e)) return this.fingers.move(e.pointerId, e.clientX, e.clientY);
     this.finger = false;
     const px = this.mx, py = this.my;
     this.mx = e.clientX; this.my = e.clientY;

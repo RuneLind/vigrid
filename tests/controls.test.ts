@@ -969,11 +969,12 @@ describe("fingers", () => {
   test("a real Shift counts for a finger too: it adds to the orders, the row and the selection", async () => {
     const t = await field(({ e }) => [e]), { h, e, a, b } = t, shift = { shiftKey: true, pointerType: "touch" }, tap = (p: { x: number; z: number }) => h.tap(p, shift);
     tap(t.free); tap(by(t.free, 80)); expect(told(e)).toEqual(["move", "move"]);
-    h.c.setMode("patrol"); tap(t.free); expect([told(e), h.c.mode]).toEqual([["move", "move", "patrol"], "patrol"]); h.c.setMode(null);
-    const at = t.s.findPlacement("solar", 1024, 1200)!; h.c.startPlace("solar"); tap(at); expect([told(e), h.c.overlay.place?.def]).toEqual([["move", "move", "patrol", "build"], "solar"]);
+    h.c.setMode("attackMove"); tap(t.free); expect([told(e), h.c.mode]).toEqual([["move", "move", "attackMove"], "attackMove"]); h.c.setMode(null);
+    const at = t.s.findPlacement("solar", 1024, 1200)!; h.c.startPlace("solar"); tap(at); expect([told(e), h.c.overlay.place?.def]).toEqual([["move", "move", "attackMove", "build"], "solar"]);
     h.c.select([a.id]); tap(b); expect(t.picked()).toEqual([a.id, b.id]);
     h.c.select([b.id]); h.hold(by(a, -40, -40), 0, { ...shift }); h.c.update(0.4); win.emit("pointermove", { ...shift, clientX: a.x + 40, clientY: a.z + 40, pointerId: 1 }); win.emit("pointerup", { ...shift, clientX: a.x + 40, clientY: a.z + 40, pointerId: 1 }); expect(t.picked().sort()).toEqual([a.id, b.id].sort());
     h.tap(t.free, { pointerType: "touch" }); expect(told(a)).toEqual(["move"]); h.tap(by(t.free, 50), { pointerType: "touch" }); expect(told(a)).toEqual(["move"]); // it was let go of
+    const last = by(t.free, 90); h.hold(last, 0, shift); win.emit("pointerup", { ...shift, shiftKey: false, clientX: last.x, clientY: last.z, pointerId: 1 }); expect(a.orders).toMatchObject([{ t: "move", x: last.x }]); // as with a mouse, what counts is how it is when it lifts
   });
 
   test("a mode called off while the finger is held does nothing more", async () => {
