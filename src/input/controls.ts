@@ -3,6 +3,7 @@ import type { Order, Sim, Unit } from "../sim/sim.ts";
 import type { Overlay, Scene3D } from "../render/scene.ts";
 import { ALL, BOTH } from "../render/sight.ts";
 import type { SoundId } from "../audio/mix.ts";
+import { Fingers, SLOP, isFinger } from "./touch.ts";
 import { readWheel, type WheelPrefs } from "./wheel.ts";
 
 export type Mode = "attackMove" | "patrol" | "guard" | "repair" | "reclaim" | "overcharge" | "move";
@@ -14,6 +15,10 @@ const UPGRADE_KEY = FACTORY_KEYS[6]!;
 const DRAG = 6;
 /** Instead of the number of a button: it is still down, but what it was pressed for is gone. */
 const SPENT = -1;
+/** How near a unit, a wreck or a metal spot one must point, in pixels, with the mouse and with a finger. */
+const NEAR = 11, NEAR_FINGER = 22;
+/** Where a click was, and with which keys. */
+type Click = Pick<PointerEvent, "clientX" | "clientY" | "shiftKey" | "altKey">;
 
 /** What the panel offers to build, and the key for each. A key of "" is none. */
 export interface Choice { def: DefId; key: string }
@@ -36,7 +41,7 @@ export function factoryMenu(sel: Unit[], me: number): { maker: Unit; choices: Ch
 
 export interface Hooks { speed(step: number): void; pause(): void; help(): void; tree(): void; full(): void; changed(): void; sound(id: SoundId): void }
 
-/** Mouse, touchpad and keyboard for the human side (or for a spectator, who can only look). */
+/** Mouse, touchpad, fingers and keyboard for the human side (or for a spectator, who can only look). */
 export class Controls {
   readonly overlay: Overlay;
   mode: Mode | null = null;
@@ -58,6 +63,22 @@ export class Controls {
   private onMap = false;
   private alt = false;
   private off = new AbortController();
+  /** Was it a finger that touched the page last, and not the mouse? */
+  finger = false;
+  /** A finger has no Shift. This stands for it until it is turned off. */
+  queue = false;
+  /** the last place a finger chose for a building was no good, so it stays on show */
+  private missed = false;
+  private fingers = new Fingers({
+    tap: (x, y) => this.tap(x, y),
+    pan: (dx, dy) => { this.missed = false; this.scene.cam.pan(dx, dy); },
+    zoom: (f, x, y) => { this.missed = false; this.scene.cam.zoom(f, x, y); },
+    // from here on it is the left button of a mouse
+    hold: (x, y) => { this.mx = x; this.my = y; this.down = { b: 0, x, y, world: this.scene.cam.pick(x, y), moved: false }; },
+    pull: (x, y) => { const { mx, my } = this; this.mx = x; this.my = y; this.drag(mx, my); },
+    lift: (x, y) => { const d = this.down; if (d?.b === 0 && !d.moved && !this.overlay.place) { this.down = null; this.tap(d.x, d.y); } else this.letUp(this.click(x, y)); },
+    drop: () => { this.down = this.box = null; },
+  });
 
   /** @param side the side the human plays, or -1 for one who only watches */
   constructor(private sim: Sim, private scene: Scene3D, private canvas: HTMLCanvasElement, readonly side: number, private prefs: WheelPrefs, private hooks: Hooks) {
@@ -69,11 +90,13 @@ export class Controls {
     document.addEventListener("wheel", (e) => { if (e.ctrlKey) e.preventDefault(); }, np);
     for (const t of ["gesturestart", "gesturechange", "gestureend"]) document.addEventListener(t, (e) => this.pinchSafari(e as Event & { scale: number }), np);
     canvas.addEventListener("pointerdown", (e) => this.press(e), o);
+    window.addEventListener("pointerdown", (e) => { this.finger = isFinger(e); }, o); // on a button too: what it starts waits for a finger then
     window.addEventListener("pointermove", (e) => this.move(e), o);
     window.addEventListener("pointerup", (e) => this.release(e), o);
+    window.addEventListener("pointercancel", (e) => { if (isFinger(e)) this.fingers.up(e.pointerId, e.clientX, e.clientY, true); }, o);
     canvas.addEventListener("contextmenu", (e) => e.preventDefault(), o);
     window.addEventListener("keydown", (e) => this.key(e), o);
-    window.addEventListener("keyup", (e) => { this.keys.delete(e.key); this.overlay.showOrders = e.shiftKey; this.alt = e.altKey; }, o);
+    window.addEventListener("keyup", (e) => { this.keys.delete(e.key); this.shift(e.shiftKey); this.alt = e.altKey; }, o);
     window.addEventListener("blur", () => this.letGo(), o);
   }
   dispose(): void { this.off.abort(); }
@@ -81,7 +104,10 @@ export class Controls {
   help(): void { this.letGo(); this.hooks.help(); }
   tree(): void { this.letGo(); this.hooks.tree(); }
   /** What is held down counts no more: from now on another window or a dialog has the mouse and the keys. */
-  private letGo(): void { this.keys.clear(); this.down = this.box = this.stroke = this.overlay.line = null; this.overlay.showOrders = false; }
+  private letGo(): void { this.keys.clear(); this.fingers.clear(); this.down = this.box = this.stroke = this.overlay.line = null; this.shift(false); }
+  /** The way of the selected units is on show as long as Shift is down, or what stands for it. */
+  private shift(down: boolean): void { this.overlay.showOrders = down || this.queue; }
+  setQueue(on: boolean): void { this.queue = on; this.shift(false); }
 
   /** The side that takes orders here now. -1 = none: who looks through the eyes of a side that somebody else plays can only look. */
   get me(): number { return this.overlay.plans ? -1 : this.side; }
@@ -98,6 +124,7 @@ export class Controls {
     if (viewer < 0) viewer = this.fog ? BOTH : ALL;
     if (viewer === o.viewer) return;
     this.cancel();
+    this.setQueue(false);
     this.down = this.box = this.stroke = null;
     if (viewer >= 0) o.selected.clear(); // or the panel would tell of units that this side does not see
     o.viewer = viewer; o.plans = viewer >= 0 && viewer !== this.side;
@@ -115,12 +142,24 @@ export class Controls {
   /** Calls off a mode, a placing or an open menu. A button that is down while something is being placed does nothing more after that, or letting go would be a click for whoever is selected. The middle one goes on moving the view. */
   cancel(): void {
     if (this.overlay.place && this.down && this.down.b !== 1) { this.down.b = SPENT; this.box = this.stroke = null; }
+    if (this.overlay.place || this.mode) this.fingers.spend();
     this.mode = null; this.overlay.place = null; this.buildKeys = false; this.hooks.changed();
   }
   setMode(m: Mode | null): void { this.cancel(); this.mode = m; this.hooks.changed(); }
 
+  /** Esc, or the button for it: calls off what was begun, or lets go of the selected units. */
+  escape(): void { if (this.mode || this.overlay.place || this.buildKeys) this.cancel(); else { this.setQueue(false); this.select([]); } }
+  /** The next builder that has nothing to do. */
+  nextIdle(): void {
+    const idle = this.sim.units.filter((u) => u.owner === this.me && !u.dead && u.progress >= 1 && u.def.build && u.def.cls !== "building" && !u.orders.length);
+    const u = idle[this.idleAt++ % Math.max(1, idle.length)];
+    if (u) { this.select([u.id]); this.scene.cam.flyTo(u.x, u.z, Math.min(this.scene.cam.goal, 480)); }
+  }
+  army(): void { this.select(this.sim.units.filter((u) => u.owner === this.me && !u.dead && u.def.weapon && u.def.cls !== "building" && !u.def.build).map((u) => u.id)); }
+
   /** Per frame: held keys, hover and the placement preview. */
   update(dt: number): void {
+    this.fingers.tick(dt);
     const v = dt * 900, k = this.keys;
     const dx = (k.has("ArrowRight") ? v : 0) - (k.has("ArrowLeft") ? v : 0), dy = (k.has("ArrowDown") ? v : 0) - (k.has("ArrowUp") ? v : 0);
     if (dx || dy) this.scene.cam.pan(dx, dy);
@@ -130,9 +169,9 @@ export class Controls {
     const place = this.overlay.place?.def;
     if ((this.buildKeys && !foreman(this.selection, this.me)) || (place && !this.selection.some((u) => u.owner === this.me && starts(u.def, place)))) this.cancel(); // the last builder died, or the last that can build this
     if (this.sim.over && (this.mode || this.overlay.place || this.buildKeys)) this.cancel(); // nobody takes orders any more
-    const over = this.down ? null : this.unitAt(this.mx, this.my);
+    const over = this.down || this.finger ? null : this.unitAt(this.mx, this.my);
     this.overlay.hover = over?.id ?? 0;
-    if (this.overlay.place) this.preview();
+    if (this.overlay.place) { if (this.finger && !this.down && !this.missed) this.overlay.place.at = this.overlay.place.ok = []; else this.preview(); }
     this.overlay.line = this.stroke && !this.mode && !this.overlay.place && this.liners().length > 1 ? this.stroke : null; // if letting go now would use it
     this.overlay.next = this.overlay.showOrders ? this.upcoming() : [];
   }
@@ -141,6 +180,7 @@ export class Controls {
   private upcoming(): Order[] {
     const { place: p, line } = this.overlay;
     if (this.me < 0 || !this.onMap || this.box || this.down?.b === SPENT || (this.down?.b === 2 && (this.mode || p || (this.stroke?.length ?? 0) > 1) && !line)) return [];
+    if (this.finger && !p) return []; // it is nowhere, or it covers what one would see
     if (p) return p.at.filter((_, i) => p.ok[i]).map((q) => ({ t: "build", def: p.def, ...q }));
     if (line && line.length > 1) return [{ t: this.alt ? "attackMove" : "move", ...line[line.length >> 1]! }];
     const o = this.mode ? this.modeOrder(this.mx, this.my) : this.orderAt(this.mx, this.my);
@@ -158,6 +198,7 @@ export class Controls {
   }
   private pinchSafari(e: Event & { scale: number }): void {
     e.preventDefault();
+    if (this.fingers.any) return; // Safari tells of two fingers on the glass this way too
     if (e.type === "gesturestart") this.gesture = e.scale;
     else if (e.type === "gesturechange" && e.scale > 0) {
       const { clientX = this.mx, clientY = this.my } = e as Partial<MouseEvent>;
@@ -171,30 +212,41 @@ export class Controls {
   private press(e: PointerEvent): void {
     this.canvas.focus();
     getSelection()?.removeAllRanges(); // the browser keeps text marked when the click is on a picture
+    this.finger = isFinger(e);
+    if (this.finger) { this.onMap = true; return this.fingers.down(e.pointerId, e.clientX, e.clientY); }
     const b = e.button === 0 && e.ctrlKey ? 2 : e.button;
     this.down = { b, x: e.clientX, y: e.clientY, world: this.scene.cam.pick(e.clientX, e.clientY), moved: false };
     this.canvas.setPointerCapture(e.pointerId);
   }
 
   private move(e: PointerEvent): void {
+    if (isFinger(e)) return this.fingers.move(e.pointerId, e.clientX, e.clientY);
+    this.finger = false;
     const px = this.mx, py = this.my;
     this.mx = e.clientX; this.my = e.clientY;
     this.onMap = e.target === this.canvas;
     this.alt = e.altKey;
-    this.overlay.showOrders = e.shiftKey; // the key may have changed while another window had the keyboard
-    const d = this.down;
+    this.shift(e.shiftKey); // the key may have changed while another window had the keyboard
+    this.drag(px, py);
+  }
+
+  /** The pointer has moved, and a button may be down. @param px where it was before */
+  private drag(px: number, py: number): void {
+    const d = this.down, { mx, my } = this;
     if (!d) return;
-    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > DRAG) d.moved = true;
+    if (Math.hypot(mx - d.x, my - d.y) > (this.finger ? SLOP : DRAG)) d.moved = true;
     if (!d.moved) return;
-    if (d.b === 1) this.scene.cam.pan(px - e.clientX, py - e.clientY);
-    else if (d.b === 0 && !this.overlay.place && !this.mode) this.box = { x0: d.x, y0: d.y, x1: e.clientX, y1: e.clientY };
+    if (d.b === 1) this.scene.cam.pan(px - mx, py - my);
+    else if (d.b === 0 && !this.overlay.place && !this.mode) this.box = { x0: d.x, y0: d.y, x1: mx, y1: my };
     else if (d.b === 2 && this.overlay.selected.size > 1 && this.me >= 0) {
-      const w = this.scene.cam.pick(e.clientX, e.clientY), l = (this.stroke ??= [d.world]), last = l[l.length - 1]!;
+      const w = this.scene.cam.pick(mx, my), l = (this.stroke ??= [d.world]), last = l[l.length - 1]!;
       if (Math.hypot(w.x - last.x, w.z - last.z) > 8) l.push(w);
     }
   }
 
-  private release(e: PointerEvent): void {
+  private release(e: PointerEvent): void { if (isFinger(e)) this.fingers.up(e.pointerId, e.clientX, e.clientY); else this.letUp(e); }
+
+  private letUp(e: Click): void {
     const d = this.down, box = this.box, line = this.stroke;
     this.down = null; this.box = null; this.stroke = null;
     if (!d) return;
@@ -207,6 +259,11 @@ export class Controls {
     if (this.overlay.place) return this.placeNow(e.shiftKey, d);
     if (this.mode) return this.modeClick(e);
     if (box) return this.selectBox(box, e.shiftKey);
+    this.choose(e);
+  }
+
+  /** Selects what is there. */
+  private choose(e: Click): void {
     const u = this.unitAt(e.clientX, e.clientY);
     if (!u) { if (!e.shiftKey) this.select([]); return; }
     const twice = performance.now() - this.lastClick.t < 350 && this.lastClick.id === u.id;
@@ -217,12 +274,28 @@ export class Controls {
     else this.select([u.id], e.shiftKey && this.selection.every((v) => v.owner === u.owner));
   }
 
+  private click(x: number, y: number): Click { return { clientX: x, clientY: y, shiftKey: this.queue, altKey: false }; }
+
+  /** A finger has one kind of click for two buttons: a unit of one's own is selected, and anything else is an order, if somebody is selected who takes one. */
+  private tap(x: number, y: number): void {
+    const e = this.click(x, y);
+    this.mx = x; this.my = y;
+    if (this.overlay.place) return this.placeNow(this.queue, null);
+    if (this.mode) return this.modeClick(e);
+    const heeds = this.me >= 0 && !this.sim.over && this.selection.some((u) => u.owner === this.me && (u.def.cls !== "building" || u.def.build));
+    if (heeds && this.unitAt(x, y)?.owner !== this.me) this.context(x, y, this.queue); else this.choose(e);
+  }
+  /** Where a finger lies that can draw a box now, or null */
+  get held(): { x: number; y: number } | null { const d = this.down; return this.finger && d?.b === 0 && !d.moved && !this.mode && !this.overlay.place ? d : null; }
+
   private onScreen(): Unit[] {
     const b = this.scene.cam.bounds(0);
     return this.sim.units.filter((u) => !u.dead && u.x > b.x0 && u.x < b.x1 && u.z > b.z0 && u.z < b.z1 && this.seen(u));
   }
   private seen(u: Unit): boolean { return this.overlay.viewer < 0 || this.sim.sees(this.overlay.viewer, u);
   }
+
+  private get near(): number { return this.finger ? NEAR_FINGER : NEAR; }
 
   /** Unit under the cursor. Small units get a bigger target, and far out the icon is what counts. */
   unitAt(px: number, py: number): Unit | null {
@@ -232,7 +305,7 @@ export class Controls {
       if (u.dead || (this.overlay.viewer >= 0 && !this.sim.detects(this.overlay.viewer, u))) continue;
       const s = this.scene.cam.project(u.x, u.y + u.def.height * 0.4, u.z);
       if (s.behind) continue;
-      const d = Math.hypot(s.x - px, s.y - py), r = Math.max(11, u.def.radius * scale * 1.1);
+      const d = Math.hypot(s.x - px, s.y - py), r = Math.max(this.near, u.def.radius * scale * 1.1);
       if (d > r) continue;
       const v = d / r + (u.def.cls === "building" ? 0.6 : 0) + (u.owner === this.me ? 0 : 0.1);
       if (v < score) { score = v; best = u; }
@@ -289,20 +362,20 @@ export class Controls {
     if (builders) {
       const wreck = this.wreckAt(w.x, w.z);
       if (wreck) return { t: "reclaim", target: wreck };
-      const spot = this.sim.spotAt(w.x, w.z, Math.max(18, 12 * this.scene.cam.unitsPerPixel));
+      const spot = this.sim.spotAt(w.x, w.z, Math.max(18, (this.near + 1) * this.scene.cam.unitsPerPixel));
       if (spot && this.sim.spotLooksFree(this.me, spot)) return { t: "build", def: "mex", x: spot.x, z: spot.z };
     }
     return { t: "move", x: w.x, z: w.z };
   }
 
   private wreckAt(x: number, z: number): number {
-    let best = 0, bd = Math.max(16, 12 * this.scene.cam.unitsPerPixel);
+    let best = 0, bd = Math.max(16, (this.near + 1) * this.scene.cam.unitsPerPixel);
     const { explored, ghosts } = this.sim.players[this.me]!, stands = (w: { id: number; x: number; z: number }) => { for (const g of ghosts.values()) if (g.x === w.x && g.z === w.z && g.id < w.id) return true; return false; }; // as far as the player knows; an older wreck was there before the building
     for (const w of this.sim.wrecks.values()) { if (!explored[this.sim.nav.cell(w.x, w.z)] || stands(w)) continue; const d = Math.hypot(w.x - x, w.z - z) - w.def.radius * 0.5; if (d < bd) { bd = d; best = w.id; } }
     return best;
   }
 
-  private modeClick(e: PointerEvent): void {
+  private modeClick(e: Click): void {
     const o = this.modeOrder(e.clientX, e.clientY);
     this.answer(o ? this.issue(o, e.shiftKey).takers : 0);
     if (!e.shiftKey) this.setMode(null);
@@ -320,7 +393,7 @@ export class Controls {
   private liners(): Unit[] { return this.selection.filter((u) => u.owner === this.me && u.def.cls !== "building"); }
 
   /** Spread the group along a drawn line. */
-  private orderLine(l: { x: number; z: number }[], e: PointerEvent): void {
+  private orderLine(l: { x: number; z: number }[], e: Click): void {
     const us = this.liners();
     if (us.length < 2) return;
     const len = l.slice(1).map((p, i) => Math.hypot(p.x - l[i]!.x, p.z - l[i]!.z)), total = len.reduce((a, b) => a + b, 0);
@@ -334,7 +407,7 @@ export class Controls {
 
   // ---------------------------------------------------------------- placement
 
-  startPlace(def: DefId): void { this.cancel(); this.overlay.place = { def, at: [], ok: [] }; this.hooks.changed(); }
+  startPlace(def: DefId): void { this.cancel(); this.missed = false; this.overlay.place = { def, at: [], ok: [] }; this.hooks.changed(); }
 
   private preview(d = this.down): void {
     const p = this.overlay.place!, w = this.scene.cam.pick(this.mx, this.my);
@@ -359,6 +432,7 @@ export class Controls {
     let queued = keep, any = false, taken = 0;
     p.at.forEach((q, i) => { if (p.ok[i]) { taken += this.issue({ t: "build", def: p.def, ...q }, queued).takers; queued = any = true; } });
     this.answer(taken, "place");
+    this.missed = !any;
     if (any && !keep) this.cancel();
   }
 
@@ -367,7 +441,7 @@ export class Controls {
   private key(e: KeyboardEvent): void {
     if ((e.target as HTMLElement).closest?.("input, textarea, select, dialog")) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-    this.overlay.showOrders = e.shiftKey;
+    this.shift(e.shiftKey);
     this.alt = e.altKey;
     if (e.metaKey) return;
     const plain = !e.ctrlKey && !e.altKey; // Ctrl+F, D, Z and more are the browser's
@@ -380,7 +454,7 @@ export class Controls {
       return;
     }
     if (k === " ") { e.preventDefault(); this.scene.cam.toggleOverview(this.mx, this.my); return; }
-    if (k === "Escape") { if (this.mode || this.overlay.place || this.buildKeys) this.cancel(); else this.select([]); return; }
+    if (k === "Escape") return this.escape();
     if (k === "?") return this.help();
     if (k === "u" && plain) return this.tree();
     if (k === "f" && !this.buildKeys && plain) return this.hooks.full();
@@ -398,15 +472,9 @@ export class Controls {
     if (GRID_KEYS.includes(k) && builder && this.buildKeys) { const c = builderMenu(builder.def).find((q) => q.key === k); if (c && plain) this.startPlace(c.def); return; }
     const made = menu?.choices.find((c) => c.key === k);
     if (made) { if (plain) this.queueUnit(made.def, e.shiftKey ? 5 : 1); return; }
-    if (k === "Tab") {
-      e.preventDefault();
-      const idle = this.sim.units.filter((u) => u.owner === this.me && !u.dead && u.progress >= 1 && u.def.build && u.def.cls !== "building" && !u.orders.length);
-      const u = idle[this.idleAt++ % Math.max(1, idle.length)];
-      if (u) { this.select([u.id]); this.scene.cam.flyTo(u.x, u.z, Math.min(this.scene.cam.goal, 480)); }
-      return;
-    }
+    if (k === "Tab") { e.preventDefault(); return this.nextIdle(); }
     if (k === "c") { const u = this.sim.commander(this.me); if (u) { this.select([u.id]); this.scene.cam.flyTo(u.x, u.z, Math.min(this.scene.cam.goal, 480)); } return; }
-    if (k === "x") return this.select(this.sim.units.filter((u) => u.owner === this.me && !u.dead && u.def.weapon && u.def.cls !== "building" && !u.def.build).map((u) => u.id));
+    if (k === "x") return this.army();
     if (!sel.some((u) => u.def.cls !== "building")) return;
     if (k === "b" && builder) { this.cancel(); this.buildKeys = true; this.hooks.changed(); }
     else if (k === "s") this.stop();

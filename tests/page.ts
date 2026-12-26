@@ -21,7 +21,7 @@ export class El {
   onclick: ((e: object) => void) | null = null; oncontextmenu: ((e: object) => void) | null = null;
   style = { setProperty() {} };
   clientWidth = 274; clientHeight = 56; checked = false; disabled = false;
-  onpointermove: ((e: object) => void) | null = null; onpointerleave: (() => void) | null = null; onchange: (() => void) | null = null;
+  onpointermove: ((e: object) => void) | null = null; onpointerleave: (() => void) | null = null; onpointerdown: ((e: object) => void) | null = null; onpointerup: (() => void) | null = null; onpointercancel: (() => void) | null = null; onchange: (() => void) | null = null;
   getBoundingClientRect() { return { left: 100, top: 0, width: this.clientWidth, height: this.clientHeight }; }
   constructor(readonly tag: string) {}
   get tagName() { return this.tag.toUpperCase(); }

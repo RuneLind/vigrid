@@ -79,6 +79,17 @@ In a match it also has how many of each you have, and what you cannot make yet i
 | Shift | add to the selection, queue orders, and see the way the selected units will take |
 | F | full screen, on and off |
 
+| iPad or another touch screen | |
+|---|---|
+| Tap your own unit | select it, and twice for all of that type in view |
+| Tap anything else | order for the selected units: move, attack, reclaim, build an extractor |
+| Drag | pan |
+| Two fingers | zoom and pan |
+| Hold, then drag | box select, or place a row of buildings |
+| Hold a unit in a factory | take one off the queue |
+
+Buttons at the right edge stand in for keys: the next idle builder, the whole army, Queue (as Shift) and Cancel or Deselect. To repair or guard a unit of your own, use the button first, as a tap alone selects it. The layout is made for a tablet. On a phone the panels cover most of the map.
+
 A mouse wheel zooms. All keys are listed under **Controls** in the match, with the zoom speed, the sound volume and mute.
 
 ## Through the other side's eyes
@@ -160,7 +171,7 @@ Esc goes back. Only the game's own page can read recordings from the server.
 | `src/record/` | writes a match down, and reads it again. The log is described in `log.ts`, the drawing in `drawing.ts`, and `story.ts` turns a log into turns, orders, units and totals |
 | `src/audio/` | the sounds, computed in code; what is heard, how loud and from which side |
 | `src/render/` | three.js: terrain, instanced models, strategic icons, particles, camera |
-| `src/input/`, `src/ui/` | touchpad, mouse and keyboard; panels, minimap, graphs, the tech tree and the pages of recorded matches |
+| `src/input/`, `src/ui/` | touchpad, mouse, fingers and keyboard; panels, minimap, graphs, the tech tree and the pages of recorded matches |
 | `server/` | serves the page and holds the LLM sessions |
 
 `bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`. After a change to them, run `bun scripts/fights.ts`: armies of equal price fight it out, and it fails if a unit no longer beats what it is meant to beat. After a change to the match itself or to the recorder, run `bun scripts/check-recording.ts`: it plays 20 maps and checks that a recording leaves the match as it was, gives the same match again, and holds all that happened and all that is drawn. `--size large` plays them on large maps, and `--outset economy` with a small economy from the start.

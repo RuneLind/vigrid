@@ -15,8 +15,8 @@ afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Rec
 let last: { dispose(): void } | null = null;
 /** The player's hands on a map seen from straight above, where one pixel is one unit of ground. */
 async function hands(s: Sim, sel: Unit[], side = 0) {
-  const { Controls } = await import("../src/input/controls.ts"), canvas = target(), heard: string[] = [];
-  const cam = { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false }), bounds: () => ({ x0: 0, z0: 0, x1: s.map.size.world, z1: s.map.size.world }) };
+  const { Controls } = await import("../src/input/controls.ts"), canvas = target(), heard: string[] = [], went: string[] = [];
+  const cam = { unitsPerPixel: 1, pick: (x: number, z: number) => ({ x, z }), project: (x: number, _: number, z: number) => ({ x, y: z, behind: false }), bounds: () => ({ x0: 0, z0: 0, x1: s.map.size.world, z1: s.map.size.world }), pan: (x: number, y: number) => went.push(`pan ${x} ${y}`), zoom: (f: number, x: number, y: number) => went.push(`zoom ${f} at ${x} ${y}`) };
   const c = new Controls(s, { cam } as unknown as Scene3D, canvas as unknown as HTMLCanvasElement, side, {} as never, { speed() {}, pause() {}, help: () => heard.push("help"), tree: () => heard.push("tree"), full: () => heard.push("full"), changed() {}, sound: (id) => heard.push(id) });
   last?.dispose(); last = c; // or those of the test before would hear the same keys
   c.select(sel.map((u) => u.id));
@@ -35,6 +35,18 @@ async function hands(s: Sim, sel: Unit[], side = 0) {
     hold(p: { x: number; z: number }, button: number, more = {}) { canvas.emit("pointerdown", at(p, { button, ...more })); c.update(0); },
     /** a plain click, as a mode waits for */
     tap(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 0, shiftKey: false, ...more })); win.emit("pointerup", at(p, { button: 0, shiftKey: false, ...more })); },
+    /** how the view was moved since the last time somebody asked */
+    went: () => went.splice(0),
+    /** fingers on the glass, each with a number of its own */
+    finger: {
+      down(p: { x: number; z: number }, pointerId = 1) { canvas.emit("pointerdown", at(p, { button: 0, shiftKey: false, pointerType: "touch", pointerId })); },
+      move(p: { x: number; z: number }, pointerId = 1) { win.emit("pointermove", at(p, { button: -1, shiftKey: false, pointerType: "touch", pointerId })); c.update(0); },
+      up(p: { x: number; z: number }, pointerId = 1) { win.emit("pointerup", at(p, { button: 0, shiftKey: false, pointerType: "touch", pointerId })); c.update(0); },
+      off(p: { x: number; z: number }, pointerId = 1) { win.emit("pointercancel", at(p, { button: 0, shiftKey: false, pointerType: "touch", pointerId })); c.update(0); },
+      tap(p: { x: number; z: number }) { this.down(p); this.up(p); },
+      /** down for long enough to be more than a tap */
+      hold(p: { x: number; z: number }) { this.down(p); c.update(0.2); c.update(0.2); },
+    },
     /** a click with two fingers */
     click(p: { x: number; z: number }, more = {}) { canvas.emit("pointerdown", at(p, { button: 2, ...more })); win.emit("pointerup", at(p, { button: 2, ...more })); },
   };
@@ -838,3 +850,105 @@ describe("through the eyes of the other side", () => {
 function canvasBox(h: Awaited<ReturnType<typeof hands>>, a: { x: number; z: number }, b: { x: number; z: number }): void {
   h.hold(a, 0); h.pull([b]); h.drop(b, { button: 0, shiftKey: false });
 }
+
+describe("fingers", () => {
+  const by = (p: { x: number; z: number }, x: number, z = 0) => ({ x: p.x + x, z: p.z + z }), told = (u: Unit) => u.orders.map((o) => o.t);
+  /** An engineer and two tanks, far enough from each other and from everything else for a finger. */
+  const field = async (sel: (t: { e: Unit; a: Unit; b: Unit }) => Unit[]) => {
+    const s = new Sim(7, [{ name: "A" }, { name: "B" }]), p = { x: 1024, z: 1000 }, e = s.spawn("engineer", 0, p.x, p.z, 1), a = s.spawn("tank", 0, p.x + 100, p.z, 1), b = s.spawn("tank", 0, p.x + 200, p.z, 1);
+    s.step();
+    const t = { s, e, a, b }, h = await hands(s, sel(t)); h.heard();
+    return { ...t, h, f: h.finger, picked: () => h.c.selection.map((u) => u.id), free: { x: p.x + 60, z: p.z + 120 } };
+  };
+
+  test("a tap selects one's own unit, sends the selected anywhere else, and deselects when nobody takes orders", async () => {
+    const t = await field(() => []), { f, a, b, h } = t;
+    f.tap(by(a, 15)); expect([t.picked(), a.orders]).toEqual([[a.id], []]); // a finger is not that exact; a mouse has 11 pixels
+    f.tap(t.free); expect([t.picked(), a.orders]).toMatchObject([[a.id], [{ t: "move", x: t.free.x, z: t.free.z }]]);
+    f.tap(b); expect([t.picked(), told(a)]).toEqual([[b.id], ["move"]]); // with a mouse the other button would guard it
+    const foe = t.s.spawn("tank", 1, 1024, 1090, 1); for (let i = 0; i < 10; i++) t.s.step(); // until it is seen
+    f.tap(foe); expect([t.picked(), b.orders]).toMatchObject([[b.id], [{ t: "attack", target: foe.id }]]);
+    h.c.select([]); f.tap(foe); expect(t.picked()).toEqual([foe.id]);
+    f.tap(t.free); expect(t.picked()).toEqual([]);
+    const solar = t.s.spawn("solar", 0, 1200, 1200, 1); f.tap(solar); expect(t.picked()).toEqual([solar.id]); f.tap(t.free); expect(t.picked()).toEqual([]);
+  });
+
+  test("two taps select all of that type, and a tap with a factory selected sets its rally point", async () => {
+    const t = await field(() => []), { f, a, b } = t;
+    f.tap(a); f.tap(a); expect(t.picked()).toEqual([a.id, b.id]);
+    const plant = t.s.spawn("land_factory", 0, 1300, 1300, 1);
+    t.h.c.select([plant.id]); f.tap(t.free); expect([t.picked(), plant.rally]).toMatchObject([[plant.id], { x: t.free.x, z: t.free.z }]);
+  });
+
+  test("one finger moves the map from where it went down, two zoom around their middle, and none of it is an order", async () => {
+    const t = await field(({ a }) => [a]), { f, h, a } = t, p = t.free;
+    f.down(p); f.move(by(p, 6)); expect(h.went()).toEqual([]);
+    f.move(by(p, 30, 5)); f.move(by(p, 40, 5)); expect(h.went()).toEqual(["pan -30 -5", "pan -10 0"]);
+    f.up(by(p, 40, 5));
+    f.down({ x: 100, z: 300 }, 1); f.down({ x: 200, z: 300 }, 2); f.move({ x: 300, z: 300 }, 2);
+    expect(h.went()).toEqual(["pan -50 0", "zoom 0.5 at 200 300"]);
+    page.emit("gesturestart", { type: "gesturestart", scale: 1, preventDefault() {} }); page.emit("gesturechange", { type: "gesturechange", scale: 2, preventDefault() {} }); // Safari says it once more
+    expect(h.went()).toEqual([]);
+    f.up({ x: 100, z: 300 }, 1); f.move({ x: 310, z: 300 }, 2); expect(h.went()).toEqual(["pan -10 0"]); // no jump when one of them lifts
+    f.up({ x: 310, z: 300 }, 2);
+    expect([a.orders, t.picked(), h.c.box, h.heard()]).toEqual([[], [a.id], null, []]);
+  });
+
+  test("a finger that lies still can draw a box, and one that lifts again was a slow tap", async () => {
+    const t = await field(() => []), { f, h, a, b, e } = t;
+    f.hold(by(e, -60, -60)); expect([h.c.held !== null, h.c.box]).toEqual([true, null]);
+    f.move(by(b, 60, 60)); expect([h.c.held, h.c.box !== null, h.went()]).toEqual([null, true, []]);
+    f.up(by(b, 60, 60)); expect([t.picked(), h.c.box]).toEqual([[a.id, b.id], null]); // the army, without the engineer
+    f.hold(t.free); f.up(t.free); expect([t.picked(), told(a), told(b)]).toEqual([[a.id, b.id], ["move"], ["move"]]);
+    f.hold(by(e, -60, -60)); f.move(e); f.down(t.free, 2); expect(h.c.box).toBeNull(); // a second finger means the map
+    f.up(e); f.up(t.free, 2); expect(t.picked()).toEqual([a.id, b.id]);
+    f.hold(by(e, -60, -60)); f.move(e); f.off(e); expect([h.c.box, t.picked()]).toEqual([null, [a.id, b.id]]);
+    h.c.select([a.id]); a.orders = []; f.down(t.free); f.off(t.free); expect(a.orders).toEqual([]); // the browser took it
+  });
+
+  test("a building goes where one taps or where a held finger lifts, a row where it is drawn, and a bad place stays on show", async () => {
+    const t = await field(({ e }) => [e]), { f, h, e, s } = t, at = s.findPlacement("solar", 1024, 1200)!, place = () => { h.c.update(0); return h.c.overlay.place?.ok ?? null; };
+    win.emit("pointerdown", { pointerType: "touch" }); h.c.startPlace("solar"); expect(place()).toEqual([]); // with a finger on its button, so it is nowhere yet
+    f.down(at); expect(place()).toEqual([]); f.move(by(at, 50)); f.up(by(at, 50)); expect([place(), e.orders]).toEqual([[], []]); // only the map was moved
+    f.tap(at); expect([place(), e.orders]).toEqual([null, [{ t: "build", def: "solar", ...at }]]);
+    e.orders = []; h.c.startPlace("solar"); f.hold(at); expect(place()).toEqual([true]); f.up(at); expect([place(), e.orders]).toEqual([null, [{ t: "build", def: "solar", ...at }]]);
+    e.orders = []; h.c.startPlace("solar"); f.hold(at); f.move(by(at, 120)); const row = place()!; f.up(by(at, 120)); expect([row.length > 1, e.orders.length]).toEqual([true, row.filter(Boolean).length]);
+    e.orders = []; h.c.startPlace("solar"); h.heard();
+    let bad = { x: 0, z: 0 }; for (let x = 100; x < 1900; x += 16) for (let z = 100; z < 1900; z += 16) { const q = s.snap("solar", x, z); if (!s.canPlace("solar", q.x, q.z)) bad = q; } // a cliff or water
+    f.tap(bad); expect([h.heard(), place(), e.orders]).toEqual([["refused"], [false], []]);
+    f.down(t.free); f.move(by(t.free, 40)); f.up(by(t.free, 40)); expect(place()).toEqual([]); // it would slide along with the glass
+  });
+
+  test("a mode takes the next tap, and a tap whose building or mode was called off meanwhile does nothing", async () => {
+    const t = await field(({ a }) => [a]), { f, h, a, b, e } = t;
+    h.c.setMode("guard"); f.tap(b); expect([a.orders, h.c.mode, t.picked()]).toEqual([[{ t: "guard", target: b.id }], null, [a.id]]);
+    h.c.setMode("move"); f.tap(b); expect(a.orders).toMatchObject([{ t: "move", x: b.x, z: b.z }]);
+    a.orders = []; h.c.setMode("patrol"); f.down(t.free); h.c.escape(); f.up(t.free); expect([a.orders, t.picked()]).toEqual([[], [a.id]]);
+    h.c.select([e.id]); h.c.startPlace("solar"); f.hold(t.free); h.c.escape(); f.up(t.free); expect([e.orders, t.picked()]).toEqual([[], [e.id]]);
+  });
+
+  test("Queue stands for Shift until it is turned off, let go of, or the match is seen through other eyes", async () => {
+    const t = await field(({ a }) => [a]), { f, h, a, b } = t, c = h.c;
+    c.setQueue(true); expect(c.overlay.showOrders).toBe(true);
+    f.tap(t.free); f.tap(by(t.free, 80)); expect(told(a)).toEqual(["move", "move"]);
+    f.tap(b); expect(t.picked()).toEqual([a.id, b.id]); f.tap(b); // too soon to be a tap of its own: both tanks
+    c.setQueue(false); f.tap(t.free); expect([told(a), c.overlay.showOrders]).toEqual([["move"], false]);
+    c.setQueue(true); c.setMode("patrol"); c.escape(); expect([c.queue, c.mode]).toEqual([true, null]);
+    c.escape(); expect([c.queue, t.picked()]).toEqual([false, []]);
+    c.setQueue(true); c.look(1); expect(c.queue).toBe(false);
+    f.tap(b); f.tap(t.free); expect(told(b)).toEqual(["move"]); // from before: who only looks gives no orders
+  });
+
+  test("the mouse is as exact as before after a finger, and a finger does not hover", async () => {
+    const t = await field(() => []), { f, h, a } = t;
+    f.tap(a); expect(h.c.overlay.hover).toBe(0);
+    h.over(a); expect(h.c.overlay.hover).toBe(a.id); h.over(by(a, 18)); expect(h.c.overlay.hover).toBe(0);
+    h.tap(t.free); expect([t.picked(), a.orders]).toEqual([[], []]); // the left button deselects
+  });
+
+  test("a dialog or another window ends what the fingers did", async () => {
+    const t = await field(({ a }) => [a]), { f, h, a } = t;
+    for (const end of [() => h.c.help(), () => win.emit("blur")]) { f.down(t.free); end(); f.up(t.free); f.hold(t.free); f.move(by(t.free, 90)); end(); f.up(by(t.free, 90)); }
+    expect([a.orders, h.c.box, t.picked()]).toEqual([[], null, [a.id]]);
+  });
+});

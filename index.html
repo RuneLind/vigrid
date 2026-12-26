@@ -33,7 +33,13 @@
   </section>
   <section class="preview">
     <canvas id="preview" width="512" height="512" aria-label="Map preview"></canvas>
-    <dl class="keys">
+    <dl class="keys for-touch">
+      <dt>Tap</dt><dd>select your own unit, or send the selected ones: move, attack, reclaim</dd>
+      <dt>Drag</dt><dd>move across the map</dd>
+      <dt>Two fingers</dt><dd>zoom, from one tank to the whole map</dd>
+      <dt>Hold, then drag</dt><dd>select all in a box</dd>
+    </dl>
+    <dl class="keys for-keys">
       <dt>Pinch</dt><dd>zoom at the cursor, from one tank to the whole map</dd>
       <dt>Two-finger scroll</dt><dd>move across the map</dd>
       <dt>Space</dt><dd>overview, and back down to the cursor</dd>
@@ -59,6 +65,7 @@
   <aside id="right"><div id="llms"></div><section id="graphs" class="graphs" aria-label="How each side does" hidden></section></aside>
   <div id="toasts" aria-live="polite"></div>
   <nav id="view" aria-label="Whose eyes you look through"></nav>
+  <nav id="touch" class="for-touch" aria-label="Commands"></nav>
   <canvas id="mini" width="400" height="400" aria-label="Minimap"></canvas>
   <div id="dock">
     <div id="hint" hidden></div>
@@ -68,7 +75,17 @@
 
 <dialog id="controls">
   <h2>Controls</h2>
-  <div class="cols">
+  <dl class="keys for-touch">
+    <dt>Tap your own unit</dt><dd>select it. Twice: all of that type in view</dd>
+    <dt>Tap anything else</dt><dd>order for the selection: move, attack, reclaim, build an extractor</dd>
+    <dt>Drag</dt><dd>move across the map</dd>
+    <dt>Two fingers</dt><dd>zoom and move</dd>
+    <dt>Hold, then drag</dt><dd>select all in a box, or place a row of buildings</dd>
+    <dt>Hold a unit in a factory</dt><dd>take one off the queue. On an upgrade: cancel it</dd>
+    <dt>Queue</dt><dd>orders wait for their turn, and a unit you tap is added to the selection</dd>
+    <dt>Repair, Guard, Move</dt><dd>for a unit of your own, as a tap alone selects it</dd>
+  </dl>
+  <div class="cols for-keys">
     <dl class="keys">
       <dt>Pinch</dt><dd>zoom at the cursor</dd>
       <dt>Two-finger scroll</dt><dd>pan, or zoom if you choose it below</dd>
@@ -102,8 +119,8 @@
     </dl>
   </div>
   <div class="prefs">
-    <label>Two-finger scroll <select id="pref-scroll"><option value="pan">moves the map</option><option value="zoom">zooms</option></select></label>
-    <label>Zoom speed <input id="pref-zoom" type="range" min="0.4" max="2.5" step="0.1"></label>
+    <label class="for-keys">Two-finger scroll <select id="pref-scroll"><option value="pan">moves the map</option><option value="zoom">zooms</option></select></label>
+    <label class="for-keys">Zoom speed <input id="pref-zoom" type="range" min="0.4" max="2.5" step="0.1"></label>
     <label>Sound volume <input id="pref-volume" type="range" min="0" max="1" step="0.05"></label>
     <label><input id="pref-mute" type="checkbox"> Mute</label>
   </div>
