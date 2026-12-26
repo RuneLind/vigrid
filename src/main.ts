@@ -2,7 +2,6 @@ import { version } from "../server/version.ts" with { type: "macro" };
 import { SkirmishAI, levelIncome, type Level } from "./ai/skirmish.ts";
 import { Sound, type SoundPrefs } from "./audio/audio.ts";
 import { Controls } from "./input/controls.ts";
-import { crowdTaps } from "./input/touch.ts";
 import type { WheelPrefs } from "./input/wheel.ts";
 import { GAPS, modelName } from "./llm/choices.ts";
 import { LlmDriver } from "./llm/driver.ts";
@@ -252,7 +251,6 @@ $<HTMLInputElement>("pref-mute").onchange = (e) => { prefs.muted = (e.target as 
 for (const t of ["pointerdown", "pointerup"]) addEventListener(t, () => match && sound.unlock()); // with a finger only the second counts as a click. some browsers put sound to sleep by themselves
 // a focused button or checkbox would swallow Space and letters meant for the match
 $("hud").addEventListener("click", (e) => { if ((e.target as HTMLElement).closest("button, input[type=checkbox]") && $("hud").contains(document.activeElement)) (document.activeElement as HTMLElement).blur(); }); // not what has the focus in a dialog that it opened
-crowdTaps(document);
 addEventListener("resize", () => match?.resize());
 document.addEventListener("keydown", keepEsc);
 // in a match the controls listen for this key
