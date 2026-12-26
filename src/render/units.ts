@@ -553,7 +553,7 @@ export const units: Partial<Record<DefId, Plan>> = {
   },
 
   fenrir: {
-    ty: 25.5, tz: 9.5, ends: [{ on: "turret", y: 5.5, z: 12, r: 10 }, { on: "body", y: 20.5, z: -24.5, r: 9 }],
+    ty: 25.5, tz: 9.5, ends: [{ on: "turret", y: 7, z: 11, r: 10.5 }, { on: "turret", y: 3, z: 1, r: 8 }, { on: "body", y: 21, z: -14, r: 10 }, { on: "body", y: 20.5, z: -25, r: 8.5 }],
     body: (k) => {
       // a deep chest, a thin waist and high hind quarters
       k.prism([[-7.5, -4.6], [-4, -6.8], [5, -7], [8.4, -3.4], [8, 2.6], [3, 5.4], [-7.5, 4.2]], 9.6, 0, 21.4, 4.8, DARK, { bevel: 0.5 }).prism([[-6, -3], [6, -3.8], [6, 3.8], [-6, 3.2]], 6.4, 0, 21.4, -5.6, DARK, { bevel: 0.4 }).prism([[-7.4, -0.6], [-3.4, -5.2], [3.6, -4.6], [5.4, -0.4], [4.4, 3.6], [-4, 3.8], [-7, 2]], 9, 0, 21, -13, DARK, { bevel: 0.5 });

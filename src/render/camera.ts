@@ -70,11 +70,11 @@ export class StrategicCamera {
     return { x: g.x, y, z: g.z };
   }
 
-  project(x: number, y: number, z: number): { x: number; y: number; behind: boolean } {
+  project(x: number, y: number, z: number): { x: number; y: number; behind: boolean; /** pixels per unit at that depth */ scale: number } {
     const p = this.position(), t = this.tilt, s = Math.sin(t), c = Math.cos(t);
     const dx = x - p.x, dy = y - p.y, dz = z - p.z;
     const f = -s * dy - c * dz, u = c * dy - s * dz;
-    return { x: (dx / (f * TAN * (this.w / this.h)) + 1) * 0.5 * this.w, y: (1 - u / (f * TAN)) * 0.5 * this.h, behind: f <= 1 };
+    return { x: (dx / (f * TAN * (this.w / this.h)) + 1) * 0.5 * this.w, y: (1 - u / (f * TAN)) * 0.5 * this.h, behind: f <= 1, scale: this.h / (2 * TAN * f) };
   }
 
   /** factor > 1 zooms out. */
