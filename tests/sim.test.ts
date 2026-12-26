@@ -900,7 +900,7 @@ describe("the script's upgrades", () => {
   };
 
   test("what can only hit aircraft neither stops an upgrade nor calls it off", () => {
-    const goes = [["fighter", true], ["flak", true], ["aa_tower", true], ["scout", true], ["tank", false], ["bomber", false], ["bastion", false]] as const;
+    const goes = [["fighter", true], ["flak", true], ["heavy_flak", true], ["aa_tower", true], ["scout", true], ["tank", false], ["bomber", false], ["bastion", false]] as const;
     expect(goes.map(([id]) => [id, ...holds([id], 350, true)])).toEqual(goes.map(([id, on]) => [id, on, on]));
   });
 
@@ -1017,6 +1017,11 @@ describe("the script's upgrades", () => {
     // 3.6 Skjolds
     expect([against("land_factory_2", "bomber", 4).asks(), against("land_factory_2", "bomber", 3).asks(), against("land_factory_2", "bomber", 4, ["flak"]).asks(), against("land_factory_2", "bomber", 5, ["flak"]).asks()]).toEqual(["heavy_flak", "flak", "flak", "heavy_flak"]);
     expect([against("land_factory", "bomber", 4).asks(), against("land_factory_2", "fighter", 4).asks()]).toEqual(["flak", "flak"]); // it takes the upgrade, and fighters do an army no harm
+  });
+
+  test("aircraft on radar alone call for a Heimdall too, once a bomber has been seen", () => {
+    const asks = (seen: number) => { const t = against("land_factory_2", "bomber", seen); for (let i = seen; i < 4; i++) near(t, "bomber", 480, false, -400 - i * 15); const got = t.asks(); return [t.s.units.filter((u) => u.def.id === "bomber" && t.s.sees(0, u)).length, got]; };
+    expect([asks(1), asks(0)]).toEqual([[1, "heavy_flak"], [0, "flak"]]);
   });
 
   test("anti-air counts by metal: as much of it as a Skjold for each aircraft, in Skjolds, in Heimdalls or in both", () => {
@@ -1343,7 +1348,7 @@ describe("the script's upgrades", () => {
 
   test("only what can hurt an extractor stops its upgrade: nothing that just hits aircraft, and no scout", () => {
     const stops = (...ids: DefId[]) => ids.filter((id) => beside("seen", id) === "next");
-    expect(stops("fighter", "flak", "aa_tower", "scout", "engineer")).toEqual([]);
+    expect(stops("fighter", "flak", "heavy_flak", "aa_tower", "scout", "engineer")).toEqual([]);
     expect(stops("raider", "tank", "bomber", "bastion", "commander")).toEqual(["raider", "tank", "bomber", "bastion", "commander"]);
   });
 
@@ -1740,10 +1745,10 @@ describe("the script's upgrades", () => {
       u.dead = true; const next = t.put("engineer_2"); t.look(); expect(t.to(next)).toBe(0);
     });
 
-    test("in a match it gets to a fusion plant, a Forge and a Jotun", () => {
-      const s = duel(134), ai = [0, 1].map((p) => new SkirmishAI(s, p, "normal")), got = new Set<string>();
+    test("in a match it gets to a fusion plant, a Forge and a Jotun, also when it makes Heimdalls on the way", () => {
+      const s = duel(190), ai = [0, 1].map((p) => new SkirmishAI(s, p, "normal")), got = new Set<string>();
       while (!s.over && s.tick < 12000 && !got.has("jotun")) { ai.forEach((a) => a.tick()); s.step(); s.fx.length = 0; for (const u of s.units) if (u.progress >= 1) got.add(u.def.id); }
-      expect(["engineer_2", "fusion", "forge", "jotun"].filter((id) => !got.has(id))).toEqual([]);
+      expect(["heavy_flak", "engineer_2", "fusion", "forge", "jotun"].filter((id) => !got.has(id))).toEqual([]);
     }, 60000);
   });
 

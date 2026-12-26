@@ -46,7 +46,7 @@ describe("what the script is asked for", () => {
     expect(() => read(["tank:commander", "3500"])).toThrow("not a pair");
     expect(() => read(["tank:nobody"])).toThrow("not a pair");
     for (const parts of ["*0", "*", "*-1", "*1.5", "*2*2", "*x"]) expect(() => read([`tank${parts}:tank`])).toThrow("not a pair");
-    expect(() => read(["tank*19+sniper*1:tank", "2800"])).toThrow("2800 metal buys no sniper in tank*19+sniper*1: its share is 140");
+    expect(() => read(["tank*19+sniper*1:tank", "2800"])).toThrow("2800 metal buys no sniper in tank*19+sniper*1: its share is 140 and one costs 520");
   });
 
   test("and takes the rest", () => {

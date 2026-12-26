@@ -264,7 +264,7 @@ export class SkirmishAI {
       if (f === next) { make(first); continue; }
       if (few || (n("engineer") < eng && this.rng.next() < 0.5)) { make("engineer"); continue; }
       if (n("scout") < 1 && this.rng.next() < 0.5) { make("scout"); continue; }
-      // A Heimdall only when as much is missing as one costs: that won 667 of 1000 matches against early bombers, and one already for two aircraft 650. None before it has seen a bomber: fighters do an army no harm
+      // A Heimdall only when as much is missing as one costs: that won 667 of 1000 matches against early bombers, as good as with Skjolds alone (670), and one already for two aircraft 650. None before it has seen a bomber: fighters do an army no harm
       if (short(airThreat)) { make(this.bombers && f.def.id === "land_factory_2" && lack(airThreat) >= DEFS.heavy_flak.metal ? "heavy_flak" : "flak"); continue; }
       if (f.def.id === "land_factory_2") {
         // an Ull is no use against anything but Berserks
