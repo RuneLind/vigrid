@@ -277,7 +277,8 @@ test("the panel follows the match and the selection", async () => {
   const t = s.spawn("tank", 0, b.x + 60, b.z + 60, 1), foe = s.spawn("tank", 1, b.x + 90, b.z + 60, 1);
   foe.hp -= 100;
   h.ctl.selection = [t]; h.draw();
-  expect(h.all().map((e) => e.textContent)).toEqual(["AAttack", "PPatrol", "GGuard", "SStop"]);
+  expect(h.all().map((e) => e.textContent)).toEqual(["MMove", "AAttack", "PPatrol", "GGuard", "SStop"]);
+  expect(h.button("Move").className).toBe("for-touch"); // the style hides it where there is a mouse
   expect($("info").textContent).toBe(`${tank}${DEFS.tank.role}1550 of 1550 hit points`);
   h.ctl.selection = [foe]; h.draw();
   expect(h.all().map((e) => e.textContent)).toEqual([]);
@@ -518,4 +519,26 @@ test("the small map, the letters along the edges and a click on the small map fi
     press(); cam.overview = false; press();
     expect([name, flown]).toEqual([name, [[world, world / 2, 700], [world, world / 2, undefined]]]);
   }
+});
+
+test("a finger that lies on a unit in a factory takes one away, and lifting it then adds none", async () => {
+  const { s, f } = setup(), h = await panel(s, [f]), tank = h.button(DEFS.tank.name), touch = { pointerType: "touch" }, wait = () => new Promise((r) => setTimeout(r, 420));
+  tank.onpointerdown!(touch); tank.onpointerup!(); tank.onclick!({}); await wait(); expect(h.asked.splice(0)).toEqual(["queue tank 1"]);
+  tank.onpointerdown!(touch); await wait(); tank.oncontextmenu!({ ...touch, preventDefault() {} }); tank.onpointerup!(); tank.onclick!({}); expect(h.asked.splice(0)).toEqual(["queue tank -1"]); // Android has a menu for it as well
+  tank.onpointerdown!(touch); tank.onpointercancel!(); await wait(); // the list was scrolled
+  tank.onpointerdown!({ pointerType: "mouse" }); await wait(); expect(h.asked.splice(0)).toEqual([]);
+  tank.onclick!({}); expect(h.asked.splice(0)).toEqual(["queue tank 1"]);
+  tank.onpointerdown!(touch); h.ctl.selection = [s.commander(0)!]; h.draw(); await wait(); expect(h.asked.splice(0)).toEqual([]); // the button is gone
+});
+
+test("the buttons for a finger go with who plays, and the last one is a new one when it says something else", async () => {
+  const { s, b } = setup(), h = await panel(s, [b], { queue: false, finger: true, escape: () => h.asked.push("escape"), setQueue: (on: boolean) => { h.ctl.queue = on; }, nextIdle: () => h.asked.push("idle"), army: () => h.asked.push("army") }) as Awaited<ReturnType<typeof panel>> & { ctl: { queue: boolean } };
+  const bar = () => $("touch").children, says = () => bar().map((k) => k.textContent);
+  expect([says(), $("touch").hidden]).toEqual([["Idle builder", "Army", "Queue", "Deselect"], false]);
+  for (const k of [0, 1, 3]) bar()[k]!.onclick!({});
+  expect(h.asked.splice(0)).toEqual(["idle", "army", "escape"]);
+  bar()[2]!.onclick!({}); h.draw(); expect([h.ctl.queue, bar()[2]!.className, $("hint").hidden]).toEqual([true, "on", false]);
+  bar()[2]!.onclick!({}); h.draw(); expect([h.ctl.queue, bar()[2]!.className, $("hint").hidden]).toEqual([false, "", true]);
+  const off = bar()[3]; h.ctl.mode = "patrol"; h.draw(); expect([says()[3], bar()[3] === off, $("hint").textContent]).toEqual(["Cancel", false, "Tap patrol points, Queue for several"]);
+  h.ctl.mode = null; h.ctl.me = -1; h.draw(); expect($("touch").hidden).toBe(true);
 });
