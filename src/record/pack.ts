@@ -4,7 +4,7 @@ const through = async (b: Uint8Array<ArrayBuffer>, how: CompressionStream | Deco
 
 /** A recording in one file: a line of JSON with the length of both parts, then log.jsonl and drawing.bin, all of it gzipped. */
 export function pack({ log, drawing }: Pick<Recorder, "log" | "drawing">): Promise<Uint8Array<ArrayBuffer>> {
-  const head = new TextEncoder().encode(`${JSON.stringify({ vigrid: 1, log: log.size, drawing: drawing.size })}\n`), all = new Uint8Array(head.length + log.size + drawing.size);
+  const head = new TextEncoder().encode(`${JSON.stringify({ idavoll: 1, log: log.size, drawing: drawing.size })}\n`), all = new Uint8Array(head.length + log.size + drawing.size);
   all.set(head); all.set(log.from(), head.length); all.set(drawing.from(), head.length + log.size);
   return through(all, new CompressionStream("gzip"));
 }
@@ -28,7 +28,7 @@ const PIECE = 1 << 11;
 /** Throws when it is not a recording. One that was cut off gives what there is, and is not `whole`. */
 export async function unpack(file: Uint8Array<ArrayBuffer>): Promise<{ log: string; drawing: Uint8Array; whole: boolean }> {
   const { all, whole } = await unzip(file), from = all.indexOf(10) + 1, text = new TextDecoder();
-  const head = ((): { vigrid?: number; log: number; drawing: number } | null => { try { return JSON.parse(text.decode(all.subarray(0, Math.min(from, 200)))); } catch { return null; } })();
-  if (head?.vigrid !== 1) throw new Error("this is not a recording of Vigrid");
+  const head = ((): { idavoll?: number; /** what the game was called until December 2026 */ vigrid?: number; log: number; drawing: number } | null => { try { return JSON.parse(text.decode(all.subarray(0, Math.min(from, 200)))); } catch { return null; } })();
+  if (!head || (head.idavoll ?? head.vigrid) !== 1) throw new Error("this is not a recording of Idavoll");
   return { log: text.decode(all.subarray(from, from + head.log)), drawing: all.subarray(from + head.log, from + head.log + head.drawing), whole: whole && all.length === from + head.log + head.drawing };
 }

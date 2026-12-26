@@ -29,7 +29,7 @@ const failed = (e: unknown, turn: Partial<TurnInfo>) => (e instanceof Error ? Ob
 
 // ------------------------------------------------------------ Claude Code CLI
 
-const cwd = mkdtempSync(join(tmpdir(), "vigrid-llm-"));
+const cwd = mkdtempSync(join(tmpdir(), "idavoll-llm-"));
 
 /** A `claude -p` process that is already started and waits for messages: saves about 4 s per turn. */
 class CliProcess {

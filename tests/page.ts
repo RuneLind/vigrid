@@ -17,7 +17,7 @@ const doc = () => { const d = (globalThis as { document?: unknown }).document; r
 /** As much of a page element as the panel and the page of a recorded match use. */
 export class El {
   kids: (El | string)[] = []; up: El | null = null;
-  hidden = false; open = false; className = ""; title = ""; src = ""; alt = ""; download = ""; width = 0; height = 0;
+  hidden = false; open = false; className = ""; title = ""; src = ""; alt = ""; download = ""; accept = ""; width = 0; height = 0;
   onclick: ((e: object) => void) | null = null; oncontextmenu: ((e: object) => void) | null = null;
   style = { setProperty() {} };
   clientWidth = 274; clientHeight = 56; checked = false; disabled = false;

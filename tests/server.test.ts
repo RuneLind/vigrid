@@ -12,7 +12,7 @@ const post = (path: string, headers: Record<string, string>, body: unknown = {})
 
 test("serves the game", async () => {
   const html = await (await fetch(base)).text();
-  expect(html).toContain("<title>Vigrid</title>");
+  expect(html).toContain("<title>Idavoll</title>");
   const js = /src="(\/[^"]+\.js)"/.exec(html)![1]!;
   expect((await fetch(base + js)).status).toBe(200);
 });

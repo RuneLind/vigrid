@@ -1,10 +1,10 @@
-# Vigrid
+# Idavoll
 
 ![Two tank armies fight between a lake and a cliff, with burning wrecks between them](docs/images/battle.jpg)
 
 A real-time strategy game for the browser, in the spirit of Supreme Commander and Beyond All Reason: a metal and energy economy that flows, an army you command from orbit or from one tank's height, and a commander you must not lose. Either side can be played by you, by a scripted AI or by an LLM.
 
-**Play it in the browser: https://runelind.github.io/vigrid/** (you against the script AI, or script against script; LLM players need the server below)
+**Play it in the browser: https://runelind.github.io/idavoll/** (you against the script AI, or script against script; LLM players need the server below)
 
 ## Run
 
@@ -137,7 +137,7 @@ You can save the recording as a file yourself for as long as the server has not 
 
 ## Reading a match afterwards
 
-"Recordings" in the menu lists all recorded matches: who played, who won, how long it took and what the models cost. An open match has the price of each model. A match that is still being played, or was cut off, can be read as far as it goes. "Open a file" opens a `.vigrid` file, also on the public page, and "Save as a file" makes one from a recording on the server.
+"Recordings" in the menu lists all recorded matches: who played, who won, how long it took and what the models cost. An open match has the price of each model. A match that is still being played, or was cut off, can be read as far as it goes. "Open a file" opens an `.idavoll` file, or a `.vigrid` one from before the game changed its name, also on the public page, and "Save as a file" makes one from a recording on the server.
 
 Under the four graphs is the whole match in one line, with a mark for each loss and each refused order. Click on a mark to open that very order or unit: in its turn when Turns is open, and else in Orders or Units. Click beside the marks, or on a graph, to go to that moment. Below are four views:
 

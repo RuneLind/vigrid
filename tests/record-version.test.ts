@@ -3,7 +3,7 @@ import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const under = mkdtempSync(join(tmpdir(), "vigrid-version-")), home = join(import.meta.dir, "..");
+const under = mkdtempSync(join(tmpdir(), "idavoll-version-")), home = join(import.meta.dir, "..");
 const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_") && k !== "NODE_ENV")), GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 const running: Bun.Subprocess[] = [];
 afterEach(async () => { for (const p of running.splice(0)) { p.kill(); await p.exited; } });

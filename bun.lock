@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "vigrid",
+      "name": "idavoll",
       "dependencies": {
         "@anthropic-ai/sdk": "^1.25.0",
         "@fontsource/barlow-condensed": "^5.3.1",

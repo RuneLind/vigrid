@@ -17,6 +17,7 @@ import { clock } from "./ui/clock.ts";
 import { keepEsc, toggleFull } from "./ui/full.ts";
 import { History } from "./ui/graphs.ts";
 import { Matches } from "./ui/matches.ts";
+import { load, save } from "./ui/saved.ts";
 import { Tree, owned } from "./ui/tree.ts";
 import { $, Hud, drawMap, el, mmss } from "./ui/hud.ts";
 
@@ -26,9 +27,6 @@ interface Setup { sides: [Side, Side]; seed: number; size: SizeName; wait: boole
 
 /** The code this page was made from. Bun's development server changes a page piece by piece, and then nobody knows. */
 const VERSION = import.meta.hot ? "unknown" : version();
-const KEY = "vigrid";
-const load = <T,>(k: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(`${KEY}.${k}`) ?? "{}") }; } catch { return d; } };
-const save = (k: string, v: unknown) => localStorage.setItem(`${KEY}.${k}`, JSON.stringify(v));
 
 const prefs = load<WheelPrefs & SoundPrefs>("prefs", { scroll: "pan", zoomSpeed: 1, volume: 0.7, muted: false });
 const sound = new Sound(prefs);
@@ -71,7 +69,7 @@ function sidesForm(): void {
     box.replaceChildren(...kids);
   });
   const uses = setup.sides.some((s) => s.who === "llm");
-  $("llm-note").replaceChildren(...(uses ? (llm.provider ? [el("label", {}, (() => { const c = el("input", { type: "checkbox", checked: setup.wait }) as HTMLInputElement; c.onchange = () => { setup.wait = c.checked; save("setup", setup); }; return c; })(), " Stop the clock while an LLM thinks"), ` (runs on: ${llm.provider})`] : [served ? "No LLM is available. Log in to Claude Code, or set ANTHROPIC_API_KEY, and restart the server." : "An LLM can only play when you run the game on your own machine. See github.com/RuneLind/vigrid."]) : []));
+  $("llm-note").replaceChildren(...(uses ? (llm.provider ? [el("label", {}, (() => { const c = el("input", { type: "checkbox", checked: setup.wait }) as HTMLInputElement; c.onchange = () => { setup.wait = c.checked; save("setup", setup); }; return c; })(), " Stop the clock while an LLM thinks"), ` (runs on: ${llm.provider})`] : [served ? "No LLM is available. Log in to Claude Code, or set ANTHROPIC_API_KEY, and restart the server." : "An LLM can only play when you run the game on your own machine. See github.com/RuneLind/idavoll."]) : []));
   ($("start") as HTMLButtonElement).disabled = uses && !llm.provider;
 }
 function changed(): void { save("setup", setup); sidesForm(); }
@@ -201,13 +199,13 @@ function start(): void {
   $("hud").hidden = false;
   match?.stop();
   match = new Match(structuredClone(setup));
-  (window as unknown as { vigrid: Match }).vigrid = match; // for the console and the browser test
+  (window as unknown as { idavoll: Match }).idavoll = match; // for the console and the browser test
 }
 /** Hands over the last recording as a file. */
 async function saveRecording(): Promise<void> {
   const kept = shelf.offer;
   if (!kept) return;
-  const a = el("a", { href: URL.createObjectURL(new Blob([await pack(kept.rec)])), download: `vigrid-${mapTag(kept.who.seed, kept.who.size)}-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.vigrid` }) as HTMLAnchorElement;
+  const a = el("a", { href: URL.createObjectURL(new Blob([await pack(kept.rec)])), download: `idavoll-${mapTag(kept.who.seed, kept.who.size)}-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.idavoll` }) as HTMLAnchorElement;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }

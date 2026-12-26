@@ -866,7 +866,7 @@ describe("Anthropic API provider", () => {
 
 describe("Claude Code login", () => {
   test("no API key reaches the claude command, so a match counts against the plan", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "vigrid-test-")), names = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"], was = { ...process.env };
+    const dir = mkdtempSync(join(tmpdir(), "idavoll-test-")), names = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"], was = { ...process.env };
     // a stand-in that answers with what it was given
     writeFileSync(join(dir, "claude"), `#!/bin/sh\nwhile read -r line; do echo '{"type":"result","result":"{\\"plan\\":\\"'${names.map((n) => `"\${${n}-none}"`).join("' '")}'\\",\\"orders\\":[]}"}'; done\n`);
     chmodSync(join(dir, "claude"), 0o755);

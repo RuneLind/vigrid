@@ -17,7 +17,7 @@ const PLAYERS: MatchInfo["players"] = ["A", "B"].map((name) => ({ name, who: "sc
 const read = (r: Recorder) => readLog(new TextDecoder().decode(r.log.from())).lines;
 
 // a stand-in for the claude command that gives the answers in a folder, one after the other. "!text" is an error it reports, and "!!text" one that it knows nothing more of
-const dir = mkdtempSync(join(tmpdir(), "vigrid-test-")), was = process.env.PATH;
+const dir = mkdtempSync(join(tmpdir(), "idavoll-test-")), was = process.env.PATH;
 beforeAll(() => {
   writeFileSync(join(dir, "claude"), `#!${process.execPath}
 const fs = require("fs"), d = ${JSON.stringify(dir)};
