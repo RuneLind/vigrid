@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { HSTEP, type Size } from "../sim/defs.ts";
-import type { GameMap } from "../sim/map.ts";
+import { heightAt, type GameMap } from "../sim/map.ts";
+import type { View } from "./camera.ts";
 import { fill, pass } from "./frame.ts";
 import { NOISE } from "./soil.ts";
 
@@ -34,7 +35,7 @@ export class Relief {
   private across: number;
   private shown = "";
 
-  constructor(map: GameMap, paint: (relief: Relief) => THREE.Material) {
+  constructor(private map: GameMap, paint: (relief: Relief) => THREE.Material) {
     const { world, grid, dot } = (this.size = map.size), dots = world / dot, across = (this.across = world / CHUNK);
     this.shape = new THREE.WebGLRenderTarget(dots, dots, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     this.form = new THREE.WebGLRenderTarget(dots, dots, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, anisotropy: 4 });
@@ -73,14 +74,22 @@ export class Relief {
     }
   }
 
-  /** Picks the squares that can be seen, and how fine each of them has to be. Only what is steeper than the sun stands can throw a shadow, and that is in the finest ones. */
-  look(dist: number, view: { x0: number; x1: number; z0: number; z1: number }): void {
-    const { across } = this, at = (v: number) => Math.max(0, Math.min(across - 1, Math.floor(v / CHUNK))), x0 = at(view.x0 - ROOM), x1 = at(view.x1), z0 = at(view.z0 - ROOM), z1 = at(view.z1), far = dist < 150 ? 0 : dist < 480 ? 1 : dist < 1000 ? 2 : 3, now = `${far} ${x0} ${x1} ${z0} ${z1}`;
-    if (now === this.shown) return;
-    this.shown = now;
+  /**
+   * Picks the squares that can be seen, and how fine each of them has to be. Only what is steeper than the sun stands can throw a shadow, and
+   * that is in the finest ones. From a free angle some squares are much further away than others, so each goes by its own distance.
+   */
+  look(dist: number, view: View): void {
+    const { across } = this, { free } = view, at = (v: number) => Math.max(0, Math.min(across - 1, Math.floor(v / CHUNK))), fine = (d: number) => (d < 150 ? 0 : d < 480 ? 1 : d < 1000 ? 2 : 3);
+    const x0 = at(view.x0 - ROOM), x1 = at(view.x1 + (free ? ROOM : 0)), z0 = at(view.z0 - ROOM), z1 = at(view.z1 + (free ? ROOM : 0)), all = fine(dist), now = `${all} ${x0} ${x1} ${z0} ${z1}`;
+    if (now === this.shown && !free) return;
+    this.shown = free ? "" : now;
     const n = CELLS.map(() => 0);
-    for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) { const s = this.steep[j * across + i]!, q = Math.min(3, far + (s > 0.74 ? 0 : s > 0.4 ? 1 : 2)); this.at[q]!.list.setXY(n[q]!++, i * CHUNK, j * CHUNK); }
-    this.at.forEach(({ mesh, list }, q) => { (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = n[q]!; mesh.visible = n[q]! > 0; mesh.castShadow = q === far; list.clearUpdateRanges(); list.addUpdateRange(0, n[q]! * 2); list.needsUpdate = true; });
+    for (let j = z0; j <= z1; j++) for (let i = x0; i <= x1; i++) {
+      const s = this.steep[j * across + i]!, x = (i + 0.5) * CHUNK, z = (j + 0.5) * CHUNK, y = free ? heightAt(this.map, x, z) : 0;
+      if (free && !free.sees(x, y, z, CHUNK + ROOM)) continue;
+      const far = free ? fine(Math.max(0, free.far(x, y, z) - CHUNK * 0.7) * 0.9) : all, q = Math.min(3, far + (s > 0.74 ? 0 : s > 0.4 ? 1 : 2)); this.at[q]!.list.setXY(n[q]!++, i * CHUNK, j * CHUNK);
+    }
+    this.at.forEach(({ mesh, list }, q) => { (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount = n[q]!; mesh.visible = n[q]! > 0; mesh.castShadow = free ? q < 3 : q === all; list.clearUpdateRanges(); list.addUpdateRange(0, n[q]! * 2); list.needsUpdate = true; });
   }
 
   paint(gl: THREE.WebGLRenderer): void {

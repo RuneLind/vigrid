@@ -1,0 +1,4 @@
+@import "@fontsource/barlow-condensed/latin-500.css";
+@import "@fontsource/barlow-condensed/latin-600.css";
+html, body { margin: 0; background: #000; overflow: hidden; }
+canvas { display: block; }

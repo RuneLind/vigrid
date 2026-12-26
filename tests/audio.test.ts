@@ -5,7 +5,7 @@ import { Rng } from "../src/sim/rng.ts";
 import { Sim, type Fx } from "../src/sim/sim.ts";
 
 const duel = () => { const s = new Sim(7, [{ name: "a" }, { name: "b" }]); s.step(); s.fx.length = 0; return s; };
-const ear = (x: number, z: number, dist = 260): Ear => ({ x, z, dist, wide: dist * 0.7 });
+const ear = (x: number, z: number, dist = 260): Ear => ({ x, z, dist, wide: dist * 0.7, turn: 0 });
 const hear = (s: Sim, e: Ear, fx: Fx[], viewer = 0): Cue[] => { s.fx = fx; return listen(s, viewer, e, new Rng(1).next.bind(new Rng(1))); };
 const shot = (x: number, z: number, kind: "laser" | "shell" | "arty" | "missile" | "bomb" = "shell", big = 0.72): Fx => ({ k: "muzzle", by: 0, kind, x, y: 0, z, big });
 const boom = (x: number, z: number, big: number): Fx => ({ k: "boom", x, y: 0, z, big });
@@ -60,6 +60,15 @@ describe("what is heard", () => {
     expect(pan(-90)).toBeLessThan(-0.3);
     expect(pan(90)).toBeCloseTo(-pan(-90));
     expect(pan(170)).toBeLessThanOrEqual(0.8);
+  });
+
+  test("and so it is when the view is turned", () => {
+    const east = { ...here, turn: Math.PI / 2 }, pan = (dx: number, dz: number, e = east) => hear(s, e, [shot(b.x + dx, b.z + dz)])[0]!.pan;
+    expect(pan(0, 90)).toBeGreaterThan(0.3); expect(pan(0, -90)).toBeLessThan(-0.3); expect(pan(90, 0)).toBeCloseTo(0); // one looks east, so the south is on the right
+    expect(pan(90, 0, { ...here, turn: Math.PI })).toBeLessThan(-0.3);
+    const site = s.spawn("solar", 0, b.x, b.z + 90, 0.5); s.spawn("engineer", 0, b.x, b.z + 80, 1).job = { id: site.id } as never;
+    expect(workshop(s, 0, here).pan).toBeCloseTo(0, 1); expect(workshop(s, 0, east).pan).toBeGreaterThan(0.2);
+    for (const u of s.units.filter((u) => u !== b && u !== foe)) u.dead = true;
   });
 
   test("what the fog hides is not heard, not even close to it", () => {

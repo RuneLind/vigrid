@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Size } from "../sim/defs.ts";
-import { SKY } from "./sky.ts";
+import { HEAVEN, SKY } from "./sky.ts";
 import { LAND } from "./soil.ts";
 import { FOG, shared } from "./terrain.ts";
 
@@ -11,7 +11,7 @@ export function water(size: Size): THREE.Mesh {
   const m = new THREE.ShaderMaterial({
     uniforms: shared, transparent: true, // it hides the bed also from what asks how far away things are
     vertexShader: "varying vec3 vW; void main(){ vW = position; gl_Position = projectionMatrix*viewMatrix*vec4(position,1.); }",
-    fragmentShader: /* glsl */ `varying vec3 vW; uniform sampler2D uRipple; ${LAND(size)}${SKY}${FOG(size)}
+    fragmentShader: /* glsl */ `varying vec3 vW; uniform sampler2D uRipple; uniform samplerCube uAround; uniform float uFree; ${LAND(size)}${SKY}${HEAVEN}${FOG(size)}
       void main(){
         vec2 p = vW.xz; float t = uTime, px = length(fwidth(p)); const mat2 R = mat2(.80,.60,-.60,.80);
         float deep = max(0., -.6 - texture2D(uHeight, heightUv(p)).r);
@@ -22,7 +22,12 @@ export function water(size: Size): THREE.Mesh {
         vec3 v = normalize(cameraPosition - vW), n = normalize(vec3(-tilt.x*.5, 1., -tilt.y*.5));
         float low = 1. - max(0., dot(n, v)), mirror = .05 + .75*low*low*low;
         vec3 body = mix(vec3(.060,.150,.140), vec3(.010,.042,.058), 1. - exp(-deep*.30))*(.8 + .55*w1.r);
-        vec3 c = mix(body, skyLight(reflect(-v, n)), mirror);
+        vec3 seen = reflect(-v, n), sky = skyLight(seen);
+        if (uFree > 0.) { // from a low angle one knows what is in the mirror
+          seen.y = abs(seen.y); vec3 flat_ = normalize(mix(seen, reflect(-v, vec3(0., 1., 0.)), .55)); vec3 hills = textureCube(uAround, flat_, 1.5 + far*2.).rgb;
+          sky = mix(sky, mix(hills, heaven(vec3(seen.x, .02, seen.z)), .30*(1. - smoothstep(.0, .5, flat_.y))), uFree); mirror = mix(mirror, .03 + .85*low*low*low*low, uFree);
+        }
+        vec3 c = mix(body, sky, mirror);
         // the sun breaks into sparks on the steepest of the waves
         // however far away they are, the smallest of them are a few pixels long
         vec4 w4 = texture2D(uRipple, R*p/exp2(floor(log2(max(1e-4, px)*70.))) + t*vec2(.09,-.07)); vec2 spark = tilt*1.5 + (w4.gb - .5)*.55*mix(.35, 1., far);

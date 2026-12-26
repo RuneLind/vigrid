@@ -3,6 +3,7 @@ import { CELL, HSTEP, type Size } from "../sim/defs.ts";
 import { heightAt, type GameMap } from "../sim/map.ts";
 import type { Nav } from "../sim/nav.ts";
 import { Rng, makeNoise } from "../sim/rng.ts";
+import type { View } from "./camera.ts";
 import { CLIFF, SLAB } from "./earth.ts";
 import { LEAF } from "./leaves.ts";
 import { growth, type Kind } from "./plants.ts";
@@ -20,8 +21,8 @@ const ASIDE = [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6];
 
 /** One plant or stone. fall: when it was pushed over, which way, and how far it turns before it lies */
 interface One { cell: number; m: THREE.Matrix4; fall?: { t: number; x: number; z: number; turn: number; was: THREE.Matrix4 } }
-/** All of one kind. all: also those that have made way for a building. tall: how high they are, before each gets its own size */
-interface Stand { kind: Kind; mesh: THREE.InstancedMesh; all: readonly One[]; at: readonly One[]; stale: boolean; tall: number }
+/** All of one kind. simple: for a free angle, those further away in the middle version and in the simplest. all: also those that have made way for a building. tall: how high they are, before each gets its own size */
+interface Stand { kind: Kind; mesh: THREE.InstancedMesh; simple?: THREE.InstancedMesh[]; all: readonly One[]; at: readonly One[]; stale: boolean; tall: number }
 
 /** How a tree of this height comes to lie when it is pushed that way. Where it would stick out over an edge, it falls to the side instead. land: how high the ground is, both seen from its root */
 function rest(land: (x: number, z: number) => number, tall: number, way: number): { x: number; z: number; turn: number } {
@@ -165,7 +166,7 @@ export class Woods {
   }
 
   /** @param built the buildings that the player knows of. What makes way for others would give them away. view: the part of the land that is on the screen. What stands outside it is left out. dt: seconds of the match since the last frame */
-  update(dt: number, built: Nav, dist: number, view: { x0: number; x1: number; z0: number; z1: number }): void {
+  update(dt: number, built: Nav, dist: number, view: View): void {
     this.now += dt;
     if (this.falling.length) this.topple();
     const seen = (this.group.visible = dist < SEEN);
@@ -177,19 +178,35 @@ export class Woods {
       for (const c of [...this.trees.keys()]) if (built.occupied[c]) this.trees.delete(c);
     }
     if (!seen) return;
-    const all = now !== this.shown;
-    this.shown = now;
+    const { free } = view, all = now !== this.shown || !!free;
+    this.shown = free ? "" : now;
     for (const s of this.stands) {
       if (!all && !s.stale) continue;
       s.stale = false;
-      const { mesh, at } = s, to = mesh.instanceMatrix, list = to.array, g = mesh.geometry, lod = g.userData.lod as { start: number; count: number }[], pick = (k: number) => g.setDrawRange(lod[k]!.start, lod[k]!.count);
-      let n = 0;
-      for (const { m, cell } of at) { const x = m.elements[12]!, z = m.elements[14]!; if (x > x0 && x < x1 && z > z0 && z < z1 && !(s.kind === "ore" && built.occupied[cell])) list.set(m.elements, n++ * 16); }
-      mesh.count = n; mesh.visible = n > 0;
-      to.clearUpdateRanges(); to.addUpdateRange(0, n * 16); to.needsUpdate = true;
-      pick(q);
-      mesh.onBeforeShadow = () => pick(Math.max(0, q - 1)); mesh.onAfterShadow = () => pick(q);
+      if (free) s.simple ??= [1, 2].map(() => this.another(s.mesh)); else for (const m of s.simple ?? []) m.visible = false;
+      const sets = free ? [s.mesh, ...s.simple!] : [s.mesh], n = [0, 0, 0];
+      for (const { m, cell } of s.at) {
+        const e = m.elements, x = e[12]!, y = e[13]!, z = e[14]!;
+        if (x <= x0 || x >= x1 || z <= z0 || z >= z1 || (s.kind === "ore" && built.occupied[cell]) || (free && !free.sees(x, y, z, 45))) continue;
+        const d = free ? free.far(x, y, z) * 0.9 : 0, k = d < FULL ? 0 : d < FAIR ? 1 : 2;
+        sets[k]!.instanceMatrix.array.set(e, n[k]!++ * 16);
+      }
+      sets.forEach((mesh, k) => {
+        const to = mesh.instanceMatrix, g = mesh.geometry, lod = g.userData.lod as { start: number; count: number }[], pick = (v: number) => g.setDrawRange(lod[v]!.start, lod[v]!.count), v = free ? 2 - k : q;
+        mesh.count = n[k]!; mesh.visible = n[k]! > 0;
+        to.clearUpdateRanges(); to.addUpdateRange(0, n[k]! * 16); to.needsUpdate = true;
+        pick(v);
+        mesh.onBeforeShadow = () => pick(Math.max(0, v - 1)); mesh.onAfterShadow = () => pick(v);
+      });
     }
+  }
+  /** The same plants once more, to be drawn in another version. */
+  private another(from: THREE.InstancedMesh): THREE.InstancedMesh {
+    const g = from.geometry.clone(), m = new THREE.InstancedMesh(g, from.material, from.instanceMatrix.count);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.castShadow = m.receiveShadow = true; m.frustumCulled = false; m.customDepthMaterial = from.customDepthMaterial;
+    this.group.add(m);
+    return m;
   }
   dispose(): void { this.thick.dispose(); }
 }
@@ -206,16 +223,19 @@ vec3 sway(vec3 p, vec3 root, out float burnt){
 /** What each picture has in it besides leaf, see `Leaves`: fresh shoots, dry needles, yellow leaves. */
 const EXTRA = "const vec3 EXTRA[4] = vec3[4](vec3(.115, .150, .040), vec3(.150, .105, .040), vec3(.330, .230, .030), vec3(.200, .110, .035));";
 
-/** Trees and bushes. Each has its own shade of colour, as things have that grow. */
-function leafMaterial(size: Size): THREE.Material {
+/**
+ * Trees and bushes. Each has its own shade of colour, as things have that grow.
+ * @param off for those outside the map, which are planted at height 0: the land there, with its height in alpha
+ */
+export function leafMaterial(size: Size, off?: { uForm: { value: THREE.Texture }; glsl: string }): THREE.Material {
   const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, alphaToCoverage: true });
   m.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, shared);
+    Object.assign(s.uniforms, shared, off && { uForm: off.uForm });
     s.vertexShader = s.vertexShader
-      .replace("#include <common>", `#include <common>\nattribute vec4 color; varying vec3 vW, vAt; varying vec4 vTint, vOwn; ${NOISE}${SWAY(size)}`)
+      .replace("#include <common>", `#include <common>\nattribute vec4 color; varying vec3 vW, vAt; varying vec4 vTint, vOwn; ${NOISE}${SWAY(size)}${off?.glsl ?? ""}`)
       // where a tree has fallen, the light falls on the side that is now on top
       .replace("#include <beginnormal_vertex>", "vec3 sky = vec3(instanceMatrix[0].y, instanceMatrix[1].y, instanceMatrix[2].y)/length(instanceMatrix[1].xyz), objectNormal = normalize(mix(sky*1.2 + normal*.5, normal, smoothstep(.2, .9, sky.y)));")
-      .replace("#include <begin_vertex>", "vec3 root = instanceMatrix[3].xyz; float burnt; vec3 transformed = sway(position, root, burnt); vOwn = vec4(hash21(root.xz*.37), hash21(root.zx*.53), burnt, 0.); vTint = color; vAt = position; vW = (instanceMatrix*vec4(transformed, 1.)).xyz;");
+      .replace("#include <begin_vertex>", "vec3 root = instanceMatrix[3].xyz; float burnt; vec3 transformed = sway(position, root, burnt); vOwn = vec4(hash21(root.xz*.37), hash21(root.zx*.53), burnt, 0.); vTint = color; vAt = position;" + (off ? " vec4 land = textureLod(uForm, wideUv(root.xz), 0.); burnt = 0.; transformed = land.a < 4. || land.a > 200. || dot(land.xy, land.xy) > .42 ? vec3(0., -9999., 0.) : transformed + vec3(0., land.a/instanceMatrix[1].y, 0.);" : "") + " vW = (instanceMatrix*vec4(transformed, 1.)).xyz;");
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", `#include <common>\nvarying vec3 vW, vAt; varying vec4 vTint, vOwn, vLeaf; uniform sampler2D uSoil; ${FOG(size)}${LEAF}${EXTRA}`)
       .replace("#include <color_fragment>", /* glsl */ `
@@ -230,7 +250,7 @@ function leafMaterial(size: Size): THREE.Material {
         if (!wood) reflectedLight.directDiffuse += directLight.color*diffuseColor.rgb*vec3(1.1, 1.15, .55)*pow(max(0., dot(-geometryViewDir, directLight.direction)*.5 + .5), 3.)*(1. - vOwn.z)*vTint.a*.24;`)
       .replace("#include <opaque_fragment>", "outgoingLight = warFog(outgoingLight, vW.xz);\n#include <opaque_fragment>");
   };
-  m.customProgramCacheKey = () => `leaves ${size.name}`;
+  m.customProgramCacheKey = () => `leaves ${size.name}${off ? " outside" : ""}`;
   return m;
 }
 /** The shadow of a tree has the gaps between its leaves. */

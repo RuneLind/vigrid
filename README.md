@@ -80,6 +80,7 @@ In a match it also has how many of each you have, and what you cannot make yet i
 | Two-finger click and drag | draw the line the group forms up on |
 | Shift | add to the selection, queue orders, and see the way the selected units will take |
 | F | full screen, on and off |
+| Hold Command, and move | change the angle, when you watch or the match is over |
 
 | iPad or another touch screen | |
 |---|---|
@@ -105,6 +106,8 @@ It works for the script AI too, and in a match you play yourself, where it spoil
 ## Watching a match
 
 If no side is yours, you start with both sides in sight and no fog. **O**, or "Fog of war", lays the fog where neither side sees. Through one side's eyes you always have the fog of that side.
+
+Hold **Command** (or **Ctrl**) and move the pointer to see the battle from another angle. Move to the side to go round what is in the middle of the picture, and up to come down to the ground, until you stand there with the tanks. From far away you do not get as low. Scroll meanwhile to get closer. The angle stays when you let go. **N** brings back the usual one, and so does the overview. Whoever plays always has the usual one, until the match is over.
 
 **T**, or "Graphs", shows and hides four graphs of how each side has done since the start: metal and energy per second, what its army is worth, and what it has destroyed. Point at a graph to read the numbers of that moment. After a match you played yourself, you can have both too.
 
@@ -163,6 +166,19 @@ Under the four graphs is the whole match in one line, with a mark for each loss 
 
 Esc goes back. Only the game's own page can read recordings from the server.
 
+## Filming a battle
+
+`bun film/film.ts` makes a film of a minute and a half, with the game's own graphics, and with sound and music that are computed in code. It needs [ffmpeg](https://ffmpeg.org) and the Chromium that Playwright keeps, or another one in `CHROME`, and puts everything into `films/`, which is not in git. `--draft` makes the same film, small and quick.
+
+The battle is set up for it: both bases stand, both armies are drawn up, orders are given at fixed times, and nobody runs out of metal or energy. So it goes the same way every time, and a shot can be filmed again until it is right. The game's own rules decide the fighting, but the script helps in some places: some units cannot die before their time, and some explosions are larger than in a match or come later. `film/war.ts` has the armies and their orders, and `film/shots.ts` has the shots: where the camera is, for how long, and how fast time goes.
+
+```sh
+bun film/film.ts --look fall     # a few pictures of one shot, to see what a change does
+bun film/film.ts fall --join     # films that shot again, and puts the film together with it
+bun film/sound.ts                # only sound and music, to hear what a change to them does
+bun film/film.ts --pictures      # large pictures with the game's name on them, to show the film with
+```
+
 ## Code
 
 | | |
@@ -175,5 +191,6 @@ Esc goes back. Only the game's own page can read recordings from the server.
 | `src/render/` | three.js: terrain, instanced models, strategic icons, particles, camera |
 | `src/input/`, `src/ui/` | touchpad, mouse, fingers and keyboard; panels, minimap, graphs, the tech tree and the pages of recorded matches |
 | `server/` | serves the page and holds the LLM sessions |
+| `film/` | films a battle that is set up for it, and makes its sound and music |
 
 `bun test` and `bun run typecheck` check it. Unit and building numbers are in `src/sim/defs.ts`. After a change to them, run `bun scripts/fights.ts`: armies of equal price fight it out, and it fails if a unit no longer beats what it is meant to beat. After a change to the match itself or to the recorder, run `bun scripts/check-recording.ts`: it plays 20 maps and checks that a recording leaves the match as it was, gives the same match again, and holds all that happened and all that is drawn. `--size large` plays them on large maps, and `--outset economy` with a small economy from the start.

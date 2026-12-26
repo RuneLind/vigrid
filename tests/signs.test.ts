@@ -42,6 +42,24 @@ test("the square that a ring is drawn on has room for its line and dark rim, and
   expect(wrong.slice(0, 5)).toEqual([]);
 });
 
+test("round what is selected there is room for the line and its rim from any angle, and not much more", () => {
+  const land = 60, cam = new StrategicCamera(() => land, SIZES.normal), rings = new Rings(1, cam), m = new THREE.Matrix4(), wrong: string[] = [];
+  cam.w = 1440; cam.h = 860;
+  for (const turn of [0.6, 1.57, 2.4, -2, -0.9]) for (const lean of [0, -0.4, -0.8]) for (const dist of [90, 260, 700]) for (const r of [6, 25]) {
+    cam.jump(1024, 1024, dist); cam.turn = turn; cam.lean = lean;
+    rings.begin(); rings.put(1024, land, 1024, r, new THREE.Color()); rings.end(); rings.mesh.getMatrixAt(0, m);
+    const half = m.elements[0]!, see = (x: number, z: number) => cam.project(1024 + x, land + 1, 1024 + z);
+    for (const [x, z] of [[half, 0], [-half, 0], [0, half], [0, -half]] as const) { // where the edge of the square is nearest to the ring
+      const o = see(x, z), a = see(x + 0.01, z), b = see(x, z + 0.01), [ax, ay, bx, by] = [(a.x - o.x) * 100, (a.y - o.y) * 100, (b.x - o.x) * 100, (b.y - o.y) * 100], det = ax * by - bx * ay, gx = x / half, gz = z / half;
+      const room = (half - r) / Math.hypot((by * gx - ay * gz) / det, (ax * gz - bx * gx) / det); // how far it is on the screen, straight away from the ring
+      if (room < 3.7) wrong.push(`${room.toFixed(2)} pixels at ${gx},${gz}: turn ${turn}, lean ${lean}, distance ${dist}, radius ${r}`);
+    }
+    const { f } = cam.pose, l = Math.hypot(f.x, f.z), away = (d: number) => see((f.x / l) * d, (f.z / l) * d).y, most = away(r) - away(half); // on the far side a pixel is the most ground
+    if (most > 4.5) wrong.push(`${most.toFixed(1)} pixels on the far side: turn ${turn}, lean ${lean}, distance ${dist}, radius ${r}`);
+  }
+  expect(wrong.slice(0, 5)).toEqual([]);
+});
+
 test("the sheet of symbols has a place for each of them, the wreck last, and level 2 looks like level 1 with something more", () => {
   const at: number[][] = [], drawn: number[] = [];
   let sheet = { width: 0, height: 0 }, deep = 0, strokes = 0;

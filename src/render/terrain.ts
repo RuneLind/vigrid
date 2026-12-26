@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { HSTEP, type Size } from "../sim/defs.ts";
 import { heightAt, type GameMap } from "../sim/map.ts";
 import type { Nav } from "../sim/nav.ts";
+import type { View } from "./camera.ts";
 import { Earth } from "./earth.ts";
 import { fill, pass } from "./frame.ts";
 import { grain } from "./grain.ts";
@@ -34,13 +35,17 @@ export const shared = {
   /** patches that repeat, see `grain` */
   uSoil: { value: null as THREE.Texture | null },
   uRipple: { value: null as THREE.Texture | null },
+  /** what lies around the map, for the lakes to mirror when somebody looks at them from a low angle, and how low that is: see `Beyond` */
+  uAround: { value: null as THREE.Texture | null },
+  uFree: { value: 0 },
 };
 
 export const FOG = ({ world }: Size) => /* glsl */ `
 uniform sampler2D uFog; uniform float uFogOn; uniform float uStrat; uniform float uTime;
 vec3 warFog(vec3 c, vec2 xz){
-  vec4 f = texture2D(uFog, xz / ${world.toFixed(1)});
-  float seen = mix(1., f.r, uFogOn), known = mix(1., f.g, uFogOn), radar = f.b * uFogOn;
+  // outside the map it goes on as it is at the edge, and ends further out
+  vec4 f = texture2D(uFog, xz / ${world.toFixed(1)}); float on = uFogOn * (1. - smoothstep(0., 700., length(xz - clamp(xz, 0., ${world.toFixed(1)}))));
+  float seen = mix(1., f.r, on), known = mix(1., f.g, on), radar = f.b * on;
   float g = dot(c, vec3(.3,.55,.15));
   vec3 dim = mix(vec3(g), c, .45) * vec3(.50,.55,.62);
   vec3 dark = mix(vec3(g), c, .25) * vec3(.31,.36,.43);
@@ -124,7 +129,7 @@ export class Terrain {
   forget(): void { this.worn.clear(); this.soil.forget(); this.woods.restore(); }
 
   /** @param built the buildings that the player knows of. view: the part of the land that is on the screen. What stands outside it is left out. passed: seconds of the match since the last frame */
-  update(dt: number, built: Nav, dist: number, view: { x0: number; x1: number; z0: number; z1: number }, passed = 0): void {
+  update(dt: number, built: Nav, dist: number, view: View, passed = 0): void {
     const k = Math.min(1, dt * 7), a = this.fogData, b = this.fogGoal;
     for (let i = 0; i < a.length; i++) { const d = b[i]! - a[i]!; if (d) { a[i] = a[i]! + (Math.abs(d) < 5 ? d : Math.trunc(d * k) || Math.sign(d)); this.fogMoved = true; } }
     this.relief.look(dist, view);

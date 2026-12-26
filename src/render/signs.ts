@@ -10,7 +10,7 @@ export class Rings {
   readonly mesh: THREE.InstancedMesh;
   private n = 0;
   private o = new THREE.Matrix4();
-  constructor(private max: number, private cam: Pick<StrategicCamera, "project">) {
+  constructor(private max: number, private cam: Pick<StrategicCamera, "project" | "turn">) {
     this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
       transparent: true, depthTest: false, depthWrite: false, uniforms: { uView: behind.uView, uScreen: behind.uScreen },
       // an instance is as wide as its square, and as high as the radius of the ring on it
@@ -30,7 +30,7 @@ export class Rings {
   put(x: number, y: number, z: number, r: number, color: THREE.Color): void {
     if (this.n >= this.max) return;
     // the radius in CSS pixels, where it gets the fewest: on the far side or to the side. The square ends about where the rim does
-    const at = (dx: number, dz: number) => this.cam.project(x + dx, y + 1, z + dz), s = r * 1.1, px = Math.min(at(0, -r).y - at(0, -s).y, at(s, 0).x - at(r, 0).x) * 10, half = r * (1 + RIM / Math.max(1, px));
+    const c = Math.cos(this.cam.turn), n = Math.sin(this.cam.turn), at = (right: number, away: number) => this.cam.project(x + c * right + n * away, y + 1, z + n * right - c * away), s = r * 1.1, px = Math.min(at(0, r).y - at(0, s).y, at(s, 0).x - at(r, 0).x) * 10, half = r * (1 + RIM / Math.max(1, px));
     this.mesh.setMatrixAt(this.n, this.o.makeScale(half, r, half).setPosition(x, y + 1, z)); this.mesh.setColorAt(this.n++, color);
   }
   end(): void {

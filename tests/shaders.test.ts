@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { ShaderLib, type BufferAttribute, type Matrix4, type InstancedBufferAttribute, type Mesh, type WebGLProgramParametersWithUniforms, type WebGLRenderer } from "three";
+import { ShaderChunk, ShaderLib, type BufferAttribute, type Matrix4, type InstancedBufferAttribute, type Mesh, type WebGLProgramParametersWithUniforms, type WebGLRenderer } from "three";
 import { behind } from "../src/render/frame.ts";
 import { CRANE, SWAY } from "../src/render/kit.ts";
 import { unitMaterial } from "../src/render/material.ts";
@@ -28,6 +28,7 @@ test("the finished shaders ask how something changes from pixel to pixel only wh
     s.traverse((o) => { const g = (o as Mesh).geometry; for (const n of g?.getAttribute("aSiz") ? ["aSiz", "aCol"] : g?.getAttribute("iInfo") ? ["iInfo"] : []) brings.add(`${n} ${(g.getAttribute(n) as InstancedBufferAttribute).isInstancedBufferAttribute}`); });
   };
   for (const dist of [200, 1200]) { scene.cam.jump(at.x, at.z, dist); scene.render(1, 0.1, { viewer: -1, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, plans: false, next: [] }); } // with shadows and without
+  scene.cam.orbit(300, -200); for (let i = 0; i < 100; i++) scene.cam.update(0.1); scene.render(1, 0.1, { viewer: -1, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, plans: false, next: [] }); // and from a low angle, with what lies outside the map
   const all = [...new Set(shaders)], pixel = all.filter((s) => !s.includes("gl_Position")), known = new RegExp(`^\\w+: texture\\w*\\((shadowMap|${Object.keys(ONE_SIZE).join("|")}),`);
   expect([pixel.length > 50, [...new Set(pixel.flatMap((s) => alone(s, SAME)))].filter((a) => !known.test(a))]).toEqual([true, []]);
   expect([...Object.values(ONE_SIZE).map((u) => u.value!), scene["sun"].shadow.map!.depthTexture!].map((t) => t.generateMipmaps)).toEqual([false, false, false, false]);
@@ -47,7 +48,7 @@ test("each match has the size of its own map in its shaders and its pictures, an
     const { canvas, shaders } = card(most), sim = new Sim(7, [{ name: "a" }, { name: "b" }], size), scene = new Scene3D(canvas, sim), { gl } = scene, draw = gl.render.bind(gl);
     gl.render = (s, cam) => { gl.compile(s, cam); draw(s, cam); };
     scene["terrain"].wear(1, 300, 300, 16); // or the ground around a building is not painted
-    for (const dist of [200, 3000]) { scene.cam.jump(1024, 1024, dist); scene.render(1, 0.1, { viewer: 0, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, plans: false, next: [] }); }
+    for (const [dist, low] of [[200, 0], [3000, 0], [300, -200]] as const) { scene.cam.jump(1024, 1024, dist); scene.cam.orbit(0, low); for (let i = 0; i < 100; i++) scene.cam.update(0.1); scene.render(1, 0.1, { viewer: 0, selected: new Set(), hover: -1, place: null, line: null, showOrders: false, plans: false, next: [] }); }
     const all = [...new Set(shaders)].join("\n"), of = (what: RegExp) => [...new Set([...all.matchAll(what)].map((m) => Number(m[1])))];
     expect([size, strange(size, all)]).toEqual([size, []]);
     const { world, cols, grid, dot } = SIZES[size], dots = world / dot, { fogTex, fogSoft, fogData, fogGoal, relief: { shape, form, heights }, soil: { color, land, parts, bare }, woods, group } = scene["terrain"] as any, wide = (...of: { width: number; height: number }[]) => of.flatMap((p) => [p.width, p.height]);
@@ -60,6 +61,17 @@ test("each match has the size of its own map in its shaders and its pictures, an
   expect([seen("large"), seen("normal"), seen("large", 16384), seen("normal", 2048)]).toEqual([[[3072], [192], 4096], [[2048], [128], 4096], [[3072], [192], 6144], [[2048], [128], 2048]]);
   for (const { name, world } of Object.values(SIZES).slice(2)) expect([name, ...seen(name).slice(0, 2)]).toEqual([name, [world], [world / 16]]);
 }, 30000);
+
+test("a shadow is as dark as it should be over most of the land that the sun is asked about, and fades out where that ends", () => {
+  const code = ShaderChunk.shadowmap_pars_fragment, all = [...code.matchAll(/vec2 rim = abs\(shadowCoord\.xy\*2\. - 1\.\); return ([^;]*);/g)], step = (a: number, b: number, v: number) => { const k = Math.min(1, Math.max(0, (v - a) / (b - a))); return k * k * (3 - 2 * k); };
+  expect([all.length > 0, code.includes("return mix( 1.0, shadow, shadowIntensity );")]).toEqual([true, false]); // each way that three.js has of asking
+  for (const [, sum] of all) {
+    const light = new Function("x", "y", "shadow", "shadowIntensity", "smoothstep", `const { max, abs } = Math, mix = (a, b, k) => a + (b - a)*k, rim = { x: abs(x*2 - 1), y: abs(y*2 - 1) }; return ${sum}`), at = (x: number, y: number) => light(x, y, 0, 1, step) as number;
+    for (const [x, y] of [[0.5, 0.5], [0.1, 0.5], [0.5, 0.9], [0.9, 0.1]] as const) expect([x, y, at(x, y)]).toEqual([x, y, 0]);
+    for (const [x, y] of [[0, 0.5], [0.5, 1], [1, 0.3]] as const) expect([x, y, at(x, y)]).toEqual([x, y, 1]);
+    expect(at(0.04, 0.5)).toBeGreaterThan(0.2); expect(at(0.04, 0.5)).toBeLessThan(0.8); expect(light(0.5, 0.5, 1, 1, step)).toBe(1); // and land in the sun stays in it
+  }
+});
 
 test("an upgrade lifts the cranes of a factory in the shader, and nothing else that sways", () => {
   const { paint, depth } = unitMaterial();
@@ -129,6 +141,7 @@ const ABOVE = {
   "fx.ts: 1.-r": "a pixel with r above 1 is dropped, or it counts as 1", "fx.ts: y": "goes from 0 to 1, because r does",
   "leaves.ts: t": "the line before it leaves only 0 to 1", "leaves.ts: sin(3.1416*(v*.76 + .24))": "v ends at .85", "leaves.ts: 1. - v": "v ends at .97",
   "signs.ts: r": "a length",
+  "sky.ts: smoothstep(-.02, .80, up)": "goes from 0 to 1",
 };
 
 test("what our shaders raise to a power is kept from going below zero, or it says here why it cannot", () => { // a graphics card could answer anything

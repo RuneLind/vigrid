@@ -6,12 +6,12 @@ export const RATE = 44100;
 const TAU = Math.PI * 2;
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 /** Glides from a to b, fast at first; k is how fast per second. */
-const glide = (a: number, b: number, t: number, k: number) => b + (a - b) * Math.exp(-t * k);
+export const glide = (a: number, b: number, t: number, k: number) => b + (a - b) * Math.exp(-t * k);
 /** Rises in `a` seconds, then dies out; at `d` seconds after the peak a third is left. */
-const hit = (t: number, a: number, d: number) => (t < 0 ? 0 : t < a ? t / a : Math.exp(-(t - a) / d));
+export const hit = (t: number, a: number, d: number) => (t < 0 ? 0 : t < a ? t / a : Math.exp(-(t - a) / d));
 
 /** Sine, or a saw or square softened by leaving out what lies above the hearing range. */
-class Osc {
+export class Osc {
   private p = 0;
   constructor(private shape: "sine" | "saw" | "square" = "sine", start = 0) { this.p = start; }
   at(f: number): number {
@@ -26,7 +26,7 @@ class Osc {
 }
 
 /** One filter with three outputs. The cutoff may move freely. */
-class Filter {
+export class Filter {
   private a = 0; private b = 0;
   low = 0; band = 0; high = 0;
   /** @param q 0.7 is neutral; higher rings at the cutoff */

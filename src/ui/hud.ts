@@ -100,6 +100,8 @@ export class Hud {
   private fog: HTMLInputElement;
   private chart: HTMLInputElement;
   private opts: HTMLElement;
+  /** how one changes the angle of the view, and the way back from it */
+  private angle: { tip: HTMLElement; back: HTMLElement };
   private graphs: Graphs;
   /** the buttons for a finger, which has no keys */
   private bar: { box: HTMLElement; queue: HTMLElement; off: HTMLElement };
@@ -120,7 +122,8 @@ export class Hud {
     });
     const box = (set: (on: boolean) => void) => { const b = el("input", { type: "checkbox" }) as HTMLInputElement; b.onchange = () => set(b.checked); return b; };
     this.fog = box((on) => ctl.setFog(on)); this.chart = box((on) => { ctl.graphs = on; });
-    this.opts = el("div", { className: "opts" }, el("label", { title: "Dark where neither side sees (O)" }, this.fog, "Fog of war"), el("label", { title: "How each side does (T)" }, this.chart, "Graphs"));
+    this.angle = { tip: el("span", { className: "angle for-keys", textContent: `Hold ${/Mac|iP/.test(navigator.platform) ? "⌘" : "Ctrl"} to change the angle`, title: "And move the pointer: to the side goes round, up goes down to the ground" }), back: el("button", { className: "angle for-keys", textContent: "Back to the usual angle", title: "North up again (N)", onclick: () => scene.cam.straighten() }) };
+    this.opts = el("div", { className: "opts" }, el("label", { title: "Dark where neither side sees (O)" }, this.fog, "Fog of war"), el("label", { title: "How each side does (T)" }, this.chart, "Graphs"), this.angle.tip, this.angle.back);
     $("view").replaceChildren(el("span", { textContent: "See the match as" }), ...this.looks.map((l) => l.b), this.opts);
     this.graphs = new Graphs(history, names);
     this.bar = { box: $("touch"), queue: el("button", { textContent: "Queue", onclick: () => ctl.setQueue(!ctl.queue) }), off: el("button") };
@@ -171,6 +174,7 @@ export class Hud {
     this.opts.hidden = !ctl.open;
     this.fog.checked = ctl.overlay.viewer !== ALL; this.fog.disabled = ctl.overlay.viewer >= 0; // a side always has its own fog
     this.chart.checked = ctl.graphs;
+    this.angle.back.hidden = !(this.angle.tip.hidden = this.scene.cam.free > 0);
     $("graphs").hidden = !ctl.open || !ctl.graphs;
     if (ctl.open && ctl.graphs) this.graphs.draw();
     this.drawMini();
@@ -225,14 +229,15 @@ export class Hud {
     const dot = (x: number, z: number, r: number, col: string) => { c.fillStyle = "#000"; c.fillRect(x * s - r - 1, z * s - r - 1, r * 2 + 2, r * 2 + 2); c.fillStyle = col; c.fillRect(x * s - r, z * s - r, r * 2, r * 2); };
     if (p) for (const g of p.ghosts.values()) dot(g.x, g.z, 3, TEAM[g.owner]!);
     for (const u of this.sim.units) if (!u.dead && (v < 0 || this.sim.detects(v, u))) dot(u.x, u.z, u.def.id === "commander" ? 6 : u.def.cls === "building" ? 3 : 2.5, TEAM[u.owner]!);
-    const b = this.scene.cam.bounds(0);
+    const { cam } = this.scene, b = cam.bounds(0);
     c.strokeStyle = "#fff"; c.lineWidth = 2;
-    c.strokeRect(Math.max(1, b.x0 * s), Math.max(1, b.z0 * s), Math.min(398, b.x1 * s) - Math.max(1, b.x0 * s), Math.min(398, b.z1 * s) - Math.max(1, b.z0 * s));
+    if (b.free) { c.beginPath(); for (const p of cam.corners) c.lineTo(p.x * s, p.z * s); c.closePath(); c.stroke(); }
+    else c.strokeRect(Math.max(1, b.x0 * s), Math.max(1, b.z0 * s), Math.min(398, b.x1 * s) - Math.max(1, b.x0 * s), Math.min(398, b.z1 * s) - Math.max(1, b.z0 * s));
   }
 
   /** Selection box and, on the strategic map, sector names along the edges. */
   private drawOver(): void {
-    const c = this.o2, b = this.ctl.box, k = this.scene.cam.strategic;
+    const { cam } = this.scene, c = this.o2, b = this.ctl.box, k = cam.strategic * (1 - cam.free); // the edges are where the sectors are only with north up
     c.clearRect(0, 0, innerWidth, innerHeight);
     if (b) { c.fillStyle = "rgba(125,255,176,.08)"; c.strokeStyle = "rgba(160,255,200,.9)"; c.lineWidth = 1; c.fillRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); c.strokeRect(b.x0 + 0.5, b.y0 + 0.5, b.x1 - b.x0, b.y1 - b.y0); }
     const f = this.ctl.held;
@@ -241,7 +246,7 @@ export class Hud {
     if (k < 0.3) return;
     c.font = '600 15px "Barlow Condensed", sans-serif'; c.textAlign = "center"; c.textBaseline = "middle";
     c.fillStyle = `rgba(200,214,221,${(k - 0.3) * 1.1})`; c.strokeStyle = `rgba(10,15,18,${(k - 0.3) * 1.2})`; c.lineWidth = 3;
-    const cam = this.scene.cam, v = cam.bounds(0), text = (s: string, x: number, y: number) => { c.strokeText(s, x, y); c.fillText(s, x, y); };
+    const v = cam.bounds(0), text = (s: string, x: number, y: number) => { c.strokeText(s, x, y); c.fillText(s, x, y); };
     const top = Math.max(76, cam.project(cam.x, 0, 0).y - 12), left = Math.max(14, cam.project(0, 0, cam.z).x - 14);
     const side = sectorSide(this.sim.map.size);
     for (let i = 0; i < 16; i++) {

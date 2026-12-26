@@ -15,7 +15,7 @@ beforeAll(() => { Object.assign(globalThis, browser); });
 afterAll(() => { for (const k of Object.keys(browser)) delete (globalThis as Record<string, unknown>)[k]; }); // other test files share this process
 
 /** The panel of a match, and what its buttons ask for. */
-async function panel(s: Sim, sel: Unit[], more: object = {}, drivers: object[] = [], cam: object = { strategic: 0, bounds: () => ({ x0: 0, z0: 0, x1: 100, z1: 100 }) }) {
+async function panel(s: Sim, sel: Unit[], more: object = {}, drivers: object[] = [], cam: object = { strategic: 0, free: 0, bounds: () => ({ x0: 0, z0: 0, x1: 100, z1: 100 }) }) {
   const { Hud } = await import("../src/ui/hud.ts"), { History } = await import("../src/ui/graphs.ts"), asked: string[] = [], history = new History(s);
   const ctl = {
     me: 0, side: 0, eyes: 0, views: [0, 1], open: false, graphs: false, setFog: (on: boolean) => asked.push(`fog ${on}`), overlay: { viewer: 0, place: null as object | null, showOrders: false, plans: false }, mode: null as string | null, buildKeys: false, box: null, selection: sel,
@@ -515,7 +515,7 @@ test("the small map, the letters along the edges and a click on the small map fi
     const made: Pad[] = [], pad = (t: string) => { const p = new Pad(t); made.push(p); return p; }, over = pad("canvas"), mini = pad("canvas"), usual = browser.document.createElement; page.set("over", over); page.set("mini", mini);
     const s = new Sim(7, [{ name: "A" }, { name: "B" }], name), [a] = s.players, flown: unknown[] = [];
     a!.visible.fill(0); a!.explored.fill(0); a!.visible[cols * cols - 1] = a!.explored[cols] = 1; // the last one of all, and the first one of the second row
-    const cam = { strategic: 1, overview: true, x: 0, z: 0, bounds: () => ({ x0: 0, z0: 0, x1: world, z1: world }), project: (x: number, _: number, z: number) => ({ x: x + 1000, y: z + 1000 }), flyTo: (...to: unknown[]) => flown.push(to) };
+    const cam = { strategic: 1, free: 0, overview: true, x: 0, z: 0, bounds: () => ({ x0: 0, z0: 0, x1: world, z1: world }), project: (x: number, _: number, z: number) => ({ x: x + 1000, y: z + 1000 }), flyTo: (...to: unknown[]) => flown.push(to) };
     browser.document.createElement = pad;
     try { await panel(s, [], {}, [], cam); } finally { browser.document.createElement = usual; page.delete("over"); page.delete("mini"); }
     const fog = made.find((p) => p.puts.length && p.width === cols), { w, data } = fog?.puts.at(-1) ?? { w: 0, data: [] }, dark = (x: number, z: number) => data[(z * w + x) * 4 + 3];
@@ -526,6 +526,20 @@ test("the small map, the letters along the edges and a click on the small map fi
     press(); cam.overview = false; press();
     expect([name, flown]).toEqual([name, [[world, world / 2, 700], [world, world / 2, undefined]]]);
   }
+});
+
+test("with the view turned, the small map shows which land is in the picture, and nothing stands along the edges", async () => {
+  const drawn: [string, ...number[]][] = [], ink = new Proxy({}, { get: (_, k) => (k === "createImageData" ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }) : (...a: unknown[]) => { if (["strokeRect", "lineTo", "fillText"].includes(String(k))) drawn.push([String(k), ...a.filter((v) => typeof v === "number")] as [string, ...number[]]); }), set: () => true }), pen = (t: string) => Object.assign(new El(t), { getContext: () => ink, setPointerCapture() {} });
+  const { s } = setup(), k = 400 / s.map.size.world, corners = [{ x: 200, z: 300 }, { x: 900, z: 100 }, { x: 700, z: 800 }, { x: 500, z: 700 }];
+  const cam = { strategic: 1, free: 0, x: 500, z: 500, corners, bounds: () => ({ x0: 200, z0: 100, x1: 900, z1: 800, ...(cam.free && { free: {} }) }), project: (x: number, _: number, z: number) => ({ x, y: z }), straighten: () => drawn.push(["straight"]) };
+  page.set("over", pen("canvas")); page.set("mini", pen("canvas"));
+  try {
+    const h = await panel(s, [], WATCH, [], cam), look = (free: number) => { drawn.length = 0; cam.free = free; h.draw(); return drawn; }, count = (what: string) => drawn.filter(([w]) => w === what).length, view = $("view"), tip = () => view.children.at(-1)!.children.filter((e) => !e.hidden && e.className.includes("angle")).map((e) => `${e.tag} ${e.textContent}`);
+    look(0); expect([count("strokeRect"), count("lineTo"), count("fillText") > 5]).toEqual([1, 0, true]); expect(tip()).toEqual([expect.stringMatching(/^span Hold (⌘|Ctrl) to change the angle$/)]);
+    look(1); expect([count("strokeRect"), count("fillText")]).toEqual([0, 0]); expect(drawn.filter(([w]) => w === "lineTo").map(([, ...at]) => at)).toEqual(corners.map((c) => [c.x * k, c.z * k])); expect(tip()).toEqual(["button Back to the usual angle"]);
+    look(0.6); expect([count("strokeRect"), count("lineTo"), count("fillText") > 5]).toEqual([0, 4, true]); // on the way there the letters fade
+    drawn.length = 0; view.children.at(-1)!.children.find((e) => e.tag === "button")!.onclick!({}); expect(drawn).toEqual([["straight"]]);
+  } finally { page.delete("over"); page.delete("mini"); }
 });
 
 test("a finger that lies on a unit in a factory takes one away, and lifting it then adds none", async () => {
